@@ -2,6 +2,8 @@
 # 用法：python cors_proxy.py [端口] [--open] [上游地址]
 #   浏览器打开 http://127.0.0.1:8199/ 即为工作台本体
 #   页面里的 /comfy/* 请求由本进程转发到 http://127.0.0.1:8188/*
+from collections import OrderedDict
+import email.utils
 import http.server
 import io
 import json
@@ -103,10 +105,11 @@ MIME = {
     '.bmp': 'image/bmp',
 }
 
-# 历史文件浏览：只认图片（视频/文本不进图库），缩略图统一转 JPEG 后放内存缓存
+# 历史文件浏览：只认图片（视频/文本不进图库），缩略图统一转 JPEG 后放内存 LRU 缓存
 IMG_EXTS = ('.png', '.jpg', '.jpeg', '.webp', '.gif', '.bmp')
 DATE_DIR_RE = re.compile(r'^\d{4}-\d{2}-\d{2}$')
-_thumb_cache = {}
+THUMB_CACHE_MAX = 400
+_thumb_cache = OrderedDict()
 _thumb_lock = threading.Lock()
 
 
@@ -117,8 +120,9 @@ def make_thumb(path):
         key = (path, st.st_mtime_ns, st.st_size)
         with _thumb_lock:
             hit = _thumb_cache.get(key)
-        if hit is not None:
-            return hit
+            if hit is not None:
+                _thumb_cache.move_to_end(key)
+                return hit
         from PIL import Image, ImageOps
         with Image.open(path) as im:
             im = ImageOps.exif_transpose(im)
@@ -128,9 +132,10 @@ def make_thumb(path):
             im.save(buf, 'JPEG', quality=78)
             data = buf.getvalue()
         with _thumb_lock:
-            if len(_thumb_cache) > 400:
-                _thumb_cache.clear()
             _thumb_cache[key] = data
+            _thumb_cache.move_to_end(key)
+            while len(_thumb_cache) > THUMB_CACHE_MAX:
+                _thumb_cache.popitem(last=False)
         return data
     except Exception:
         return None
@@ -181,11 +186,45 @@ class H(http.server.BaseHTTPRequestHandler):
             return False
         ext = os.path.splitext(target)[1].lower()
         try:
+            st = os.stat(target)
+        except OSError:
+            return False
+        etag = '"%x-%x"' % (st.st_mtime_ns, st.st_size)
+        lastmod = email.utils.formatdate(st.st_mtime, usegmt=True)
+        inm = (self.headers.get('If-None-Match') or '').strip()
+        if inm and (inm == '*' or etag in [x.strip().removeprefix('W/') for x in inm.split(',')]):
+            self.send_response(304)
+            self.send_header('ETag', etag)
+            self.send_header('Last-Modified', lastmod)
+            self.send_header('Cache-Control', 'no-cache')
+            self.send_header('Content-Length', '0')
+            self.end_headers()
+            return True
+        if self.command == 'HEAD':
+            self.send_response(200)
+            self.send_header('ETag', etag)
+            self.send_header('Last-Modified', lastmod)
+            self.send_header('Cache-Control', 'no-cache')
+            self.send_header('Content-Type', MIME.get(ext, 'application/octet-stream'))
+            self.send_header('Content-Length', str(st.st_size))
+            self.end_headers()
+            return True
+        try:
             with open(target, 'rb') as f:
                 data = f.read()
         except OSError:
             return False
-        self._send(200, MIME.get(ext, 'application/octet-stream'), data, cors=False)
+        self.send_response(200)
+        self.send_header('ETag', etag)
+        self.send_header('Last-Modified', lastmod)
+        self.send_header('Cache-Control', 'no-cache')
+        self.send_header('Content-Type', MIME.get(ext, 'application/octet-stream'))
+        self.send_header('Content-Length', str(len(data)))
+        self.end_headers()
+        try:
+            self.wfile.write(data)
+        except (ConnectionResetError, ConnectionAbortedError, BrokenPipeError):
+            self.close_connection = True
         return True
 
     # ---------------------------------------------------------------- 反代
@@ -266,8 +305,12 @@ class H(http.server.BaseHTTPRequestHandler):
                 req.add_header('Accept', 'application/json')
             req.add_header('User-Agent', RELAY_UA)
             with _opener.open(req, timeout=RELAY_TIMEOUT) as r:
-                data = r.read()
-                self._send(r.status, r.headers.get('Content-Type') or 'application/json', data)
+                ctype = r.headers.get('Content-Type') or 'application/json'
+                if 'text/event-stream' in ctype.lower() and self.command != 'HEAD':
+                    self._relay_stream(r, ctype)
+                else:
+                    data = r.read()
+                    self._send(r.status, ctype, data)
         except urllib.error.HTTPError as e:
             try:
                 data = e.read()
@@ -278,6 +321,29 @@ class H(http.server.BaseHTTPRequestHandler):
         except Exception as e:
             self._send(502, 'text/plain; charset=utf-8',
                        ('/relay 转发失败（%s）：%s' % (target or RELAY_UP, e)).encode('utf-8'))
+
+    def _relay_stream(self, r, ctype):
+        self.send_response(r.status)
+        self._cors()
+        self.send_header('Cache-Control', 'no-store')
+        self.send_header('X-Accel-Buffering', 'no')
+        self.send_header('Content-Type', ctype)
+        self.send_header('Transfer-Encoding', 'chunked')
+        self.end_headers()
+        try:
+            read_fn = getattr(r, 'read1', None) or r.read
+            while True:
+                chunk = read_fn(4096)
+                if not chunk:
+                    break
+                self.wfile.write(('%x\r\n' % len(chunk)).encode('ascii'))
+                self.wfile.write(chunk)
+                self.wfile.write(b'\r\n')
+                self.wfile.flush()
+            self.wfile.write(b'0\r\n\r\n')
+            self.wfile.flush()
+        except (ConnectionResetError, ConnectionAbortedError, BrokenPipeError):
+            self.close_connection = True
 
     # ---------------------------------------------------------------- 图片另存
     # 浏览器给不了绝对路径，所以由本服务代劳：先从 ComfyUI 的 /view 拿图，再写到用户指定目录

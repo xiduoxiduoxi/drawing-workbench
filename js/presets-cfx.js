@@ -1,0 +1,1682 @@
+/* =========================================================================
+   js/presets-cfx.js — 设置绑定、LoRA 搜索式管理栈与 ComfyUI 多预设及内置工作流图
+   ========================================================================= */
+'use strict';
+
+/* ---------------------------------------------------------------- 12. 设置绑定 */
+function syncSetForm() {
+  aiPresetsInit();
+  engPresetsInit();
+  syncAiFields();
+  /* 上下文入口和总开关现在只在上方顶栏 / 上下文配置窗口里，设置页不再重复一份 */
+  syncCcForm();
+  syncAiSec();
+  engSyncUi();
+  renderCtxStat();
+  $('#setNsfw').checked = !!cfg.nsfw;
+  $('#setTheme').value = cfg.theme;
+  $('#setSaveOn').checked = !!(cfg.save && cfg.save.on);
+  $('#setSaveDir').value = (cfg.save && cfg.save.dir) || '';
+  $('#setSaveSub').checked = !!(cfg.save && cfg.save.sub);
+  /* 出图那套（固定提示词 / 采样器 / LoRA / 工作流）已搬到「ComfyUI 生图配置」窗口，
+     但两边共用同一批输入框，这里一起对齐，省得两个入口看到的值不一样 */
+  syncCfxForm();
+}
+function loraBase(name) {
+  /* Windows 上 LoRA 名是 anima\画风用\x.safetensors（反斜杠），只按 / 切会在列表里留下一长串目录 */
+  const s = String(name || '');
+  return s.split(/[\\/]/).pop() || s;
+}
+function loraDir(name) {
+  const s = String(name || '');
+  const i = Math.max(s.lastIndexOf('\\'), s.lastIndexOf('/'));
+  return i > 0 ? s.slice(0, i) : '';
+}
+/* 权重统一走这里：夹在 [-3,3]、保留两位，避免输入框里出现 0.7000000000000001 */
+function loraW0(v) {
+  const n = +v;
+  if (!isFinite(n)) return 1;
+  return Math.round(Math.max(-3, Math.min(3, n)) * 100) / 100;
+}
+function loraPickW() {
+  const el = $('#loraW');
+  return loraW0(el ? el.value : 0.7);
+}
+
+/* LoRA 栈：一行一个，权重直接在行里改（−/＋ 或直接敲数字），拖动左边序号换顺序。
+   老版本是「胶囊墙 + 重新在下拉里找同一个再加一次」才能改权重，等于改一次权重走三步 */
+let loraFlashI = -1;      /* 刚加进来那一行，闪一下，14 个 LoRA 里才找得到 */
+function renderLoraList() {
+  const ls = cfg.comfy.loras || [];
+  const offN = ls.filter(l => l && l.off).length;
+  const box = $('#loraList');
+  if (box) {
+    box.innerHTML = ls.length ? ls.map((l, i) => {
+      const d = loraDir(l.name);
+      return `<div class="lora-row${l.off ? ' off' : ''}${i === loraFlashI ? ' flash' : ''}" data-lora="${i}">`
+        + `<span class="idx" draggable="true" title="拖动调整加载顺序（越靠下＝越后叠加）">${i + 1}</span>`
+        + `<span class="nm" title="${esc(l.name)}"><span class="base">${esc(loraBase(l.name))}</span>`
+        + `${d ? `<span class="dir">${esc(d)}</span>` : ''}</span>`
+        + `<span class="wbox"><button data-act="wm" title="−0.05">−</button>`
+        + `<input class="w" type="number" step="0.05" min="-3" max="3" value="${loraW0(l.w)}" title="直接改数字，或按 ↑↓ 键 / 点 −＋ 微调">`
+        + `<button data-act="wp" title="+0.05">＋</button></span>`
+        + `<span class="ops">`
+        + `<button data-act="up" title="上移">▲</button>`
+        + `<button data-act="down" title="下移">▼</button>`
+        + `<button data-act="tg" class="${l.off ? '' : 'on'}" title="${l.off ? '已停用 —— 点一下恢复加载' : '点一下暂时停用（配置保留，不加载）'}">${l.off ? '○' : '◉'}</button>`
+        + `<button data-act="del" class="del" title="从栈里删掉">×</button>`
+        + `</span></div>`;
+    }).join('') : '<span class="empty">栈是空的 —— 上面搜个名字点一下就进来</span>';
+  }
+  if (box && loraFlashI >= 0) {
+    const r = box.querySelector(`[data-lora="${loraFlashI}"]`);
+    if (r && r.scrollIntoView) r.scrollIntoView({ block: 'nearest' });
+    loraFlashI = -1;
+  }
+  const st = $('#loraStat');
+  if (st) st.textContent = ls.length ? `${ls.length} 个${offN ? `（${offN} 停用）` : ''}` : '';
+}
+
+/* ---- 搜索式添加：一次输入就筛，点候选／回车直接进栈（原来是长下拉里滚+选+再点「加」） ---- */
+let loraHot = 0;
+/* 归一：空格 / 下划线 / 连字符 / 点 / 目录分隔全抹掉。
+   Civitai 下载来的文件名常把下划线换成空格（如 moss画风\chen bin_style_moss_uma_v1.safetensors），
+   人记得的是下划线写法，按原样 substring 比就永远搜不出来 —— 所以两边都归一后再比 */
+function loraFlat(s) {
+  return String(s || '').toLowerCase().replace(/[\s_\-.\u00b7·\\/]+/g, '');
+}
+function loraCands(q) {
+  const all = comfy.loras || [];
+  const s = String(q || '').trim().toLowerCase();
+  if (!s) return all.slice(0, 300);
+  const ws = s.split(/[\s_\-.\u00b7·\\/]+/).filter(Boolean);
+  if (!ws.length) return all.slice(0, 300);
+  const flat = ws.join('');
+  return all.filter(n => {
+    const t = String(n).toLowerCase();
+    if (t.indexOf(s) >= 0) return true;                 /* 原样命中（带目录名也算） */
+    const f = loraFlat(n);
+    if (f.indexOf(flat) >= 0) return true;              /* chen_bin ＝ chen bin ＝ chenbin */
+    let i = 0;                                          /* 多段顺序命中：每段都在，顺序不乱 */
+    for (const p of ws) {
+      const j = f.indexOf(p, i);
+      if (j < 0) return false;
+      i = j + p.length;
+    }
+    return true;
+  }).slice(0, 300);
+}
+function renderLoraPicker(open) {
+  const pop = $('#loraPop'), inp = $('#loraPick');
+  if (!pop || !inp) return;
+  const all = comfy.loras || [];
+  const list = loraCands(inp.value);
+  const have = new Set((cfg.comfy.loras || []).map(l => l && l.name));
+  if (!all.length) {
+    pop.innerHTML = '<div class="none">还没读到 LoRA 清单 —— 点右边 ↻ 读取</div>';
+  } else if (!list.length) {
+    pop.innerHTML = '<div class="none">没有匹配的 LoRA —— 下划线 / 空格 / 连字符算同一个，打几个字就够</div>';
+  } else {
+    if (loraHot >= list.length) loraHot = 0;
+    if (loraHot < 0) loraHot = 0;
+    pop.innerHTML = list.map((n, i) => {
+      const h = have.has(n);
+      return `<div class="item${h ? ' have' : ''}${i === loraHot ? ' hot' : ''}" data-pick="${esc(n)}">`
+        + `<span class="base">${esc(loraBase(n))}</span><span class="dir">${esc(loraDir(n))}</span>`
+        + `${h ? '<span class="tag">已在栈</span>' : ''}</div>`;
+    }).join('');
+    const hot = pop.querySelector('.item.hot');
+    if (hot && hot.scrollIntoView) hot.scrollIntoView({ block: 'nearest' });
+  }
+  if (open) pop.classList.add('on');
+}
+function loraAddByName(name, quiet) {
+  if (!name) { toast('先点 ↻ 读取 LoRA 清单'); return false; }
+  const w = loraPickW();
+  cfg.comfy.loras = cfg.comfy.loras || [];
+  const ex = cfg.comfy.loras.find(l => l && l.name === name);
+  if (ex) {
+    ex.w = w; delete ex.off;
+    loraFlashI = cfg.comfy.loras.indexOf(ex);
+    if (!quiet) toast(`已在栈里，权重改成 ${w}：${loraBase(name)}`, 2600);
+  } else {
+    cfg.comfy.loras.push({ name, w });
+    loraFlashI = cfg.comfy.loras.length - 1;
+  }
+  saveCfx(); renderLoraList();
+  return true;
+}
+
+/* 点行内按钮：删 / 上下移 / 停用 / 权重 ±0.05 */
+$('#loraList').addEventListener('click', e => {
+  const row = e.target.closest('.lora-row');
+  if (!row) return;
+  const btn = e.target.closest('[data-act]');
+  if (!btn) return;
+  const i = +row.dataset.lora, ls = cfg.comfy.loras || [], it = ls[i];
+  if (!it) return;
+  const act = btn.dataset.act;
+  if (act === 'del') {
+    ls.splice(i, 1);
+    saveCfx(); renderLoraList();
+    toast(`已移除 ${loraBase(it.name)}（现在 ${ls.length} 个）`, 2600);
+    return;
+  }
+  if (act === 'up' || act === 'down') {
+    const j = act === 'up' ? i - 1 : i + 1;
+    if (j < 0 || j >= ls.length) return;
+    const t = ls[j]; ls[j] = ls[i]; ls[i] = t;
+    saveCfx(); renderLoraList();
+    return;
+  }
+  if (act === 'tg') {
+    it.off = !it.off;
+    saveCfx(); renderLoraList();
+    const on = ls.filter(l => l && !l.off).length;
+    toast(it.off ? `已停用 ${loraBase(it.name)}（配置留着，生效 ${on}/${ls.length}）`
+      : `已启用 ${loraBase(it.name)}（生效 ${on}/${ls.length}）`, 2400);
+    return;
+  }
+  if (act === 'wm' || act === 'wp') {
+    it.w = loraW0((+it.w || 0) + (act === 'wp' ? 0.05 : -0.05));
+    saveCfx(); renderLoraList();
+    return;
+  }
+});
+/* 权重数字直接敲：输入过程中只写 cfg、不重渲染，否则光标会被踢掉 */
+$('#loraList').addEventListener('input', e => {
+  const inp = e.target.closest('input.w');
+  if (!inp) return;
+  const row = inp.closest('.lora-row');
+  const it = (cfg.comfy.loras || [])[+row.dataset.lora];
+  if (!it) return;
+  const v = parseFloat(inp.value);
+  if (!isFinite(v)) return;
+  it.w = loraW0(v);
+  saveCfx();
+});
+$('#loraList').addEventListener('change', e => {
+  const inp = e.target.closest('input.w');
+  if (!inp) return;
+  const row = inp.closest('.lora-row');
+  const it = (cfg.comfy.loras || [])[+row.dataset.lora];
+  if (!it) return;
+  it.w = loraW0(inp.value);
+  inp.value = it.w;                     /* 别让 1.3000000000000003 这种留在框里 */
+  saveCfx();
+});
+/* 拖动左边的序号换顺序（↑↓ 按钮是给键盘用户和小屏用的） */
+let loraDragI = -1;
+$('#loraList').addEventListener('dragstart', e => {
+  const idx = e.target.closest('.idx');
+  if (!idx) { e.preventDefault(); return; }
+  const row = idx.closest('.lora-row');
+  loraDragI = +row.dataset.lora;
+  row.classList.add('drag');
+  try { e.dataTransfer.setData('text/plain', String(loraDragI)); e.dataTransfer.effectAllowed = 'move'; } catch (er) { }
+});
+$('#loraList').addEventListener('dragover', e => {
+  if (loraDragI < 0) return;
+  const row = e.target.closest('.lora-row');
+  if (!row) return;
+  e.preventDefault();
+  $$('#loraList .lora-row').forEach(r => r.classList.toggle('drop', r === row));
+});
+$('#loraList').addEventListener('drop', e => {
+  if (loraDragI < 0) return;
+  const row = e.target.closest('.lora-row');
+  if (!row) return;
+  e.preventDefault();
+  const to = +row.dataset.lora, ls = cfg.comfy.loras || [];
+  const from = loraDragI;
+  loraDragI = -1;
+  if (from === to || !ls[from]) { renderLoraList(); return; }
+  const moved = ls.splice(from, 1)[0];
+  ls.splice(to, 0, moved);
+  saveCfx(); renderLoraList();
+});
+$('#loraList').addEventListener('dragend', () => {
+  loraDragI = -1;
+  $$('#loraList .lora-row').forEach(r => r.classList.remove('drop', 'drag'));
+});
+
+/* 搜索框：输入即筛，↑↓ 选题，回车／点击进栈；加完清空输入、列表留着，方便连着加好几个 */
+$('#loraPick').addEventListener('input', () => { loraHot = 0; renderLoraPicker(true); });
+$('#loraPick').addEventListener('focus', () => { loraHot = 0; renderLoraPicker(true); });
+$('#loraPick').addEventListener('keydown', e => {
+  const list = loraCands($('#loraPick').value);
+  if (e.key === 'ArrowDown') {
+    e.preventDefault(); loraHot = Math.min(loraHot + 1, Math.max(0, list.length - 1)); renderLoraPicker(true);
+  } else if (e.key === 'ArrowUp') {
+    e.preventDefault(); loraHot = Math.max(loraHot - 1, 0); renderLoraPicker(true);
+  } else if (e.key === 'Escape') {
+    $('#loraPop').classList.remove('on');
+  } else if (e.key === 'Enter') {
+    e.preventDefault();
+    if (!list.length) { toast('没有匹配的 LoRA'); return; }
+    loraAddByName(list[Math.min(loraHot, list.length - 1)]);
+    $('#loraPick').value = ''; loraHot = 0; renderLoraPicker(true);
+  }
+});
+/* 候选点下去别让输入框失焦（否则面板先关、点击落空） */
+$('#loraPop').addEventListener('mousedown', e => { if (e.target.closest('[data-pick]')) e.preventDefault(); });
+$('#loraPop').addEventListener('click', e => {
+  const it = e.target.closest('[data-pick]');
+  if (!it) return;
+  loraAddByName(it.dataset.pick);
+  $('#loraPick').value = ''; loraHot = 0; renderLoraPicker(true);
+});
+document.addEventListener('mousedown', e => {
+  if (e.target.closest('#loraCombo')) return;
+  const p = $('#loraPop');
+  if (p) p.classList.remove('on');
+});
+/* 新加 LoRA 用的权重：−/＋ 微调，改完记住，下次打开还是这个数 */
+$('#btnLoraAdd').addEventListener('click', () => {
+  if (!comfy.loras.length) { toast('先点 ↻ 读取 LoRA 清单'); return; }
+  const list = loraCands($('#loraPick').value);
+  if (!list.length) { toast('没有匹配的 LoRA'); return; }
+  loraAddByName(list[Math.min(loraHot, list.length - 1)]);
+  $('#loraPick').value = ''; loraHot = 0; renderLoraPicker(true);
+  $('#loraPick').focus();
+});
+['loraWMinus', 'loraWPlus'].forEach(id => $('#' + id).addEventListener('click', () => {
+  const v = loraW0((+$('#loraW').value || 0) + (id === 'loraWPlus' ? 0.05 : -0.05));
+  $('#loraW').value = v;
+  cfg.comfy.loraW = v;
+  saveCfx();
+}));
+$('#loraW').addEventListener('change', () => {
+  const v = loraW0($('#loraW').value);
+  $('#loraW').value = v;
+  cfg.comfy.loraW = v;
+  saveCfx();
+});
+/* 批量：全部启用 / 全部停用 / 清空（14 个 LoRA 一个个点停用太费手） */
+$$('[data-loraall]').forEach(b => b.addEventListener('click', () => {
+  const ls = cfg.comfy.loras || [];
+  if (!ls.length) return;
+  const m = b.dataset.loraall;
+  if (m === 'clear') {
+    if (!confirm(`清空当前预设的 ${ls.length} 个 LoRA？`)) return;
+    ls.length = 0;
+  } else {
+    const off = m === 'off';
+    ls.forEach(l => { if (!l) return; if (off) l.off = true; else delete l.off; });
+  }
+  saveCfx(); renderLoraList();
+  toast(m === 'clear' ? 'LoRA 栈已清空'
+    : (m === 'off' ? `已全部停用（${ls.length} 个，配置都留着）` : `已全部启用（${ls.length} 个）`), 2600);
+}));
+$('#btnLoraRefresh').addEventListener('click', async () => { await loadComfyMeta(); toast('已刷新 LoRA'); renderLoraPicker(); });
+
+/* ---------------------------------------------------------------- 12. ComfyUI 生图配置（多预设）
+   一套「出图配置」＝ 固定提示词 + 采样器 + LoRA 栈 + 工作流 + 步数/CFG。拆成独立窗口（顶栏「ComfyUI 生图配置」），
+   可以存多套，一键切。和 AI 接口预设同一个思路：
+   cfg.fixed / cfg.comfy / cfg.params 永远是「实时真相」（出图只读它们），预设只是快照——
+   切预设＝把快照灌进这三个对象，改字段＝回写当前预设。 */
+const CFX_WAI_NAME = 'waiANIMA v10 · 14LoRA';
+/* 从「修复_waiANIMA_v10Base10_本机适配版_14LoRA全量.json」提炼：原图 152 个节点里，
+   upscale / hiresFix / face detailer / 调色 / LoraManager 随机池 / 调色 subgraph 全部去掉，
+   只留工作台内置的那张最简图（UNET + CLIP + VAE → 14×LoraLoader → KSampler → VAEDecode → SaveImage）。
+   LoRA 名必须是 ComfyUI 服务器清单里的原样字符串（Windows 反斜杠），否则 Value not in list。 */
+const CFX_WAI_LORAS = [
+  { name: 'anima\\workflow_waiANIMA\\alf (silver palace).safetensors', w: 0.70 },
+  { name: 'anima\\workflow_waiANIMA\\@silver palace_anima_ver20.safetensors', w: 0.60 },
+  { name: 'anima\\workflow_waiANIMA\\_kir v1.safetensors', w: 0.70 },
+  { name: 'anima\\画风用\\nffastyle_animaV1.4.safetensors', w: 0.38 },
+  { name: 'anima\\workflow_waiANIMA\\hrain_style.safetensors', w: 0.65 },
+  { name: 'anima\\workflow_waiANIMA\\shion_(mirudakemann) style for Anima.safetensors', w: 0.21 },
+  { name: 'anima\\workflow_waiANIMA\\748cmv3_animav1-000060.safetensors', w: 0.34 },
+  { name: 'anima\\workflow_waiANIMA\\Ymstyle_animaV1.0.safetensors', w: 0.57 },
+  { name: 'anima\\workflow_waiANIMA\\rendering_detailer_base10-000400.safetensors', w: 0.30 },
+  { name: 'anima\\画风用\\anima_context_detailer_base10.safetensors', w: 0.50 },
+  { name: 'anima\\workflow_waiANIMA\\anima-highres-aesthetic-boost.safetensors', w: 0.60 },
+  { name: 'anima\\workflow_waiANIMA\\anima-base-1-masterpiece-v51.safetensors', w: 0.40 },
+  { name: 'anima\\workflow_waiANIMA\\lighting_base10-000100.safetensors', w: 0.50 },
+  { name: 'anima\\workflow_waiANIMA\\zoda_v3_anima.safetensors', w: 0.50 }
+];
+/* 老「默认（改动前）」那套的 LoRA 栈：原先埋在自定义工作流的节点 48（WeiLinPromptUIOnlyLoraStack，
+   lora_str 里 10 条），2026-11-13 一次性搬进面板的 LoRA 栈，之后改权重/增删都在面板里做。
+   权重是当时的值；c=1 对应原图的 text_encoder_weight（文本编码器强度）。名字按 ComfyUI 清单核对过。 */
+const CFX_DEF_LORAS = [
+  { name: 'anima\\画风用\\bakaE79AAEE882A4.Md2S.safetensors', w: 0.75, c: 1 },
+  { name: 'anima\\画风用\\nffastyle_animaV1.4.safetensors', w: 0.60, c: 1 },
+  { name: 'anima\\画风用\\sby1_epoch14.safetensors', w: 0.50, c: 1 },
+  { name: 'anima\\画风用\\reina1_v1_epoch16.safetensors', w: 0.70, c: 1 },
+  { name: 'anima\\画风用\\@animeface2-000010.safetensors', w: 0.72, c: 1 },
+  { name: 'anima\\画风用\\p1ct01_v1_epoch20.safetensors', w: 0.30, c: 1 },
+  { name: 'anima\\画风用\\wlop-2_v1_epoch15.safetensors', w: 0.30, c: 1 },
+  { name: 'anima\\画风用\\gpt-image-2_anima-base1_v1-1.safetensors', w: 0.40, c: 1 },
+  { name: 'anima\\画风用\\front_lighting_anima_2.safetensors', w: 0.50, c: 1 },
+  { name: 'anima\\画风用\\anima_context_detailer_base10.safetensors', w: 0.30, c: 1 }
+];
+const CFX_WAI = {
+  name: CFX_WAI_NAME,
+  fixed: {
+    pos: 'masterpiece, best quality, absurdres, newest, very aesthetic, amazing quality, ultra detailed, pale skin, score_7, score_8, score_9',
+    neg: 'worst quality, low quality, lowres, score_1, score_2, score_3, blurry, jpeg artifacts, bad anatomy, watermark, artist name, pubic hair, censored, bad hands, extra fingers, blurry eyes',
+    posAt: 'pre', negOn: true
+  },
+  comfy: {
+    sel: 'unet:anima_aestheticV11.safetensors',
+    clip: 'qwen306BBaseAnima_1.safetensors', clipType: 'stable_diffusion',
+    vae: 'qwen_image_vae.safetensors',
+    sampler: 'er_sde', scheduler: 'simple',
+    workflow: '',
+    loras: CFX_WAI_LORAS
+  },
+  params: { steps: 30, cfg: 4 }
+};
+
+/* ---------------------------------------------------------------- 预设②：Anima2.9B Turbo · 基础生图
+   来源：`E:\迅雷下载\479195618539580_SeedVR2_00001_.json`（Aaalice 那套 97 节点 / 31 子图 / 4 预设的大图）。
+   只留「出图」这条主链，一共 9 个节点（原图 97 个），作者的外壳全砍了——
+   侧边栏预设系统、提示词扩写（PromptExpand 走 LLM）、图生图取图、图库选择器（AaaliceImagePicker 会卡住等人点选）、
+   WD-Timm 打标、Krea 噪点增强、rgthree 对比器、桌面通知、条件保存、VRAM 清理、多套 LoRA 开关，
+   以及 SeedVR2 放大段（FloatConstant/Resize/Rebatch/SeedVR2Preprocess/Conditioning/PostProcessing）。
+   留下的链＝底模 12 步 cfg1.5 er_sde → 解码 → 存图，一次大概十几秒。
+   底模/CLIP/VAE/采样器/步数/CFG 都跟着面板走（injectWorkflow 只改提示词、尺寸、采样参数）。 */
+const CFX_UP_NAME = 'Anima2.9B Turbo · 基础生图';
+const CFX_UP_NAME_OLD = 'Anima2.9B Turbo · SeedVR2 1.5x';   /* 旧名，启动时迁移掉 */
+const CFX_UP_NEG = 'extra toes, lowres, (bad), text, error, fewer, extra, missing, worst quality, '
+  + 'jpeg artifacts, low quality, watermark, unfinished, displeasing, oldest, early, signature, '
+  + 'artistic error, username, bad feet, scan, [abstract], english text, shiny hair, overexposed, '
+  + 'blown out highlights, washed out, bloom everywhere';
+function cfxUpGraph() {
+  return {
+    '1': { class_type: 'UNETLoader', inputs: { unet_name: 'silvermoonmixAnima_v23.safetensors', weight_dtype: 'default' } },
+    '2': { class_type: 'SkipLayerGuidanceDiTSimple', inputs: {
+      model: ['1', 0], double_layers: '', single_layers: '22', start_percent: 0, end_percent: 0.5 } },
+    '3': { class_type: 'CLIPLoader', inputs: { clip_name: 'qwen_3_06b_base.safetensors', type: 'krea2', device: 'default' } },
+    '4': { class_type: 'VAELoader', inputs: { vae_name: 'qwen_image_vae.safetensors' } },
+    '5': { class_type: 'CLIPTextEncode', inputs: { text: '', clip: ['3', 0] } },
+    '6': { class_type: 'CLIPTextEncode', inputs: { text: '', clip: ['3', 0] } },
+    '7': { class_type: 'EmptyLatentImage', inputs: { width: 1024, height: 1536, batch_size: 1 } },
+    '8': { class_type: 'KSampler', inputs: {
+      seed: 0, steps: 12, cfg: 1.5, sampler_name: 'er_sde', scheduler: 'simple', denoise: 1,
+      model: ['2', 0], positive: ['5', 0], negative: ['6', 0], latent_image: ['7', 0] } },
+    '9': { class_type: 'VAEDecodeTiled', inputs: {
+      samples: ['8', 0], vae: ['4', 0], tile_size: 512, overlap: 64, temporal_size: 64, temporal_overlap: 8 } },
+    '10': { class_type: 'SaveImage', inputs: { filename_prefix: 'wb_anima', images: ['9', 0] } }
+  };
+}
+const CFX_UP = {
+  name: CFX_UP_NAME,
+  fixed: { pos: '', neg: CFX_UP_NEG, posAt: 'pre', negOn: true },   /* 原工作流正向前缀就是空的，别硬加质量词 */
+  comfy: {
+    sel: 'unet:silvermoonmixAnima_v23.safetensors',
+    clip: 'qwen_3_06b_base.safetensors', clipType: 'krea2',
+    vae: 'qwen_image_vae.safetensors',
+    sampler: 'er_sde', scheduler: 'simple',
+    workflow: JSON.stringify(cfxUpGraph()),
+    loras: []
+  },
+  params: { steps: 12, cfg: 1.5 }
+};
+
+/* ---------------------------------------------------------------- 预设③：MOSS-Image · 基础生图
+   ⚠️ MOSS 不能照抄 Anima 那套（EmptyLatentImage + KSampler）：它是 Flux2 架构，
+   必须走 EmptyFlux2LatentImage → CFGGuider(cfg) → Flux2Scheduler(步数/尺寸) → SamplerCustomAdvanced，
+   用普通 KSampler 出来的是一屏彩色抽象色块（2026-11-14 实测两次）。
+   参数也不在一处：步数在 Flux2Scheduler、CFG 在 CFGGuider、种子在 RandomNoise、尺寸在 EmptyFlux2LatentImage，
+   所以 injectWorkflow 里另开了一条 cfxInjectFlux2 分支专门灌这几个节点。
+   底模/编码器来自 HF `Comfy-Org/MOSS-Image`：底模 int8 5.04G + Qwen3.5-9B 编码器 9.08G，VAE 复用 flux2-vae。
+   10G 显存必须带 --disable-dynamic-vram 启动，否则两个大件在显存里反复换页、卡 0%。 */
+const CFX_MOSS_NAME = 'MOSS-Image · 基础生图';
+const CFX_MOSS_NEG = 'extra toes, lowres, (bad), text, error, fewer, extra, missing, worst quality, '
+  + 'jpeg artifacts, low quality, watermark, unfinished, displeasing, oldest, early, signature, '
+  + 'artistic error, username, bad feet, scan, [abstract], english text';
+function cfxMossGraph() {
+  return {
+    '1': { class_type: 'UNETLoader', inputs: { unet_name: 'moss_image_base_int8_convrot.safetensors', weight_dtype: 'default' } },
+    '2': { class_type: 'CLIPLoader', inputs: { clip_name: 'qwen3.5_9b_int8_convrot.safetensors', type: 'moss_image', device: 'default' } },
+    '3': { class_type: 'VAELoader', inputs: { vae_name: 'flux2-vae.safetensors' } },
+    '4': { class_type: 'CLIPTextEncode', inputs: { text: '', clip: ['2', 0] } },
+    '5': { class_type: 'CLIPTextEncode', inputs: { text: '', clip: ['2', 0] } },
+    '6': { class_type: 'CFGGuider', inputs: { model: ['1', 0], positive: ['4', 0], negative: ['5', 0], cfg: 1 } },
+    '7': { class_type: 'KSamplerSelect', inputs: { sampler_name: 'euler' } },
+    '8': { class_type: 'Flux2Scheduler', inputs: { steps: 20, width: 1024, height: 1536 } },
+    '9': { class_type: 'RandomNoise', inputs: { noise_seed: 0 } },
+    '10': { class_type: 'EmptyFlux2LatentImage', inputs: { width: 1024, height: 1536, batch_size: 1 } },
+    '11': { class_type: 'SamplerCustomAdvanced', inputs: {
+      noise: ['9', 0], guider: ['6', 0], sampler: ['7', 0], sigmas: ['8', 0], latent_image: ['10', 0] } },
+    '12': { class_type: 'VAEDecode', inputs: { samples: ['11', 0], vae: ['3', 0] } },
+    '13': { class_type: 'SaveImage', inputs: { filename_prefix: 'wb_moss', images: ['12', 0] } }
+  };
+}
+const CFX_MOSS = {
+  name: CFX_MOSS_NAME,
+  fixed: { pos: '', neg: CFX_MOSS_NEG, posAt: 'pre', negOn: true },   /* 作者原图正向就是空的 */
+  comfy: {
+    sel: 'unet:moss_image_base_int8_convrot.safetensors',
+    clip: 'qwen3.5_9b_int8_convrot.safetensors', clipType: 'moss_image',
+    vae: 'flux2-vae.safetensors',
+    sampler: 'euler', scheduler: 'simple',   /* scheduler 对 MOSS 无意义，填它是为了让摘要那行好看 */
+    workflow: JSON.stringify(cfxMossGraph()),
+    loras: []
+  },
+  params: { steps: 20, cfg: 1 }
+};
+
+/* ---------------------------------------------------------------- 预设④⑤：MOSS-Image-SFT（加速 / 原速）
+   来源：`F:\AI下载\MOSS-Image-SFT 一键加速开关版.json`（B站 @是古手梨花sama 的 26 节点 UI 图）。
+   原图靠 PrimitiveBoolean + 3 颗 ComfySwitchNode 联动「模型分支 / 步数 / CFG」，工作台这边不搬那套开关
+   （本来就能直接改步数、CFG、LoRA 栈），改成图里按 accel 分支，两条预设各带一套默认参数：
+     加速：UNET → ModelSamplingAuraFlow(shift5) → LoRA 链 → KSampler(8, cfg1, euler/sgm_uniform)
+     原速：UNET → ModelSamplingAuraFlow(shift5) → SkipLayerGuidanceDiTSimple(22, 前50%) → LoRA 链 → KSampler(50, cfg3)
+   ⚠️ LoRA 链完全照面板来（2026-11-15 按用户要求改）：加速档不再自动补 DMD、原速档不再自动摘 DMD/DMD2，
+      面板里挂了几支、权重多少，就原样接几支。加速预设自带的那支 DMD 0.7 只是它的初始栈，
+      用户删掉就不会再被代码加回来；要 8 步加速就自己在面板里挂 DMD，要 50 步纯净就自己删。
+   ⚠️ 三个坑：
+   ① MOSS 在这张图里走的是普通 KSampler（不是 Flux2 的 CFGGuider/Flux2Scheduler），
+      但**前提是前面挂了 ModelSamplingAuraFlow(shift 5)**；少这一颗就是满屏彩色色块（2026-11-14 复现过）。
+   ② LoRA 用 LoraLoaderModelOnly：作者原图就是只动 model。MOSS 的文本编码器是 9B 的 qwen3.5，
+      别让 LoRA 去动 CLIP，一是不稳，二是慢。
+   ③ 本机放的是 int8 量化版（moss_image_sft_int8_convrot / qwen3.5_9b_int8_convrot），
+      作者写的 bf16 文件名在这儿不存在，别照抄。 */
+const CFX_MOSS_SFT_DMD = 'moss画风\\MOSS-Image-SFT-8steps-DMD_latest.safetensors';
+const CFX_MOSS_SFT_ACCEL = 'MOSS-SFT · 加速 8步';
+const CFX_MOSS_SFT_SLOW = 'MOSS-SFT · 原速 50步';
+const CFX_MOSS_SFT_NEG = 'worst quality, bad anatomy, watermark, jpeg artifact, '
+  + 'extra toes, extra fingers, low quality, blurry, text, signature';
+/* 第七套内置（2026-11-14 晚）：用户那串 <lora:名:权重> 里的 17 支「MOSS Image」画风栈。
+   ⚠️ 只收底座是 MOSS Image 的；tekito-midori_v2_epoch40 / 1999v1_step00001500 是 Anima 底座，不进栈。
+   名字必须是 ComfyUI 服务端清单里的原样 Windows 反斜杠名（<lora:> 的短名进不了 LoraLoader）。
+   第一支 lodestones-8-steps-dmd2-lora 就是 8 步 DMD2 蒸馏权重，所以这套按加速档跑：8 步 / CFG 1。 */
+const CFX_MOSS_STACK_NAME = 'MOSS-SFT · 画风栈 17支';
+const CFX_MOSS_STACK_LORAS = [
+  { name: 'moss画风\\lodestones-8-steps-dmd2-lora.safetensors', w: 1.00 },
+  { name: 'moss画风\\sby1_v1_step1100.safetensors', w: 0.20 },
+  { name: 'moss画风\\ba_style_moss_uma_v1_1000.safetensors', w: 0.40 },
+  { name: 'moss画风\\meion_moss_style_heal_lora_rd64_15MP-step_00006000.safetensors', w: 0.20 },
+  { name: 'moss画风\\moss_anima_pure_text_slider_rank16.safetensors', w: 1.00 },
+  { name: 'moss画风\\moss_context_detaile_tweaker_20261018_rank2.safetensors', w: 0.75 },
+  { name: 'moss画风\\kouyafu_moss.safetensors', w: 0.75 },
+  { name: 'moss画风\\betanonbeet_Moss_v1_step2600.safetensors', w: 0.20 },
+  { name: 'moss画风\\alllisso_moss.safetensors', w: 0.65 },
+  { name: 'moss画风\\sky02mossv2.safetensors', w: 0.80 },
+  { name: 'moss画风\\dyfstyle_c1-st6000.safetensors', w: 0.25 },
+  { name: 'moss画风\\mossNai5E585B6E4B889.Ng66.safetensors', w: 0.25 },
+  { name: 'moss画风\\moss_RBEv2.safetensors', w: 1.00 },
+  { name: 'moss画风\\Moss-Afterlight-V1.safetensors', w: 1.00 },
+  { name: 'moss画风\\nijireol-lora2k-nb22-comfy.safetensors', w: 0.40 },
+  { name: 'moss画风\\moss-mixdark_v2_lora_e100.safetensors', w: 0.40 },
+  { name: 'moss画风\\sky02mossv1.safetensors', w: 0.80 }
+];
+/* 图本身按当前配置现搭（底模 / LoRA 栈 / 步数 / CFG / 尺寸全跟着面板走）：
+   面板加一个 LoRA 就往链上多接一颗，不用手改 JSON。 */
+function cfxMossSftGraph(pos, neg, seed, batch) {
+  const accel = cfg.comfy.accel !== false;
+  const sz = currentSize();
+  const m = selMode();
+  const wf = {
+    '1': { class_type: 'UNETLoader', inputs: {
+      unet_name: m.mode === 'unet' ? m.name : 'moss_image_sft_int8_convrot.safetensors', weight_dtype: 'default' } },
+    '2': { class_type: 'ModelSamplingAuraFlow', inputs: { model: ['1', 0], shift: 5, sampling: 'flow' } },
+    '3': { class_type: 'CLIPLoader', inputs: {
+      clip_name: cfg.comfy.clip || 'qwen3.5_9b_int8_convrot.safetensors',
+      type: cfg.comfy.clipType || 'moss_image', device: 'default' } },
+    '4': { class_type: 'VAELoader', inputs: { vae_name: cfg.comfy.vae || 'flux2-vae.safetensors' } }
+  };
+  let modelRef = ['2', 0];
+  /* 原速档：作者把 SLG 放在「不走 DMD」那条分支上，负向跳层 22、只在前 50% 生效 */
+  if (!accel) {
+    wf['5'] = { class_type: 'SkipLayerGuidanceDiTSimple', inputs: {
+      model: modelRef, double_layers: '', single_layers: '22', start_percent: 0, end_percent: 0.5 } };
+    modelRef = ['5', 0];
+  }
+  /* LoRA 栈＝面板栈，一颗不多一颗不少：不按档位补 DMD、也不按档位摘 DMD（2026-11-15 用户要求）。
+     以前那套「加速档没 DMD 就自动补 0.7 / 原速档把 DMD2 摘掉」的设定全部去掉——
+     现在面板里写了什么就提交什么，8 步糊不糊、50 步带不带蒸馏权重，都由用户自己在栈里决定。 */
+  const stack = (cfg.comfy.loras || []).filter(l => l && l.name && !l.off).map(l => ({ name: l.name, w: +l.w || 1 }));
+  let nid = 20;
+  stack.forEach(l => {
+    const id = 'lora' + (nid++);
+    wf[id] = { class_type: 'LoraLoaderModelOnly', inputs: { model: modelRef, lora_name: l.name, strength_model: l.w } };
+    modelRef = [id, 0];
+  });
+  wf['6'] = { class_type: 'CLIPTextEncode', inputs: { text: pos, clip: ['3', 0] } };
+  wf['7'] = { class_type: 'CLIPTextEncode', inputs: { text: neg, clip: ['3', 0] } };
+  wf['8'] = { class_type: 'EmptyFlux2LatentImage', inputs: {
+    width: sz.w, height: sz.h, batch_size: Math.max(1, Math.min(8, +(batch || 1))) } };
+  wf['9'] = { class_type: 'KSampler', inputs: {
+    seed, steps: +cfg.params.steps || (accel ? 8 : 50), cfg: +cfg.params.cfg,
+    sampler_name: cfg.comfy.sampler || 'euler', scheduler: cfg.comfy.scheduler || 'sgm_uniform', denoise: 1,
+    model: modelRef, positive: ['6', 0], negative: ['7', 0], latent_image: ['8', 0] } };
+  wf['10'] = { class_type: 'VAEDecode', inputs: { samples: ['9', 0], vae: ['4', 0] } };
+  wf['11'] = { class_type: 'SaveImage', inputs: { filename_prefix: 'wb_moss', images: ['10', 0] } };
+  return wf;
+}
+function cfxMossSftPreset(name, accel) {
+  return {
+    name,
+    fixed: { pos: '', neg: CFX_MOSS_SFT_NEG, posAt: 'pre', negOn: true },   /* 作者原图正向就是空的 */
+    comfy: {
+      sel: 'unet:moss_image_sft_int8_convrot.safetensors',
+      clip: 'qwen3.5_9b_int8_convrot.safetensors', clipType: 'moss_image',
+      vae: 'flux2-vae.safetensors',
+      sampler: 'euler', scheduler: 'sgm_uniform',
+      workflow: '',                        /* 留空＝走内置的 cfxMossSftGraph，LoRA 栈才接得进去 */
+      /* 加速档的初始栈＝一支 DMD（怕新预设开箱即糊）；这只是预设数据，生成时不再自动增删 */
+      loras: accel ? [{ name: CFX_MOSS_SFT_DMD, w: 0.7 }] : [],
+      arch: 'mossSft', accel
+    },
+    params: accel ? { steps: 8, cfg: 1 } : { steps: 50, cfg: 3 }
+  };
+}
+/* 画风栈预设：参数完全沿用「加速 8步」，只把 LoRA 栈换成那 17 支（顺序＝用户给的 <lora:> 串） */
+function cfxMossStackPreset() {
+  const p = cfxMossSftPreset(CFX_MOSS_STACK_NAME, true);
+  p.comfy.loras = clone(CFX_MOSS_STACK_LORAS);
+  return p;
+}
+
+function cfxSnap() {
+  return {
+    fixed: { pos: cfg.fixed.pos || '', neg: cfg.fixed.neg || '', posAt: cfg.fixed.posAt === 'post' ? 'post' : 'pre', negOn: !!cfg.fixed.negOn },
+    comfy: {
+      base: cfg.comfy.base || '', sel: cfg.comfy.sel || '', clip: cfg.comfy.clip || '',
+      clipType: cfg.comfy.clipType || '', vae: cfg.comfy.vae || '',
+      sampler: cfg.comfy.sampler || '', scheduler: cfg.comfy.scheduler || '',
+      workflow: cfg.comfy.workflow || '',
+      loras: clone(cfg.comfy.loras || []),
+      arch: cfg.comfy.arch || '', accel: cfg.comfy.accel !== false
+    },
+    params: { steps: +(cfg.params.steps || 28), cfg: +(cfg.params.cfg || 7) }
+  };
+}
+/* 老快照里的「9 节点小图」＝内置最简图的前身（当年还没加 LoRA 链）。它和内置图同构，
+   留着反而有害：injectWorkflow 只改提示词/尺寸/采样参数，**不改 unet_name / ckpt_name**——
+   于是这份写死的底模会盖掉下拉框，换模型、改 LoRA 栈都不生效。
+   ⚠️ 判定必须极保守（2026-11-13 踩过坑）：只认「节点类名全在下方白名单里、且没有任何 LoRA 类节点」的图。
+   真·自定义图常带 WeiLinPromptUIOnlyLoraStack / Lora Loader (LoraManager) / Detailer / 调色等节点，
+   只要出现白名单外的类名就绝不清。 */
+/* 从一张工作流里把 LoRA 抽出来（只认 API 格式），两种写法都吃：
+   ① LoraStack 类节点：inputs.lora_str = '[{name,lora,display_name,weight,text_encoder_weight},…]'
+   ② 原生 LoraLoader 链：inputs.lora_name + strength_model / strength_clip
+   返回 [{name, w, c}]，名字统一补 .safetensors、保留服务端原样的 Windows 反斜杠写法。 */
+function cfxWfLoras(text) {
+  const t = String(text || '').trim();
+  if (!t) return [];
+  let g = null;
+  try { const j = JSON.parse(t); g = (j && j.prompt) ? j.prompt : j; } catch (e) { return []; }
+  if (!g || typeof g !== 'object' || Array.isArray(g) || Array.isArray(g.nodes)) return [];
+  const out = [], seen = new Set();
+  const push = (raw, w, c) => {
+    let n = String(raw || '').trim();
+    if (!n) return;
+    n = n.replace(/\//g, '\\');
+    if (!/\.(safetensors|ckpt|pt)$/i.test(n)) n += '.safetensors';
+    if (seen.has(n)) return;
+    seen.add(n);
+    const o = { name: n, w: Math.round((+w || 1) * 1000) / 1000 };
+    if (c === 0 || c) o.c = Math.round((+c) * 1000) / 1000;
+    out.push(o);
+  };
+  Object.keys(g).forEach(id => {
+    const nd = g[id];
+    if (!nd || typeof nd !== 'object') return;
+    const ins = nd.inputs || {};
+    /* ① LoraStack 的 lora_str */
+    if (typeof ins.lora_str === 'string' && ins.lora_str.trim()) {
+      let arr = null;
+      try { arr = JSON.parse(ins.lora_str); } catch (e) { arr = null; }
+      if (Array.isArray(arr)) arr.forEach(x => {
+        if (!x || typeof x !== 'object' || x.hidden === true) return;
+        push(x.lora || x.display_name || x.name, x.weight, x.text_encoder_weight);
+      });
+    }
+    /* ② 原生 LoraLoader */
+    if (/^LoraLoader/i.test(String(nd.class_type || '')) && typeof ins.lora_name === 'string') {
+      push(ins.lora_name, ins.strength_model, ins.strength_clip);
+    }
+  });
+  return out;
+}
+/* 把 LoRA 并进栈（同名跳过，保留栈里现有的权重） */
+function cfxLoraMerge(arr, add) {
+  const have = new Set((arr || []).map(l => l && l.name));
+  let n = 0;
+  (add || []).forEach(l => {
+    if (!l || !l.name || have.has(l.name)) return;
+    arr.push({ ...l }); have.add(l.name); n++;
+  });
+  return n;
+}
+/* 把内置 14 个 LoRA 里缺的按原顺序补回原位（误删 / 导入丢条目 / 手滑点掉时用） */
+function cfxLoraRepair(p) {
+  if (!p || !p.comfy) return 0;
+  const cur = Array.isArray(p.comfy.loras) ? p.comfy.loras.slice() : [];
+  const have = new Set(cur.map(l => l && l.name));
+  let n = 0;
+  CFX_WAI_LORAS.forEach((want, i) => {
+    if (have.has(want.name)) return;
+    cur.splice(Math.min(i, cur.length), 0, { name: want.name, w: want.w });
+    have.add(want.name); n++;
+  });
+  p.comfy.loras = cur;
+  return n;
+}
+/* ------------------------------------------------ 预设初始化（2026-11-15 重写）
+   唯一真相 = localStorage（wb_cfg）里用户自己存的 cfg.cfx.presets：界面上看到几套就是几套。
+   ⚠️ 旧版在这里塞了一串 seeded / upMig / mossSeed / mossSftSeed / mossStackSeed /
+      wfMig / loraFix / loraSeed 的「一次性」播种与迁移。只要配置里缺一个 flag，
+      就会把用户删掉的预设重新塞回来、把改过的「默认（改动前）」里的 LoRA 栈 /
+      工作流框覆盖成代码里的旧值。全部删掉，一个字节都不写回用户预设。
+   代码里那几套内置配置现在只是模板常量：要用的话走 ⚙ →「从内置模板新建」显式导入，
+   由用户自己决定要不要、叫什么名、怎么改；绝不自动进 presets。 */
+function cfxPresetsInit() {
+  if (!Array.isArray(cfg.cfx.presets)) cfg.cfx.presets = [];
+  if (!cfg.cfx.presets.length) {
+    /* 全新环境 / 被清空到 0 套：只拿当前面板快照建一套，不塞任何内置预设 */
+    cfg.cfx.presets = [{ name: '默认', ...cfxSnap() }];
+    cfg.cfx.current = cfg.cfx.presets[0].name;
+    try { saveCfg(); } catch (e) { }
+  }
+  /* 只校正 current 指针（指向被删掉的预设时回退到第一套），不碰任何预设内容 */
+  const names = cfg.cfx.presets.filter(p => p && p.name).map(p => p.name);
+  if (!names.includes(cfg.cfx.current)) cfg.cfx.current = names[0] || cfg.cfx.presets[0].name;
+}
+function cfxList() { cfxPresetsInit(); return cfg.cfx.presets; }
+function cfxCur() {
+  const l = cfxList();
+  return l.find(p => p.name === cfg.cfx.current) || l[0];
+}
+function cfxBrief(p) {
+  const c = (p && p.comfy) || {}, q = (p && p.params) || {};
+  const model = String(c.sel || '未选模型').replace(/^(unet|ckpt):/, '');
+  const n = (c.loras || []).length;
+  const off = (c.loras || []).filter(l => l && l.off).length;
+  return `${model} · ${c.sampler || '?'}/${c.scheduler || '?'} · ${q.steps || '?'} 步 CFG ${q.cfg != null ? q.cfg : '?'}`
+    + ` · ${n ? n + ' LoRA' + (off ? `（${off} 停用）` : '') : '无 LoRA'}`
+    + `${c.arch === 'mossSft' ? (c.accel !== false ? ' · MOSS-SFT 加速图' : ' · MOSS-SFT 原速图') : (c.workflow ? ' · 自定义工作流' : ' · 内置最简图')}`;
+}
+function cfxStash() {
+  const p = cfxCur();
+  if (!p) return;
+  const s = cfxSnap();
+  p.fixed = s.fixed; p.comfy = s.comfy; p.params = s.params;
+}
+function cfxApply(name, quiet) {
+  const p = cfxList().find(x => x.name === name);
+  if (!p) return;
+  /* 切之前先把「刚改还没到点」的那几点改动存进旧预设，别串到新预设里 */
+  try { saveCfx.flush(); } catch (e) { }
+  cfg.cfx.current = p.name;
+  const f = p.fixed || {}, c = p.comfy || {}, q = p.params || {};
+  cfg.fixed.pos = f.pos != null ? f.pos : cfg.fixed.pos;
+  cfg.fixed.neg = f.neg != null ? f.neg : cfg.fixed.neg;
+  cfg.fixed.posAt = f.posAt === 'post' ? 'post' : 'pre';
+  cfg.fixed.negOn = f.negOn !== false;
+  if (c.base) cfg.comfy.base = c.base;          /* 内置预设没写 base＝沿用现在这个地址 */
+  cfg.comfy.sel = c.sel || cfg.comfy.sel;
+  cfg.comfy.clip = c.clip || '';
+  cfg.comfy.clipType = c.clipType || 'qwen_image';
+  cfg.comfy.vae = c.vae || '';
+  cfg.comfy.sampler = c.sampler || 'euler_ancestral';
+  cfg.comfy.scheduler = c.scheduler || 'normal';
+  cfg.comfy.workflow = c.workflow || '';
+  cfg.comfy.loras = Array.isArray(c.loras) ? clone(c.loras) : [];
+  /* 内置图架构：不跟着预设走的话，从 MOSS 切回 Anima 会继续用 Flux2 latent 那套图 */
+  cfg.comfy.arch = c.arch || '';
+  cfg.comfy.accel = c.accel !== false;
+  if (q.steps) cfg.params.steps = +q.steps;
+  if (q.cfg != null && q.cfg !== '') cfg.params.cfg = +q.cfg;
+  saveCfg();
+  syncCfxForm();
+  /* 底模下拉是左栏那个 #ckpt：选项里有就同步过去，没有就等下次刷新模型 */
+  const sel = $('#ckpt');
+  if (sel && cfg.comfy.sel && [...sel.options].some(o => o.value === cfg.comfy.sel)) sel.value = cfg.comfy.sel;
+  $('#steps').value = cfg.params.steps; $('#cfg').value = cfg.params.cfg;
+  renderFinal();
+  if (!quiet) toast(`已切到「${p.name}」：${cfxBrief(p)}`, 3200);
+}
+function renderCfxPresets() {
+  const l = cfxList();
+  const sel = $('#cfxPreset');
+  if (sel) {
+    sel.innerHTML = l.map(p => `<option value="${esc(p.name)}">${esc(p.name)}</option>`).join('');
+    sel.value = cfg.cfx.current;
+  }
+  const box = $('#cfxQuick');
+  if (box) {
+    box.innerHTML = l.map((p, i) =>
+      `<button class="cfx-pre ${p.name === cfg.cfx.current ? 'on' : ''}" data-cfxgo="${esc(p.name)}" data-cfxat="${i}"
+         draggable="true" title="${esc(cfxBrief(p))}｜拖动换位置">${esc(p.name)}</button>`).join('')
+      || '<span class="empty" style="padding:2px 0">还没有预设</span>';
+  }
+}
+/* 拖动胶囊换位置：顺序就是 cfg.cfx.presets 的顺序，下拉框跟着一起变（只有一份顺序，不另存一份） */
+function cfxMovePreset(from, to) {
+  const l = cfxList();
+  if (!(from >= 0 && from < l.length) || !(to >= 0 && to < l.length) || from === to) return;
+  l.splice(to, 0, l.splice(from, 1)[0]);
+  saveCfg();
+  renderCfxPresets();
+}
+function renderCfxStat() {
+  const p = cfxCur();
+  const n = cfxList().length;
+  const st = $('#cfxStat');
+  if (st) st.textContent = `共 ${n} 套生图预设`;
+  const brief = p ? `预设「${cfg.cfx.current}」· ${cfxBrief(p)}` : '';
+  const foot = $('#cfxFoot');
+  if (foot) foot.textContent = brief;
+  const m = selMode();
+  const ms = $('#cfxModelStat');
+  if (ms) {
+    ms.textContent = !cfg.comfy.sel ? '还没读到模型，点「↻ 读取模型」'
+      : usageText(m) + (wfModelTip(m) ? ' · ' + wfModelTip(m) : '');
+  }
+}
+/* 「自定义工作流」里底模节点类型和下拉框对不上时，换底模是不会生效的
+   （injectWorkflow 只改同类型节点的名字）。这里点一句，省得又踩这个坑。 */
+function wfModelTip(m) {
+  const s = String(cfg.comfy.workflow || '').trim();
+  if (!s) return '';
+  let g = null;
+  try { const j = JSON.parse(s); g = (j && j.prompt) ? j.prompt : j; } catch (e) { return ''; }
+  if (!g || typeof g !== 'object' || Array.isArray(g) || Array.isArray(g.nodes)) return '';
+  const cls = Object.keys(g).map(k => String((g[k] || {}).class_type || ''));
+  const hasU = cls.some(c => /^UNETLoader$/.test(c));
+  const hasC = cls.some(c => /^CheckpointLoaderSimple$/.test(c));
+  if (m.mode === 'unet' && hasC && !hasU) return '⚠️ 当前工作流固定使用 Checkpoint，切换 UNET 无效';
+  if (m.mode === 'ckpt' && hasU && !hasC) return '⚠️ 当前工作流固定使用 UNET，切换 Checkpoint 无效';
+  return '';
+}
+function syncCfxForm() {
+  cfxPresetsInit();
+  $('#setFixedPos').value = cfg.fixed.pos || '';
+  $('#setFixedNeg').value = cfg.fixed.neg || '';
+  $$('input[name=fxpos]').forEach(r => { r.checked = r.value === cfg.fixed.posAt; });
+  $('#setFixedNegOn').checked = !!cfg.fixed.negOn;
+  $('#setComfyBase').value = servedBase || cfg.comfy.base || '';
+  $('#setWorkflow').value = cfg.comfy.workflow || '';
+  $('#cfxSteps').value = cfg.params.steps;
+  $('#cfxCfg').value = cfg.params.cfg;
+  fillSelect($('#setSampler'), comfy.samplers.length ? comfy.samplers : [cfg.comfy.sampler], cfg.comfy.sampler);
+  fillSelect($('#setSched'), comfy.scheds.length ? comfy.scheds : [cfg.comfy.scheduler], cfg.comfy.scheduler);
+  if ($('#loraW')) {
+    $('#loraW').value = loraW0(cfg.comfy.loraW === undefined ? 0.7 : cfg.comfy.loraW);
+    if ($('#loraPick')) $('#loraPick').value = '';      /* 搜索框不跟预设走，切预设清空 */
+  }
+  renderLoraList();
+  renderLoraPicker();
+  renderCfxPresets();
+  renderCfxStat();
+}
+function cfxMenuAction(act) {
+  const list = cfxList(), cur = cfxCur();
+  const askName = (msg, def) => {
+    const v = prompt(msg, def);
+    return v == null ? null : String(v).trim();
+  };
+  if (act === 'new') {
+    const v = askName('新预设名称（例：waiANIMA 精简 / SDXL 备用）：', '预设 ' + (list.length + 1));
+    if (!v) return;
+    const name = cfxUniqName(v);
+    list.push({ name, ...cfxSnap() });          /* 新预设＝从当前这套复制一份，改完就是新的一套 */
+    cfg.cfx.current = name;
+    saveCfg(); renderCfxPresets(); renderCfxStat();
+    toast(`已新建「${name}」`);
+    return;
+  }
+  if (act === 'dup') {
+    const v = askName('另存为：', cur.name + ' 副本');
+    if (!v) return;
+    const name = cfxUniqName(v);
+    cfxStash();
+    list.push({ name, ...clone({ fixed: cur.fixed, comfy: cur.comfy, params: cur.params }) });
+    cfg.cfx.current = name;
+    saveCfg(); renderCfxPresets(); renderCfxStat();
+    toast(`已另存为「${name}」`);
+    return;
+  }
+  if (act === 'rename') {
+    const v = askName('改名为：', cur.name);
+    if (!v || v === cur.name) return;
+    if (list.some(p => p.name === v)) { toast('已经有同名预设了'); return; }
+    cur.name = v; cfg.cfx.current = v;
+    saveCfg(); renderCfxPresets(); renderCfxStat();
+    toast('已改名为「' + v + '」');
+    return;
+  }
+  if (act === 'delete') {
+    if (list.length <= 1) { toast('至少留一套预设'); return; }
+    if (!confirm(`删除预设「${cur.name}」？`)) return;
+    const i = list.findIndex(p => p.name === cur.name);
+    list.splice(i, 1);
+    cfxApply(list[Math.max(0, i - 1)].name, true);
+    saveCfg(); renderCfxPresets(); renderCfxStat();
+    toast(`已删除，当前用「${cfg.cfx.current}」`);
+    return;
+  }
+  if (act === 'harvest') {
+    /* 把当前预设工作流里的 LoRA 抽到栈里（导入别人的图后手动补一步） */
+    const got = cfxWfLoras(cur.comfy && cur.comfy.workflow);
+    if (!got.length) {
+      toast(cur.comfy && cur.comfy.workflow ? '这张工作流里没找到 LoRA（只认 API 格式的 lora_str / LoraLoader）' : '「' + cur.name + '」的工作流框是空的', 4000);
+      return;
+    }
+    if (!Array.isArray(cur.comfy.loras)) cur.comfy.loras = [];
+    const n = cfxLoraMerge(cur.comfy.loras, got);
+    if (confirm(`从工作流里抽到 ${got.length} 个 LoRA（新增 ${n} 个）。\n\n抽完要不要清空工作流框？\n· 确定＝清空，改走内置图（LoRA 链由面板接管，推荐）\n· 取消＝保留，工作流里的 LoRA 会和面板里的重复叠加`)) cur.comfy.workflow = '';
+    if (cfg.cfx.current === cur.name) {
+      cfg.comfy.loras = clone(cur.comfy.loras);
+      cfg.comfy.workflow = cur.comfy.workflow || '';
+      renderLoraList(); syncCfxForm();
+    }
+    saveCfg(); renderCfxPresets(); renderCfxStat();
+    toast(`已把 ${got.length} 个 LoRA 放进栈（新增 ${n} 个，现在 ${cfg.cfx.current === cur.name ? cfg.comfy.loras.length : cur.comfy.loras.length} 个）${cur.comfy.workflow ? '' : '，工作流框已清空'}`, 4200);
+    return;
+  }
+  if (act === 'fixlora') {
+    /* 旧版按名字找「内置那套」——用户删掉/改名后就找不到，而且会把代码里的旧清单盖到别的预设上。
+       现在只作用于当前这套，且必须显式确认（补的是 Anima 底座的 14 支，MOSS 预设别用）。 */
+    if (!confirm(`给当前预设「${cur.name}」补齐内置 waiANIMA 的 ${CFX_WAI_LORAS.length} 支 LoRA？\n\n`
+      + '· 只补缺的，不动已有权重\n· 这是 Anima 底座清单，MOSS 预设不要用\n· 这会改动当前预设，先导出备份更稳')) return;
+    if (!cur.comfy) cur.comfy = {};                  /* 导入的残破预设也可能没带 comfy */
+    if (!Array.isArray(cur.comfy.loras)) cur.comfy.loras = [];
+    const n = cfxLoraRepair(cur);
+    cfg.comfy.loras = clone(cur.comfy.loras);
+    renderLoraList(); saveCfg(); renderCfxPresets(); renderCfxStat();
+    toast(n ? `已给「${cur.name}」补回 ${n} 个 LoRA（现在 ${cur.comfy.loras.length} 个）`
+      : `「${cur.name}」已经有完整的 ${CFX_WAI_LORAS.length} 个 LoRA`, 3600);
+    return;
+  }
+  if (act === 'tpl') {
+    /* 内置配置只做「模板库」，用户显式挑一套复制成新预设；不改动、不覆盖任何现有预设。 */
+    const T = [
+      { label: CFX_WAI_NAME, make: () => clone(CFX_WAI) },
+      { label: CFX_UP_NAME, make: () => clone(CFX_UP) },
+      { label: CFX_MOSS_NAME, make: () => clone(CFX_MOSS) },
+      { label: CFX_MOSS_SFT_ACCEL, make: () => cfxMossSftPreset(CFX_MOSS_SFT_ACCEL, true) },
+      { label: CFX_MOSS_SFT_SLOW, make: () => cfxMossSftPreset(CFX_MOSS_SFT_SLOW, false) },
+      { label: CFX_MOSS_STACK_NAME, make: () => cfxMossStackPreset() }
+    ];
+    const v = askName('从内置模板新建一套（只新增，不改动现有预设）：\n\n'
+      + T.map((t, i) => `${i + 1}. ${t.label}`).join('\n') + '\n\n输入编号：', '1');
+    if (!v) return;
+    const t = T[+v - 1];
+    if (!t) { toast('没有这个编号'); return; }
+    try { saveCfx.flush(); } catch (e) { }        /* 先把当前改动存回旧预设，别串到新预设 */
+    const p = t.make();
+    p.name = cfxUniqName(p.name);
+    list.push(p);
+    cfg.cfx.current = p.name;
+    cfxApply(p.name, true);                      /* 灌进面板 + 落盘 */
+    renderCfxPresets(); renderCfxStat();
+    toast(`已从模板新建「${p.name}」`);
+    return;
+  }
+  if (act === 'export' || act === 'exportall') {
+    cfxStash(); saveCfg();
+    const obj = act === 'export'
+      ? { wb_cfx: 1, preset: clone(cur) }
+      : { wb_cfx: 1, current: cfg.cfx.current, presets: clone(list) };
+    const d = new Date(), p2 = n => String(n).padStart(2, '0');
+    const stamp = `${d.getFullYear()}${p2(d.getMonth() + 1)}${p2(d.getDate())}-${p2(d.getHours())}${p2(d.getMinutes())}`;
+    ccDownload(obj, act === 'export' ? `生图预设_${cur.name}_${stamp}.json` : `生图预设_全部_${stamp}.json`);
+    toast(act === 'export' ? '已导出当前预设' : `已导出 ${list.length} 套预设`);
+    return;
+  }
+  if (act === 'import') { $('#cfxFile').value = ''; $('#cfxFile').click(); }
+}
+function cfxUniqName(base) {
+  const list = cfxList();
+  let n = String(base || '预设').trim() || '预设', i = 2;
+  while (list.some(p => p.name === n)) n = `${base} ${i++}`;
+  return n;
+}
+function cfxNormPreset(p) {
+  const f = p.fixed || {}, c = p.comfy || {}, q = p.params || {};
+  return {
+    name: String(p.name),
+    fixed: {
+      pos: String(f.pos == null ? '' : f.pos), neg: String(f.neg == null ? '' : f.neg),
+      posAt: f.posAt === 'post' ? 'post' : 'pre', negOn: f.negOn !== false
+    },
+    comfy: {
+      base: String(c.base || ''), sel: String(c.sel || ''), clip: String(c.clip || ''),
+      clipType: String(c.clipType || ''), vae: String(c.vae || ''),
+      sampler: String(c.sampler || ''), scheduler: String(c.scheduler || ''),
+      workflow: String(c.workflow || ''),
+      arch: String(c.arch || ''), accel: c.accel !== false,
+      loras: Array.isArray(c.loras) ? c.loras.filter(l => l && l.name).map(l => {
+        const o = { name: String(l.name), w: +l.w || 1 };
+        if (l.c === 0 || l.c) o.c = +l.c;      /* 文本编码器强度，可选，别在导入导出时丢掉 */
+        if (l.off) o.off = 1;                  /* 暂时停用状态也要留住 */
+        return o;
+      }) : []
+    },
+    params: { steps: +q.steps || 28, cfg: q.cfg != null ? +q.cfg : 7 }
+  };
+}
+function cfxParseImport(data) {
+  let arr = [];
+  if (Array.isArray(data)) arr = data;
+  else if (data && Array.isArray(data.presets)) arr = data.presets;
+  else if (data && data.preset) arr = [data.preset];
+  else if (data && data.name) arr = [data];
+  return arr.filter(p => p && p.name).map(cfxNormPreset);
+}
+$('#cfxPreset').addEventListener('change', e => cfxApply(e.target.value));
+$('#cfxQuick').addEventListener('click', e => {
+  const b = e.target.closest('[data-cfxgo]');
+  if (!b) return;
+  if (Date.now() - cfxDragEndAt < 350) return;   /* 刚拖完手一松那下可能带出 click，别顺手切过去 */
+  cfxApply(b.dataset.cfxgo);
+});
+/* 拖动胶囊换位置（和 LoRA 栈同一个手感：拖到谁身上就插到那位）
+   顺序＝cfg.cfx.presets 的顺序，下拉框跟着变；当前选中按名字跟，不受影响。 */
+let cfxDragAt = -1, cfxDragEndAt = 0;
+$('#cfxQuick').addEventListener('dragstart', e => {
+  const b = e.target.closest('[data-cfxgo]');
+  if (!b) { e.preventDefault(); return; }
+  cfxDragAt = +b.dataset.cfxat;
+  b.classList.add('drag');
+  try { e.dataTransfer.setData('text/plain', String(cfxDragAt)); e.dataTransfer.effectAllowed = 'move'; } catch (er) { }
+});
+$('#cfxQuick').addEventListener('dragover', e => {
+  if (cfxDragAt < 0) return;
+  e.preventDefault();
+  try { e.dataTransfer.dropEffect = 'move'; } catch (er) { }
+  const b = e.target.closest('[data-cfxgo]');
+  $$('#cfxQuick [data-cfxgo]').forEach(x => x.classList.toggle('drop', !!b && x === b));
+});
+$('#cfxQuick').addEventListener('drop', e => {
+  if (cfxDragAt < 0) return;
+  const b = e.target.closest('[data-cfxgo]');
+  e.preventDefault();
+  /* 落在空白处＝挪到队尾 */
+  const to = b ? +b.dataset.cfxat : cfxList().length - 1;
+  const from = cfxDragAt;
+  cfxDragAt = -1;
+  cfxMovePreset(from, to);
+});
+$('#cfxQuick').addEventListener('dragend', () => {
+  cfxDragAt = -1;
+  cfxDragEndAt = Date.now();
+  $$('#cfxQuick [data-cfxgo]').forEach(x => x.classList.remove('drop', 'drag'));
+});
+$('#cfxMenuBtn').addEventListener('click', e => {
+  e.stopPropagation();
+  $('#cfxMenu').classList.toggle('on');
+});
+$('#cfxMenu').addEventListener('click', e => {
+  const b = e.target.closest('[data-cfx]');
+  if (!b) return;
+  $('#cfxMenu').classList.remove('on');
+  cfxMenuAction(b.dataset.cfx);
+});
+document.addEventListener('click', e => {
+  if (!e.target.closest('#cfxMenuBtn,#cfxMenu')) $('#cfxMenu').classList.remove('on');
+});
+$('#cfxFile').addEventListener('change', async e => {
+  const f = e.target.files && e.target.files[0];
+  if (!f) return;
+  try {
+    /* ⚠️ 顺序很关键（2026-11-15 用户报障「导入后 LoRA 不对」）：
+       这次 change 事件本身会被 #drawerCfx 上的捕获监听排进 saveCfx 的防抖队列，
+       而 cfxApply 开头又会 saveCfx.flush()。如果那之前先改过 cfg.cfx.current，
+       flush → cfxStash() 就会把「切换前的空面板」写进刚导入的新预设，
+       把它的 fixed/comfy/params 全洗成默认值（LoRA 栈清空、架构/底模/步数全丢）。
+       所以：① 先 flush，把待存的改动落回**旧**预设；② current 交给 cfxApply 自己切。 */
+    try { saveCfx.flush(); } catch (e2) { }
+    const list = cfxParseImport(JSON.parse(await f.text()));
+    if (!list.length) throw new Error('里面没有可识别的预设');
+    const add = cfxList();
+    let n = 0;
+    list.forEach(p => {
+      const ex = add.find(x => x.name === p.name);
+      if (ex) { ex.fixed = p.fixed; ex.comfy = p.comfy; ex.params = p.params; }
+      else { p.name = cfxUniqName(p.name); add.push(p); }
+      n++;
+    });
+    cfxApply(list[list.length - 1].name);      /* 由 cfxApply 内部切 current，别提前改 */
+    renderCfxPresets(); renderCfxStat();
+    toast(`已导入 ${n} 套预设`);
+  } catch (err) {
+    toast(String((err && err.message) || err), 4000);
+  }
+});
+$('#cfxSaveSnap').addEventListener('click', () => {
+  cfxStash(); saveCfg(); renderCfxPresets(); renderCfxStat();
+  toast(`已存进「${cfg.cfx.current}」`);
+});
+/* 窗口里任何改动 → 防抖后回写当前预设 + 落盘（同设置抽屉那套捕获写法） */
+const saveCfx = makeSaver(() => { cfxStash(); saveCfg(); renderCfxPresets(); renderCfxStat(); }, 450);
+['input', 'change'].forEach(ev => $('#drawerCfx').addEventListener(ev, () => saveCfx(), true));
+/* 左栏的步数 / CFG / 底模改了，也算改这套预设 */
+['#steps', '#cfg'].forEach(k => ['input', 'change'].forEach(ev => $(k).addEventListener(ev, () => saveCfx())));
+$('#ckpt').addEventListener('change', () => saveCfx());
+
+/* 看这套参数最终提交给 ComfyUI 的是什么图（纯预览，不提交） */
+$('#btnWfView').addEventListener('click', () => {
+  let wf, custom = false;
+  try {
+    wf = parseCustomWorkflow();
+    custom = !!wf;
+    if (!wf) wf = defWorkflow('（正面提示词会填在这里）', '（负面提示词会填在这里）', 0, 1);
+  } catch (e) { toast(String((e && e.message) || e), 4200); return; }
+  const ids = Object.keys(wf);
+  const lines = ids.map(id => {
+    const n = wf[id] || {};
+    const s = n.inputs || {};
+    let tip = '';
+    if (n.class_type === 'UNETLoader') tip = s.unet_name;
+    else if (n.class_type === 'CheckpointLoaderSimple') tip = s.ckpt_name;
+    else if (n.class_type === 'CLIPLoader') tip = `${s.clip_name}（${s.type}）`;
+    else if (n.class_type === 'VAELoader') tip = s.vae_name;
+    else if (n.class_type === 'LoraLoader') tip = `${s.lora_name} ×${s.strength_model}`;
+    else if (n.class_type === 'LoraLoaderModelOnly') tip = `${s.lora_name} ×${s.strength_model}（仅模型）`;
+    else if (n.class_type === 'ModelSamplingAuraFlow') tip = `shift ${s.shift} · ${s.sampling}`;
+    else if (n.class_type === 'SkipLayerGuidanceDiTSimple') tip = `single ${s.single_layers} · ${s.start_percent}~${s.end_percent}`;
+    else if (n.class_type === 'EmptyFlux2LatentImage') tip = `${s.width}×${s.height}`;
+    else if (n.class_type === 'KSampler') tip = `${s.sampler_name}/${s.scheduler} · ${s.steps} 步 · CFG ${s.cfg}`;
+    else if (n.class_type === 'EmptyLatentImage') tip = `${s.width}×${s.height}`;
+    else if (n.class_type === 'CLIPTextEncode') tip = String(s.text || '').slice(0, 46) + (String(s.text || '').length > 46 ? '…' : '');
+    else if (n.class_type === 'VAEEncode') tip = '参考图→初始 latent（图生图）';
+    else if (n.class_type === 'ImageScale') tip = `${s.width}×${s.height} · ${s.crop}`;
+    else if (n.class_type === 'ImageScaleToTotalPixels') tip = `${s.megapixels}MP`;
+    else if (n.class_type === 'MOSSImageControl') tip = `深度控制 ×${s.strength} · ${s.start_percent}~${s.end_percent}`;
+    else if (n.class_type === 'AnimaLLLiteApply') tip = `llLite 线稿 ×${s.strength} · 0~${s.end_percent}`;
+    else if (n.class_type === 'ModelPatchLoader') tip = s.name;
+    else if (n.class_type === 'DepthAnythingV2Preprocessor') tip = s.ckpt_name;
+    return `${String(id).padEnd(6)} ${String(n.class_type || '?').padEnd(22)} ${tip}`;
+  });
+  const body = [
+    custom ? '===== 用的是「自定义工作流」框里的 JSON =====' : '===== 用的是内置最简图（框里留空就是它）=====',
+    `预设：${cfg.cfx.current} · ${cfxBrief(cfxCur())}`,
+    `共 ${ids.length} 个节点 · 尺寸 ${currentSize().w}×${currentSize().h}`,
+    '',
+    '节点清单：',
+    ...lines,
+    '',
+    '===== 完整 JSON（API 格式）=====',
+    JSON.stringify(wf, null, 1)
+  ].join('\n');
+  openCtxView('本次提交的 ComfyUI 工作流', body, `${ids.length} 节点 · ${custom ? '自定义' : '内置最简图'}`);
+});
+/* 把内置最简图写进文本框：想手改细节（换 sampler 节点、加 detailer）时从这里起步 */
+$('#btnWfFill').addEventListener('click', () => {
+  try {
+    const wf = defWorkflow('（正面提示词：出图时会被自动替换）', '（负面提示词：出图时会被自动替换）', 0, 1);
+    const s = JSON.stringify(wf, null, 1);
+    $('#setWorkflow').value = s;
+    cfg.comfy.workflow = s;
+    saveCfx();
+    const m = $('#wfMsg'); if (m) { m.textContent = `已写入 ${Object.keys(wf).length} 个节点（修改 LoRA 后需重新写入）`; m.style.color = 'var(--ok)'; }
+    toast('已写入内置最简图');
+  } catch (e) { toast(String((e && e.message) || e), 4000); }
+});
+$('#btnWfClear').addEventListener('click', () => {
+  $('#setWorkflow').value = '';
+  cfg.comfy.workflow = '';
+  saveCfx();
+  const m = $('#wfMsg'); if (m) { m.textContent = '已清空，回到内置最简图'; m.style.color = 'var(--ok)'; }
+});
+/* 窗口内步数 / CFG：和左栏那两个是同一份值，改哪边都对 */
+['cfxSteps', 'cfxCfg'].forEach(id => {
+  const k = id === 'cfxSteps' ? 'steps' : 'cfg';
+  const sync = e => {
+    const v = +e.target.value;
+    if (!isFinite(v) || v <= 0) return;
+    cfg.params[k] = v;
+    $('#' + k).value = v;
+    saveCfx();
+  };
+  ['input', 'change'].forEach(ev => $('#' + id).addEventListener(ev, sync));
+});
+
+/* 生图配置窗口：只在顶栏「ComfyUI 生图配置」进，设置里不再重复一个跳转按钮 */
+function openCfx() {
+  syncCfxForm();
+  showDrawer('#drawerCfx');
+  /* 从设置抽屉里的按钮跳过来时，顶栏高亮也要跟着挪过去 */
+  $$('#tabs button').forEach(x => x.classList.toggle('on', x.dataset.view === 'cfx'));
+  /* 还没读过 LoRA 清单就顺手拉一次，省得每次先去点 ↻（失败不吵，用户还可以手动点） */
+  if (!comfy.loras.length) {
+    loadComfyMeta().then(ok => { if (ok) { renderLoraPicker(); renderLoraList(); } });
+  }
+}
+$('#btnModels2').addEventListener('click', async () => {
+  toast('读取模型列表…');
+  const ok = await loadComfyMeta();
+  syncCfxForm();
+  toast(ok ? '模型已刷新' : '读取失败：ComfyUI 没连上？看右上角状态');
+});
+
+/* 自动保存兜底：设置抽屉里任何输入/勾选/下拉都触发保存，
+   以后加新控件不必再逐个接 saveCfg；用捕获阶段是为了连「目标元素自己的 handler 还没跑」也先记一笔，
+   真正写入发生在防抖回调里，那时 cfg 已被各 handler 更新，读到的一定是新值 */
+['input', 'change'].forEach(ev => $('#drawerSet').addEventListener(ev, () => saveCfg(), true));
+/* 关标签页 / 切到别的窗口 / 手机息屏：防抖还没到点就先把 cfg 落盘 */
+function flushSave() { saveCfg.flush(); saveWork.flush(); if (typeof logFlush === 'function') logFlush(); }
+['pagehide', 'beforeunload'].forEach(ev => window.addEventListener(ev, flushSave));
+document.addEventListener('visibilitychange', () => { if (document.hidden) flushSave(); });
+
+/* 改地址 / 模型 / Key：写进 cfg.ai（发请求读这里），同时回写当前预设 */
+function onAiFieldEdit() {
+  aiPresetsInit();
+  aiPresetStash();
+  saveCfg();
+  renderAiPresets();
+  syncAiThink();     /* 换模型就换字段（gemini 3+ 用 thinkingLevel、2.5 用 thinkingBudget） */
+  syncAiModelWarn(); /* 4 系的区域 / 计费提示跟着模型名走 */
+}
+$('#setAiBase').addEventListener('input', e => { cfg.ai.base = e.target.value.trim(); onAiFieldEdit(); syncAiSa(); });
+$('#setAiModel').addEventListener('input', e => { cfg.ai.model = e.target.value.trim(); onAiFieldEdit(); });
+/* 模型速选：点一下等于手打一遍（走同一条写入路径，预设快照 / 脏标记都不会漏） */
+const aiModelChips = $('#aiModelChips');
+if (aiModelChips) aiModelChips.addEventListener('click', e => {
+  const b = e.target.closest('[data-md]');
+  if (!b) return;
+  cfg.ai.model = String(b.dataset.md || '').trim();
+  const inp = $('#setAiModel');
+  if (inp) inp.value = cfg.ai.model;
+  onAiFieldEdit();
+  toast(`模型已切到 ${cfg.ai.model}`, 2200);
+});
+$('#setAiKey').addEventListener('input', e => { cfg.ai.key = e.target.value.trim(); onAiFieldEdit(); });
+/* 拉取模型列表：按当前这套配置（协议 / 地址 / 密钥 / 项目 / 区域）去问接口要清单，
+   拉到就地铺成可点的清单；失败把接口原话显示在下面那行，不清空手填的模型名 */
+const aiPullBtn = $('#aiModelPull');
+if (aiPullBtn) aiPullBtn.addEventListener('click', async () => {
+  const st = $('#aiModelPullStat');
+  aiPullBtn.disabled = true;
+  const label = aiPullBtn.textContent;
+  aiPullBtn.textContent = '拉取中…';
+  if (st) { st.style.color = 'var(--faint)'; st.textContent = ''; }
+  try {
+    const list = await aiFetchModelList();
+    AIMODEL_CACHE = list;
+    const box = $('#aiModelPick');
+    if (box) box.hidden = false;
+    const fl = $('#aiModelPickFilter');
+    if (fl) fl.value = '';
+    renderAiModelPick('');
+    if (st) { st.style.color = 'var(--faint)'; st.textContent = `共 ${list.length} 个模型`; }
+  } catch (err) {
+    AIMODEL_CACHE = [];
+    const box = $('#aiModelPick');
+    if (box) box.hidden = true;
+    if (st) { st.style.color = 'var(--bad)'; st.textContent = String((err && err.message) || err); }
+  } finally {
+    aiPullBtn.disabled = false;
+    aiPullBtn.textContent = label;
+  }
+});
+const aiPickList = $('#aiModelPickList');
+if (aiPickList) aiPickList.addEventListener('click', e => {
+  const b = e.target.closest('[data-mdl]');
+  if (!b) return;
+  setAiModelValue(b.dataset.mdl);
+  renderAiModelPick($('#aiModelPickFilter') ? $('#aiModelPickFilter').value : '');
+});
+const aiPickFilter = $('#aiModelPickFilter');
+if (aiPickFilter) aiPickFilter.addEventListener('input', e => renderAiModelPick(e.target.value));
+const aiPickClose = $('#aiModelPickClose');
+if (aiPickClose) aiPickClose.addEventListener('click', () => { const box = $('#aiModelPick'); if (box) box.hidden = true; });
+const pjEl = $('#setAiProject');
+if (pjEl) pjEl.addEventListener('input', e => { cfg.ai.project = e.target.value.trim(); onAiFieldEdit(); syncAiSa(); });
+/* 接入方式：只换鉴权与端点，已经填好的 Key / 区域 / 项目都留着，切回来还是原样 */
+const authSel = $('#setAiAuth');
+if (authSel) authSel.addEventListener('change', e => {
+  cfg.ai.auth = e.target.value === 'sa' ? 'sa' : 'key';
+  onAiFieldEdit();
+  applyAiKindUi();
+  syncAiSa();
+  const m = $('#aiTestMsg'); if (m) m.textContent = '';
+});
+/* 服务账号 JSON：私钥里全是换行和空格，一个字都不能 trim；换私钥等于换身份，旧 token 立刻作废 */
+const saTa = $('#setAiSaJson');
+if (saTa) saTa.addEventListener('input', e => {
+  cfg.ai.saJson = e.target.value;
+  GSA_TOK = { key: '', token: '', exp: 0 };
+  onAiFieldEdit();
+  syncAiSa();
+});
+const saBtn = $('#aiSaFileBtn');
+if (saBtn) saBtn.addEventListener('click', () => $('#aiSaFile').click());
+const saFile = $('#aiSaFile');
+if (saFile) saFile.addEventListener('change', async e => {
+  const f = e.target.files && e.target.files[0];
+  if (!f) return;
+  try {
+    const txt = await f.text();
+    cfg.ai.saJson = txt;
+    GSA_TOK = { key: '', token: '', exp: 0 };
+    onAiFieldEdit();
+    syncAiSa();
+    const c = geminiSaCreds();
+    toast(c ? `已读入 ${f.name}：${c.email}` : `已读入 ${f.name}，但里面没有 client_email / private_key`, 3600);
+  } catch (err) { toast(String((err && err.message) || err)); }
+  e.target.value = '';               /* 允许重复选同一个文件 */
+});
+const saClr = $('#setAiSaClear');
+if (saClr) saClr.addEventListener('click', () => {
+  cfg.ai.saJson = '';
+  GSA_TOK = { key: '', token: '', exp: 0 };
+  onAiFieldEdit();
+  syncAiSa();
+  toast('已清掉服务账号 JSON');
+});
+$('#setAiKind').addEventListener('change', e => {
+  cfg.ai.kind = e.target.value === 'gemini' ? 'gemini' : 'openai';
+  const fixed = aiKindFix(cfg.ai.kind);   /* 换协议就得换地址/模型，不然请求打不到对的门 */
+  onAiFieldEdit();
+  applyAiKindUi();
+  if (fixed) { syncAiFields(); toast(fixed); }
+  const m = $('#aiTestMsg'); if (m) m.textContent = '';
+});
+
+/* 预设操作：切换 / 新建 / 另存为 / 重命名 / 导入导出 / 删除 —— 设置抽屉和主界面快捷下拉共用一套逻辑。
+   四个并排按钮已经收进 ⚙ 下拉（跟上下文 / 出图预设一个手感），横向只占一个齿轮的位置。 */
+$('#setAiPreset').addEventListener('change', e => aiPresetApply(e.target.value));
+$('#aiPresetQuick').addEventListener('change', e => aiPresetApply(e.target.value));
+function aiPresetNew() {
+  const raw = prompt('新预设名称（例：OpenAI / 硅基流动 / DeepSeek 备用）：', '预设 ' + (aiPresetList().length + 1));
+  if (raw == null || !String(raw).trim()) return;
+  const name = aiPresetUniq(raw);
+  /* 新预设继承当前接口类型：在 Gemini 下点新增，就是再建一套 Gemini */
+  const kind = aiKind();
+  const defBase = kind === 'gemini' ? 'global' : DEF.ai.base;
+  const defModel = kind === 'gemini' ? 'gemini-4-argon' : DEF.ai.model;
+  aiPresetList().push({
+    name, kind, base: defBase, model: defModel, key: '', project: '',
+    auth: kind === 'gemini' && aiAuth() === 'sa' ? 'sa' : 'key', saJson: '',
+    anti: aiAntiNorm(null), mix: aiMixNorm(null), fill: aiFillNorm(null), think: aiThinkNorm(null),
+    stream: false
+  });
+  cfg.ai.current = name; cfg.ai.kind = kind;
+  cfg.ai.base = defBase; cfg.ai.model = defModel; cfg.ai.key = '';
+  cfg.ai.project = '';
+  cfg.ai.auth = kind === 'gemini' && aiAuth() === 'sa' ? 'sa' : 'key';
+  cfg.ai.saJson = '';      /* 服务账号 JSON 不继承：私钥是按项目发的，别拿 A 项目的去填 B 项目 */
+  cfg.ai.anti = aiAntiNorm(null);      /* 新接口先不继承当前的反截断，等确认这套模型会截断再开 */
+  cfg.ai.mix = aiMixNorm(null);        /* 混淆 / 填充同理：新接口默认全关，按这套模型的实际能力再开 */
+  cfg.ai.fill = aiFillNorm(null);
+  cfg.ai.think = aiThinkNorm(null);    /* 思考强度也一样，先留默认由服务端决定 */
+  cfg.ai.stream = false;               /* 流式默认关：新接口认不认 stream / alt=sse 得试过才知道 */
+  saveCfg(); syncAiFields();
+  const m = $('#aiTestMsg'); if (m) m.textContent = '';
+  setTimeout(() => $('#setAiBase').focus(), 60);
+  toast(`已新建「${name}」，填好地址 / 模型 / Key 后点测试连接`);
+}
+function aiPresetDup() {
+  const cur = aiPresetCur();
+  if (!cur) return;
+  const raw = prompt('复制成新预设，起个名字：', cur.name + ' 副本');
+  if (raw == null || !String(raw).trim()) return;
+  const name = aiPresetUniq(raw);
+  aiPresetList().push({
+    name, kind: aiKind(), base: cfg.ai.base, model: cfg.ai.model, key: cfg.ai.key,
+    project: cfg.ai.project || '',
+    auth: cfg.ai.auth === 'sa' ? 'sa' : 'key', saJson: cfg.ai.saJson || '',
+    anti: aiAntiNorm(cfg.ai.anti), mix: aiMixNorm(cfg.ai.mix), fill: aiFillNorm(cfg.ai.fill), think: aiThinkNorm(cfg.ai.think),
+    stream: !!cfg.ai.stream
+  });
+  cfg.ai.current = name;
+  saveCfg(); syncAiFields();
+  toast(`已复制为「${name}」，可以直接改 Key`);
+}
+function aiPresetRename() {
+  const cur = aiPresetCur();
+  if (!cur) return;
+  const v = String(prompt('改名为：', cur.name) || '').trim();
+  if (!v || v === cur.name) return;
+  if (aiPresetList().some(p => p.name === v)) { toast('已经有同名预设了'); return; }
+  cur.name = v;
+  cfg.ai.current = v;
+  saveCfg(); syncAiFields();
+  toast('已改名为「' + v + '」');
+}
+function aiPresetDel() {
+  const list = aiPresetList();
+  const cur = aiPresetCur();
+  if (!cur) return;
+  if (list.length <= 1) { toast('至少留一套预设'); return; }
+  if (!confirm(`删除预设「${cur.name}」？里面的地址和 Key 会一起没。`)) return;
+  const i = list.findIndex(p => p.name === cur.name);
+  list.splice(i, 1);
+  aiPresetApply(list[Math.max(0, i - 1)].name, true);
+  toast(`已删除「${cur.name}」，当前用「${cfg.ai.current}」`);
+}
+/* 导入导出只带接口这一套（名字 / 协议 / 地址 / 模型 / Key / 项目 / 接入方式 / 反截断），不碰上下文和出图配置 */
+function aiPresetPack(p) {
+  return {
+    name: p.name, kind: p.kind === 'gemini' ? 'gemini' : 'openai',
+    base: p.base || '', model: p.model || '', key: p.key || '',
+    project: p.project || '', auth: p.auth === 'sa' ? 'sa' : 'key', saJson: p.saJson || '',
+    anti: aiAntiNorm(p.anti), mix: aiMixNorm(p.mix), fill: aiFillNorm(p.fill), think: aiThinkNorm(p.think),
+    stream: !!p.stream
+  };
+}
+function aiSaveJson(name, obj) {
+  const blob = new Blob([JSON.stringify(obj, null, 2)], { type: 'application/json' });
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = name;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 4000);
+}
+function aiPresetExport() {
+  const cur = aiPresetCur();
+  if (!cur) return;
+  const one = aiPresetPack(cur);
+  const txtLen = (one.fill.sysText || '').length + (one.fill.usrText || '').length;
+  const msgs = [];
+  if (one.key) msgs.push(`带「${one.name}」的 API Key 明文`);
+  if (one.saJson) msgs.push('带服务账号私钥明文（能直接拿去调你的 GCP 项目）');
+  if (txtLen) msgs.push(`带 ${txtLen} 字自定义填充文本（内置库不带，导入后仍取内置）`);
+  if (msgs.length && !confirm(`导出文件会${msgs.join('，还会')}，只在自己设备间搬。继续？`)) return;
+  aiSaveJson('ai-preset-' + String(one.name).replace(/[\\/:*?"<>|\s]/g, '_') + '.json',
+    { app: 'workbench-v2', type: 'ai-preset', version: 1, preset: one });
+  toast('已导出「' + one.name + '」');
+}
+function aiPresetExportAll() {
+  const list = aiPresetList().map(aiPresetPack);
+  const txtLen = list.reduce((n, p) => n + (p.fill.sysText || '').length + (p.fill.usrText || '').length, 0);
+  const msgs = [];
+  if (list.some(p => p.key)) msgs.push('所有 API Key 明文');
+  if (list.some(p => p.saJson)) msgs.push('服务账号私钥明文');
+  if (txtLen) msgs.push(`${txtLen} 字自定义填充文本`);
+  if (msgs.length && !confirm(`导出文件会带${msgs.join(' + ')}，只在自己设备间搬。继续？`)) return;
+  aiSaveJson('ai-presets.json', { app: 'workbench-v2', type: 'ai-presets', version: 1, presets: list });
+  toast(`已导出 ${list.length} 套预设`);
+}
+async function aiPresetImportFile(file) {
+  try {
+    const d = JSON.parse(await file.text());
+    let arr = [];
+    if (Array.isArray(d)) arr = d;
+    else if (Array.isArray(d.presets)) arr = d.presets;
+    else if (d.preset && typeof d.preset === 'object') arr = [d.preset];
+    else if (d.base || d.model || d.key) arr = [d];       /* 单个裸 preset，没有包装层 */
+    arr = arr.filter(p => p && typeof p === 'object' && (p.name || p.base || p.model));
+    if (!arr.length) { toast('这个文件里没有能认的接口预设'); return; }
+    arr.forEach(p => {
+      /* 重名自动加 (2)，别让导入把现有那套顶掉 */
+      aiPresetList().push({
+        name: aiPresetUniq(p.name || p.model || '导入的预设'),
+        kind: p.kind === 'gemini' ? 'gemini' : 'openai',
+        base: p.base || '', model: p.model || '', key: p.key || '',
+        project: p.project || '', auth: p.auth === 'sa' ? 'sa' : 'key', saJson: p.saJson || '',
+        anti: aiAntiNorm(p.anti), mix: aiMixNorm(p.mix), fill: aiFillNorm(p.fill), think: aiThinkNorm(p.think),
+        stream: !!p.stream
+      });
+    });
+    saveCfg(); syncAiFields();
+    toast(`已导入 ${arr.length} 套接口预设`);
+  } catch (e) {
+    toast(String((e && e.message) || e));
+  }
+}
+function aiMenuAction(act) {
+  if (act === 'new') aiPresetNew();
+  else if (act === 'dup') aiPresetDup();
+  else if (act === 'rename') aiPresetRename();
+  else if (act === 'import') $('#aiFile').click();
+  else if (act === 'export') aiPresetExport();
+  else if (act === 'exportall') aiPresetExportAll();
+  else if (act === 'delete') aiPresetDel();
+}
+$('#aiMenuBtn').addEventListener('click', e => {
+  e.stopPropagation();
+  $('#aiMenu').classList.toggle('on');
+});
+document.addEventListener('click', e => {
+  if (!e.target.closest('.cc-menuwrap')) $('#aiMenu').classList.remove('on');
+});
+$('#aiMenu').addEventListener('click', e => {
+  const b = e.target.closest('[data-ai]');
+  if (!b) return;
+  $('#aiMenu').classList.remove('on');
+  aiMenuAction(b.dataset.ai);
+});
+$('#aiFile').addEventListener('change', async e => {
+  const f = e.target.files[0];
+  e.target.value = '';                 /* 清掉 value，同一个文件能再导入一次 */
+  if (f) await aiPresetImportFile(f);
+});
+
+/* 反截断：开关跟着当前接口预设走 —— 改一下顺手回写预设，切到别的服务商再切回来还是这套设置 */
+[['setAiAntiOn', 'on'], ['setAiAntiRepair', 'repair'], ['setAiAntiResume', 'resume'], ['setAiAntiHint', 'hint']].forEach(([id, key]) => {
+  const el = $('#' + id);
+  if (!el) return;
+  el.addEventListener('change', e => {
+    aiAnti()[key] = e.target.checked;
+    engStash();
+    saveCfg();
+    syncAiAnti();
+    if (key === 'on' && e.target.checked) {
+      toast(`反截断已对「${engCurName()}」开启：交稿 JSON 断了会自动补，补不回来就再要一轮「接着写」`, 4200);
+    }
+    if (key === 'on' && !e.target.checked) toast(`反截断已对「${engCurName()}」关闭`);
+  });
+});
+
+/* 预览实际发送：先列本次注入了哪些条目，再按真实顺序摆出完整 messages */
+function previewPayload() {
+  const sys = buildSystem();
+  const rawReq = $('#req').value.trim();
+  const user = buildUserText(rawReq, $('#follow').value.trim(), false);
+  const asst = ctxAssistantMessages();
+  const g = ctxGroup();
+  const pre = ctxPrefaceText();
+  const anti = aiAnti(), mix = aiMixMode(), fill = aiFill();
+  const list = g.all.length
+    ? g.all.map((m, i) => `${String(i + 4).padStart(2, '0')}. [${String(m.role).padEnd(9, ' ')}] ${m.name || '未命名'}  ${m.content.length} 字`).join('\n')
+    : '（没有额外条目，只发默认提示词）';
+  const extra = [];
+  if (anti.on) extra.push(`反截断（跟接口「${cfg.ai.current}」绑定）：修复${anti.repair ? '✓' : '✗'} 续写${anti.resume ? '✓' : '✗'} 加固${anti.hint ? '✓' : '✗'}`);
+  if (mix !== 'off') extra.push(`输入混淆：${MIX_NAME[mix]}（跟接口「${cfg.ai.current}」绑定）`);
+  if (fill.sysOn) extra.push(`头部填充 ${fillChars('sys') || '整段'} 字（跟接口「${cfg.ai.current}」绑定）`);
+  if (fill.usrOn) extra.push(`{{LATEST_USER_INPUT}} 替换开（跟接口「${cfg.ai.current}」绑定）`);
+  if (aiKind() === 'gemini') extra.push(`输出上限：maxOutputTokens 8192（固定发，防止 4H 把预算烧在思考上）`);
+  if (aiKind() === 'gemini') extra.push(`安全阈值：${GEMINI_SAFETY_BASIC.length + (/aiplatform/i.test(geminiUrl(String(cfg.ai.model || '').replace(/^models\//, '') || 'x')) ? 6 : 0)} 类全部 OFF（酒馆同款写法）`);
+  if (pre && pre.length < 10000) extra.push(`⚠️ 剧情前置只有 ${pre.length} 字：实测这个量级反而更容易被拒（它在加密度）。要么关掉，要么贴 1 万字以上`);
+  if (!fill.sysOn) extra.push('提示：头部填充关着。实测「文本插入 → 头部填充」（24000 字无关长文）是最有效的稀释手段，建议开着');
+  const thinkTxt = thinkParamText();
+  if (thinkTxt) extra.push(`思考强度：${THINK_NAME[aiThinkLevel()]} → ${thinkTxt}（跟接口「${cfg.ai.current}」绑定）`);
+  else if (aiThinkLevel() === 'auto' && aiKind() === 'gemini' && /^gemini-(?:4|[5-9]|\d{2})/i.test(String(cfg.ai.model || '').trim())) {
+    extra.push(`思考强度：自动档对 gemini-4 系补发 thinkingLevel=low（否则思考会把输出预算吃光）`);
+  } else if (aiThinkLevel() !== 'auto') extra.push(`思考强度：已设为${THINK_NAME[aiThinkLevel()]}，但这套模型拒过这个参数，实际不发`);
+  const body = [
+    '===== 本次注入的上下文条目 =====',
+    `预设：${cfg.ctx.current} · 叙事人格：${ctxJailOn() ? (ctxJailEdited() ? '已改写' : '内置默认') : '已关闭'} · 默认提示词：${ctxDefOn() ? (ctxDefEdited() ? '已改写' : '内置默认') : '已关闭'} · 库信息：${ctxLibOn() ? (ctxLibEdited() ? '已改写' : '自动生成') : '已关闭'} · 剧情前置：${ctxPrefaceOn() ? (ctxPrefaceEdited() ? '已改写' : (pre ? '自动接上一格' : '空')) : '已关闭'} · 注入位置：${ctxPosLabel() || '未选择'}`,
+    `00. [system   ] 叙事人格  ${ctxJailOn() ? ctxJailText().length + ' 字' : '（已关闭，不发送）'}`,
+    `01. [system   ] 默认提示词  ${ctxDefText().length} 字${ctxDefOn() ? '' : '（已关闭，不发送）'}`,
+    `02. [system   ] 库信息      ${ctxLibText().length} 字${ctxLibOn() ? '' : '（已关闭，不发送）'}`,
+    `03. [assistant] 剧情前置    ${pre.length} 字${ctxPrefaceOn() ? (pre ? '' : '（空，不发送）') : '（已关闭，不发送）'}`,
+    list,
+    '',
+    '===== 思考强度 / 反截断 / 输入混淆 / 文本插入（都跟随当前接口预设） =====',
+    extra.length ? extra.join('\n') : '（都没开）',
+    '',
+    '===== messages（实际发送顺序）=====',
+    /* 全量显示，一个字都不省。头部填充开着时 sys 开头是随机噪声，单独标一行免得把噪声当成规则读 */
+    '[1] role: system（全文 ' + sys.length + ' 字'
+      + (fill.sysOn && !fillInChat() ? '，其中开头 ' + Math.min(fillChars('sys') || 0, fillSrc('sys').length) + ' 字是随机头部填充，规则在它后面' : '')
+      + '）', sys,
+    ...asst.map((m, i) => {
+      const isFill = fillInChat() && i === 0 && fill.sysOn;
+      return `\n[${i + 2}] role: ${m.role}（${isFill ? '头部填充 · 当作「已经写过的一段」排在需求前' : 'assistant 条目，few-shot'} · 全文 ${m.content.length} 字）\n${m.content}`;
+    }),
+    `\n[${asst.length ? asst.length + 2 : 2}] role: user（全文 ${user.length} 字${mix === 'hex' ? '，下面按十六进制编码形态显示' : ''}）`, mix === 'hex' ? hexEncode(user) : user,
+    '', '===== tools =====', TOOLS.map(t => `· ${t.function.name}：${t.function.description}`).join('\n'),
+    '', '===== 请求参数 =====',
+    `model: ${cfg.ai.model || 'deepseek-chat'} · temperature: 0.7 · ${aiKind() === 'gemini' ? 'maxOutputTokens: 8192 · ' : ''}stream: ${aiStreamOn() ? 'true（开流式）' : 'false'} · tool_choice: auto${thinkTxt ? ' · ' + thinkTxt : ''}`,
+    aiKind() === 'gemini' ? `端点：${(aiAuth() === 'sa' && !geminiProject()) ? '（完整版本还没填项目 ID）' : geminiUrl(String(cfg.ai.model || '').replace(/^models\//, '') || '（还没填模型）')}` : '',
+    mix === 'esc' ? '请求体：整个 JSON 已做 \\uXXXX 转义（报文里没有可读中文，语义不变）' : '请求体：原样 JSON',
+    mix === 'image' ? '最新用户消息会先渲染成 PNG 再发（' + (aiKind() === 'gemini' ? 'Gemini 走 inlineData 内联' : 'OpenAI 走 image_url') + '，模型得能读图）' : '',
+    `凭证：${aiKind() === 'gemini' && aiAuth() === 'sa'
+      ? (geminiSaCreds() ? `服务账号 ${geminiSaCreds().email}（Bearer token，项目 ${geminiProject() || '未填'} · 区域 ${geminiRegion()}）` : '完整版本还没贴服务账号 JSON，点生成会直接报错')
+      : (cfg.ai.key ? 'API Key 已填（尾号 ' + cfg.ai.key.slice(-4) + '）' : '未填，点生成会直接报错')}`
+  ].filter(s => s !== '').join('\n');
+  const len = sys.length + user.length + asst.reduce((n, m) => n + m.content.length, 0);
+  openCtxView('预览本次实际发送', body, `${len} 字 · 约 ${tkEst(sys) + tkEst(user)} tokens`);
+}
+$('#ccPreview').addEventListener('click', previewPayload);
+$('#btnCtxCopy').addEventListener('click', () => {
+  const s = $('#ctxViewBody').textContent;
+  navigator.clipboard.writeText(s).then(() => toast('已复制 ' + s.length + ' 字')).catch(() => toast('复制失败'));
+});
+$('#setFixedPos').addEventListener('input', e => { cfg.fixed.pos = e.target.value; saveCfg(); renderFinal(); });
+$('#setFixedNeg').addEventListener('input', e => { cfg.fixed.neg = e.target.value; saveCfg(); });
+$('#setFixedNegOn').addEventListener('change', e => { cfg.fixed.negOn = e.target.checked; saveCfg(); });
+$$('input[name=fxpos]').forEach(r => r.addEventListener('change', e => {
+  cfg.fixed.posAt = e.target.value; saveCfg(); renderFinal();
+  toast(cfg.fixed.posAt === 'pre' ? '固定词拼在最前' : '固定词拼在最后');
+}));
+$('#setComfyBase').addEventListener('input', e => { servedBase = ''; cfg.comfy.base = e.target.value.trim(); saveCfg(); });
+$('#setComfyBase').addEventListener('change', e => { servedBase = ''; cfg.comfy.base = e.target.value.trim(); saveCfg(); comfyPing(); });
+$('#setWorkflow').addEventListener('input', e => { cfg.comfy.workflow = e.target.value; saveCfg(); });
+$('#setNsfw').addEventListener('change', e => { cfg.nsfw = e.target.checked; saveCfg(); renderTplNav(); renderTplList(); });
+$('#setTheme').addEventListener('change', e => { cfg.theme = e.target.value; applyTheme(); saveCfg(); });
+$('#setSampler').addEventListener('change', e => { cfg.comfy.sampler = e.target.value; saveCfg(); });
+$('#setSched').addEventListener('change', e => { cfg.comfy.scheduler = e.target.value; saveCfg(); });
+
+/* 图片自动保存 */
+function renderSaveMsg(txt, ok) {
+  const el = $('#saveMsg');
+  if (!el) return;
+  el.textContent = txt || '';
+  el.style.color = ok === false ? 'var(--bad)' : (ok ? 'var(--ok)' : 'var(--faint)');
+}
+$('#setSaveOn').addEventListener('change', e => {
+  cfg.save.on = e.target.checked; saveCfg();
+  if (e.target.checked && !String(cfg.save.dir || '').trim()) renderSaveMsg('还没填目录，出图不会另存', false);
+  else renderSaveMsg(cfg.save.on ? '出图后会另存一份' : '已关闭自动另存', true);
+});
+$('#setSaveDir').addEventListener('input', e => { cfg.save.dir = e.target.value; saveCfg(); renderSaveMsg(''); });
+$('#setSaveSub').addEventListener('change', e => { cfg.save.sub = e.target.checked; saveCfg(); });
+$('#btnSaveDirTest').addEventListener('click', async () => {
+  renderSaveMsg('正在创建…');
+  try {
+    const d = await svcPost('/__wb_mkdir', { dir: cfg.save.dir });
+    renderSaveMsg('可用：' + d.dir, true);
+    toast('目录可用：' + d.dir, 3600);
+  } catch (e) {
+    renderSaveMsg(String((e && e.message) || e), false);
+  }
+});
+$('#btnSaveDirOpen').addEventListener('click', async () => {
+  try {
+    const d = await svcPost('/__wb_open', { dir: cfg.save.dir });
+    toast('已打开 ' + d.dir, 2600);
+  } catch (e) { renderSaveMsg(String((e && e.message) || e), false); }
+});
+$('#btnNegPreset').addEventListener('click', () => {
+  $('#setFixedNeg').value = 'lowres, worst quality, low quality, bad anatomy, bad hands, extra digits, watermark, signature, jpeg artifacts';
+  cfg.fixed.neg = $('#setFixedNeg').value; saveCfg(); toast('已填入常用负面');
+});
+$('#btnWfCheck').addEventListener('click', () => {
+  try {
+    const j = parseCustomWorkflow();
+    const n = j ? Object.keys(j).length : 0;
+    $('#wfMsg').textContent = j ? `合法，${n} 个节点` : '空（用内置工作流）';
+    $('#wfMsg').style.color = 'var(--ok)';
+  } catch (e) { $('#wfMsg').textContent = e.message; $('#wfMsg').style.color = 'var(--bad)'; }
+});
+/* 从磁盘读一个工作流文件填进框里：比让人复制几万字符粘贴靠谱（也方便把丢过的工作流捞回来） */
+$('#btnWfLoad').addEventListener('click', () => { $('#wfFile').value = ''; $('#wfFile').click(); });
+$('#wfFile').addEventListener('change', async e => {
+  const f = e.target.files && e.target.files[0];
+  const m = $('#wfMsg');
+  if (!f) return;
+  try {
+    const j = JSON.parse(await f.text());
+    if (Array.isArray(j && j.nodes)) {
+      m.textContent = '这是 ComfyUI 的「界面格式」，不是 API 格式——请在 ComfyUI 里用「保存(API格式)」重新导出';
+      m.style.color = 'var(--bad)';
+      return;
+    }
+    const g = (j && j.prompt) ? j.prompt : j;
+    const ids = g && typeof g === 'object' ? Object.keys(g) : [];
+    if (!ids.length) { m.textContent = '文件里没找到节点'; m.style.color = 'var(--bad)'; return; }
+    const s = JSON.stringify(g, null, 1);
+    $('#setWorkflow').value = s;
+    cfg.comfy.workflow = s;
+    saveCfx();
+    const lora = ids.filter(i => /lora/i.test(String((g[i] || {}).class_type || ''))).length;
+    m.textContent = `已读入 ${f.name}：${ids.length} 个节点${lora ? `（${lora} 个 LoRA 节点）` : ''}`;
+    m.style.color = 'var(--ok)';
+    toast(`已读入 ${ids.length} 个节点${lora ? `，含 ${lora} 个 LoRA 节点` : ''}`, 3200);
+  } catch (err) {
+    m.textContent = String((err && err.message) || err);
+    m.style.color = 'var(--bad)';
+  }
+});
+$('#btnAiTest').addEventListener('click', async () => {
+  const el = $('#aiTestMsg');
+  const t0 = Date.now();
+  el.textContent = '测试中…';
+  el.style.color = '';
+  try {
+    const d = await aiCall([{ role: 'user', content: '回复 ok' }], null);
+    const got = ((d.choices && d.choices[0] && d.choices[0].message && d.choices[0].message.content) || '').slice(0, 20);
+    el.textContent = `连接正常：${got}（${((Date.now() - t0) / 1000).toFixed(1)}s）`;
+    el.style.color = 'var(--ok)';
+  } catch (e) { el.textContent = String((e && e.message) || e); el.style.color = 'var(--bad)'; }
+});
+/* 「model was not found」十次有九次不是名字写错，是通道/区域/账号权限不对 */
+function aiTestHint(msg) {
+  if (aiKind() !== 'gemini') return '';
+  const m = String(msg || '');
+  const sa = aiAuth() === 'sa';
+  /* 完整版本先看鉴权/权限：这两类错跟「模型名对不对」完全无关，先别让人去查模型 */
+  if (sa && /permission|denied|403|does not have|not authorized/i.test(m)) {
+    return ' ｜ 完整版本报权限：给这个服务账号加 roles/aiplatform.user，并确认项目已启用 Vertex AI API';
+  }
+  if (sa && /401|unauthenticated|invalid_grant|invalid jwt|checksum|expired/i.test(m)) {
+    return ' ｜ 完整版本身份没过：查本机时间是否准（差几分钟就签不过）、私钥是否被截断（重新下载 JSON）';
+  }
+  if (!/was not found|not found|does not have access|is not supported|not available/i.test(m)) return '';
+  const mdl = String(cfg.ai.model || '');
+  const hasProj = !!(cfg.ai.project || '').trim();
+  const dev = /generativelanguage/i.test(cfg.ai.base || '');
+  if (sa) return ` ｜ 完整版本也报这个：模型没在「${geminiRegion()}」发布 → 区域改 global（实测 gemini-4 系列只有 global 有，us-central1 / europe-west4 都不在）；非 4 系可留原区域，或换一个该区域有的模型`;
+  if (dev) return ' ｜ AI Studio 通道也报这个：确认这把 Key 是在 aistudio.google.com/apikey 建的、且模型名没拼错';
+  if (/^gemini-4-(carbon|argon|hydrogen)/i.test(mdl)) {
+    return hasProj
+      ? ' ｜ 已填项目 ID：确认项目已开通 Vertex 权限（快速模式密钥走不通标准端点，会报权限不足）'
+      : ` ｜ ${mdl} 只在 global / us / eu 发布，快速模式密钥的区域是注册时定死的、改不了 → 二选一：① 填项目 ID + 区域 global 走标准端点；② 接入方式切「完整版本」贴服务账号 JSON；③ 区域填 generativelanguage.googleapis.com（AI Studio 密钥）`;
+  }
+  return hasProj ? '' : ' ｜ 可试试填项目 ID + 区域 global 走标准端点，或接入方式切「完整版本」';
+}
+$('#btnComfyPing').addEventListener('click', async () => {
+  const el = $('#comfyTestMsg');
+  el.textContent = '测试中…';
+  const ok = await comfyPing(true);
+  el.textContent = ok ? '已连接' : '连不上（检查 CORS 启动参数）';
+  el.style.color = ok ? 'var(--ok)' : 'var(--bad)';
+  if (ok) loadComfyMeta();
+});
+$('#btnResetAll').addEventListener('click', () => {
+  if (!confirm('清空所有本地设置与当前提示词？')) return;
+  ['cfg', 'work'].forEach(k => store.del(k));
+  location.reload();
+});
+$('#btnExport').addEventListener('click', () => {
+  const data = { cfg, work: { pos: ST.pos, neg: ST.neg, texts: ST.texts } };
+  const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = 'wb_v2_config.json';
+  a.click();
+});
+$('#btnImport').addEventListener('click', () => $('#fileImport').click());
+$('#fileImport').addEventListener('change', async e => {
+  const f = e.target.files[0];
+  if (!f) return;
+  try {
+    const d = JSON.parse(await f.text());
+    if (d.cfg) { cfg = merge(DEF, d.cfg); saveCfg(); }
+    if (d.work) { ST.pos = d.work.pos || []; ST.neg = d.work.neg || []; ST.texts = d.work.texts || []; }
+    syncSetForm(); renderChips(); renderFinal();
+    toast('已导入');
+  } catch (err) { toast(String((err && err.message) || err)); }
+});

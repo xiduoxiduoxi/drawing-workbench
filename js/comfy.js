@@ -1,0 +1,1048 @@
+/* =========================================================================
+   js/comfy.js — ComfyUI 连接诊断、CKPT 体检、工作流注入、出图前体检与生图主流程
+   ========================================================================= */
+'use strict';
+
+/* ---------------------------------------------------------------- 11. ComfyUI */
+/* ckptInfo：{模型文件名: {clip:bool, vae:bool}} —— 「这个 CKPT 里到底有没有 CLIP/VAE」的体检结果，
+   只放内存（每次读模型列表重新体检），免得换了文件还留着旧结论。见下方 ckptSplit() */
+const comfy = { ok: false, models: [], loras: [], samplers: [], scheds: [], ckptInfo: {} };
+/* servedBase 只在本轮生效、不写进配置：否则用 8199 打开一次，配置里的地址会被替换成 /comfy，
+   下次直接双击 index.html（file://）就变成 file:///comfy 而连不上——看起来像「设置没保存/被改坏」 */
+let servedBase = '';
+function comfyUrl() { return String(servedBase || cfg.comfy.base || '').trim().replace(/\/+$/, ''); }
+/* 页面由本地服务托管时（http://127.0.0.1:8199/），改用同源 /comfy 反代：
+   与酒馆的做法一致——请求从「页面→8188」变成「本地服务→8188」，不经过跨域检查 */
+async function adoptServedBase() {
+  if (!/^https?:$/.test(location.protocol)) { servedBase = ''; return false; }
+  const cur = String(cfg.comfy.base || '').trim();
+  /* 用户手填过地址就一律尊重，不偷偷接管 */
+  const isAuto = !cur || cur === DEF.comfy.base || /\/comfy$/.test(cur) || /:8199\b/.test(cur);
+  if (!isAuto) { servedBase = ''; return false; }
+  try {
+    const r = await fetch('/__wb_ping', { cache: 'no-store' });
+    if (!r.ok) return false;
+    const j = await r.json();
+    if (!j || !j.wb) return false;
+    servedBase = location.origin + '/comfy';
+    const inp = $('#setComfyBase');
+    if (inp) inp.value = servedBase;
+    return true;
+  } catch (e) { return false; }
+}
+async function comfyFetch(path, opts, ms) {
+  const ctl = new AbortController();
+  const t = setTimeout(() => ctl.abort(), ms || 25000);
+  try {
+    return await fetch(comfyUrl() + path, Object.assign({ signal: ctl.signal }, opts || {}));
+  } finally { clearTimeout(t); }
+}
+/* ---- 中断：出图途中可以随时掐掉，已出的图全部留着 ---- */
+/* 单点说明：
+   ① genCtl 记下「当前正在等的那个请求」，点中断就直接 abort，不用干等 12s / 30s 超时；
+   ② curPid 记下「已提交给 ComfyUI 的任务号」，中断时顺手把它从队列里删掉，免得白烧显卡；
+   ③ genToken 每次开始出图 +1，用来保证 1 秒后的补枪不会误伤用户刚重新发起的任务。 */
+let genCtl = null;
+let curPid = null;
+let genAbort = false;
+let genToken = 0;
+function abortErr() { const e = new Error('已中断'); e.name = 'UserAbort'; return e; }
+function checkAbort() { if (genAbort) throw abortErr(); }
+async function comfyFetchTracked(path, opts, ms) {
+  const ctl = new AbortController();
+  const t = setTimeout(() => ctl.abort(), ms || 12000);
+  genCtl = ctl;
+  try {
+    return await fetch(comfyUrl() + path, Object.assign({ signal: ctl.signal }, opts || {}));
+  } finally {
+    clearTimeout(t);
+    if (genCtl === ctl) genCtl = null;
+  }
+}
+let lastIntr = { t: 0, pid: null };   /* 去重：abortGen 和 catch 往往在同一瞬间各喊一次 */
+async function comfyInterrupt(pid) {
+  const now = Date.now();
+  const key = pid || null;
+  if (key === lastIntr.pid && now - lastIntr.t < 1500) return;   /* 同一个任务 1.5s 内只打一次 */
+  lastIntr = { t: now, pid: key };
+  const token = genToken;
+  const post = async (path, body) => {
+    try {
+      await comfyFetch(path, body === undefined
+        ? { method: 'POST' }
+        : { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }, 6000);
+    } catch (e) { }
+  };
+  await post('/interrupt', pid ? { prompt_id: pid } : undefined);  /* 只打断我们这一个；老版本 ComfyUI 不认 prompt_id 会退化成全局中断 */
+  if (pid) await post('/queue', { delete: [pid] });                /* 还在排队的话，删掉它 */
+  /* 刚提交、ComfyUI 还没开始执行时 /interrupt 抓不到（ComfyUI 自己就是这么设计的），
+     1 秒后再补一枪。期间用户要是又点了出图（genToken 变了）就放过。 */
+  await sleep(900);
+  if (genToken !== token) return;
+  await post('/interrupt', pid ? { prompt_id: pid } : undefined);
+  if (pid) await post('/queue', { delete: [pid] });
+}
+function setComfyStatus(text, kind) {
+  const el = $('#comfyStatus');
+  el.querySelector('span:last-child').textContent = text;
+  el.querySelector('.dot').className = 'dot ' + (kind || '');
+}
+async function comfyPing(quiet) {
+  try {
+    const r = await comfyFetch('/object_info/CheckpointLoaderSimple', {}, 6000);
+    if (!r.ok) throw new Error('HTTP ' + r.status);
+    comfy.ok = true;
+    setComfyStatus('ComfyUI 已连接', 'ok');
+    return true;
+  } catch (e) {
+    comfy.ok = false;
+    setComfyStatus('ComfyUI 未连接', 'bad');
+    if (!quiet) {
+      toast(String((e && e.message) || (e && e.name) || e), 4200);
+    }
+    return false;
+  }
+}
+/* ---- 连接诊断：区分「服务没起」和「服务在跑但被 CORS 拦」 ---- */
+const PROXY_BASE = 'http://127.0.0.1:8199/comfy';
+async function comfyDiagnose(base) {
+  const b = String(base || comfyUrl()).replace(/\/+$/, '');
+  try {
+    const r = await fetch(b + '/system_stats', { cache: 'no-store' });
+    if (r.ok) return 'ok';
+    return 'path';                     // 有 HTTP 响应但不是 /system_stats：地址或前缀不对
+  } catch (e) {}
+  try {
+    await fetch(b + '/system_stats', { mode: 'no-cors', cache: 'no-store' });
+    return 'cors';                     // opaque 响应：机器通、浏览器被拦
+  } catch (e) { return 'down'; }       // 连 TCP 都没握手：端口没人应答
+}
+function comfyPopOpen() { return $('#comfyPop').classList.contains('on'); }
+function closeComfyPop() { $('#comfyPop').classList.remove('on'); }
+function renderComfyPop(kind) {
+  const base = comfyUrl();
+  $('#cpAddr').textContent = base || '（空）';
+  const diag = $('#cpDiag'), acts = $('#cpActs'), tip = $('#cpTip');
+  const btn = (act, label, primary) => `<button class="btn mini${primary ? ' go' : ''}" data-act="${act}">${label}</button>`;
+  if (kind === 'checking') {
+    diag.className = 'cp-diag';
+    diag.innerHTML = '<span class="spin"></span> 正在检测…';
+    acts.innerHTML = '';
+    tip.textContent = '';
+    return;
+  }
+  if (kind === 'ok') {
+    diag.className = 'cp-diag ok';
+    diag.textContent = '● 已连接，/system_stats 有响应';
+    acts.innerHTML = btn('meta', '读取模型列表', true) + btn('retry', '重连') + btn('set', '打开设置');
+    tip.innerHTML = '底模下拉是空的就点「读取模型列表」。出图报错另有提示，见设置 → ComfyUI。';
+    return;
+  }
+  if (kind === 'path') {
+    diag.className = 'cp-diag warn';
+    diag.innerHTML = '● <b>这个地址有服务，但路径不对</b><br>'
+      + '探测 <code>/system_stats</code> 拿到了非 200 的响应。多半是地址少了一段：本地服务要填 '
+      + '<code>http://127.0.0.1:8199/comfy</code>，不是裸的 8199。';
+    acts.innerHTML = btn('proxy', '改用本地服务 8199', true) + btn('set', '打开设置');
+    tip.innerHTML = '双击根目录 <code>启动工作台.bat</code> 会自动填好这个地址，通常不用手改。';
+    return;
+  }
+  if (kind === 'cors') {
+    const why = location.protocol === 'file:'
+      ? '页面是用 file:// 打开的，浏览器一律按跨站处理，所以拿不到数据。'
+      : 'ComfyUI 默认只放行 Host 与 Origin 完全一致（含端口）的请求，页面在 ' + location.origin + ' 上，所以被挡。';
+    diag.className = 'cp-diag warn';
+    diag.innerHTML = '● <b>服务在跑，但浏览器把响应拦了</b><br>这个端口有东西在应答，只是 ComfyUI 没开 CORS 头。' + why;
+    acts.innerHTML = btn('proxy', '改用本地服务 8199', true) + btn('retry', '重试直连') + btn('set', '打开设置');
+    tip.innerHTML = '<b>两条路，任选：</b><br>'
+      + '① 双击根目录 <code>启动工作台.bat</code>：页面改由本地服务托管，请求走同源转发（酒馆的智绘姬就是这个做法），一次配好以后都能用。<br>'
+      + '② 用带 CORS 的方式启动 ComfyUI：<code>F:\\ComfyUI-aki-v3\\ComfyUI-cors-enabled.bat</code>（等价于加 <code>--enable-cors-header=*</code>）。';
+    return;
+  }
+  diag.className = 'cp-diag bad';
+  diag.innerHTML = '● <b>这个地址没人应答</b><br>端口没开，或者 ComfyUI 还没启动完。';
+  acts.innerHTML = btn('retry', '重试', true) + btn('proxy', '试试代理 8199') + btn('set', '打开设置');
+  tip.innerHTML = '先看 ComfyUI 那个黑窗口最后一行有没有 <code>To see the GUI go to: http://127.0.0.1:8188</code>。'
+    + '如果你只起了代理而没起 ComfyUI，8199 也会连不上。';
+}
+async function openComfyPop() {
+  $('#comfyPop').classList.add('on');
+  renderComfyPop('checking');
+  const kind = await comfyDiagnose();
+  renderComfyPop(kind);
+  if (kind === 'ok' && !comfy.ok) await comfyPing(true);
+  if (kind !== 'ok') { comfy.ok = false; setComfyStatus('ComfyUI 未连接', 'bad'); }
+}
+$('#comfyStatus').addEventListener('click', e => {
+  e.stopPropagation();
+  if (comfyPopOpen()) closeComfyPop(); else openComfyPop();
+});
+$('#btnCpClose').addEventListener('click', e => { e.stopPropagation(); closeComfyPop(); });
+$('#comfyPop').addEventListener('click', async e => {
+  e.stopPropagation();
+  const b = e.target.closest('[data-act]');
+  if (!b) return;
+  const act = b.dataset.act;
+  if (act === 'retry') { await openComfyPop(); return; }
+  if (act === 'meta') { closeComfyPop(); const ok = await loadComfyMeta(); toast(ok ? '已读取模型列表' : '读取失败，看「ComfyUI 生图配置」里的提示'); return; }
+  if (act === 'set') {
+    closeComfyPop();
+    syncSetForm(); showDrawer('#drawerSet');
+    const row = $('#setComfyBase');
+    if (row) setTimeout(() => row.scrollIntoView({ block: 'center' }), 60);
+    return;
+  }
+  if (act === 'proxy') {
+    servedBase = ''; cfg.comfy.base = PROXY_BASE; saveCfg();
+    $('#setComfyBase').value = PROXY_BASE;
+    renderComfyPop('checking');
+    const kind = await comfyDiagnose(PROXY_BASE);
+    renderComfyPop(kind);
+    if (kind === 'ok') {
+      await comfyPing(true);
+      const ok = await loadComfyMeta();
+      toast(ok ? '已连接代理 (8199)' : '代理可用，但读取模型失败', 3000);
+    } else {
+      toast('8199 未启动，请先运行「启动工作台.bat」', 4200);
+    }
+  }
+});
+document.addEventListener('click', () => { if (comfyPopOpen()) closeComfyPop(); });
+
+async function objectInfo(node) {
+  const r = await comfyFetch('/object_info/' + node, {}, 12000);
+  if (!r.ok) throw new Error(node + ' HTTP ' + r.status);
+  const d = await r.json();
+  return d[node] || null;
+}
+function familyOf(name) {
+  const n = String(name || '').toLowerCase();
+  if (n.indexOf('anima') >= 0) return 'anima';
+  if (n.indexOf('qwen') >= 0) return 'qwen';
+  if (n.indexOf('pony') >= 0) return 'pony';
+  if (n.indexOf('flux') >= 0) return 'flux';
+  if (n.indexOf('sdxl') >= 0) return 'sdxl';
+  return 'generic';
+}
+function pickForFamily(list, family, kind) {
+  let best = '', bestScore = -1e9;
+  (list || []).forEach(name => {
+    const n = String(name).toLowerCase();
+    let sc = 0;
+    if (family === 'anima') {
+      if (kind === 'clip') {
+        if (n.indexOf('qwen_3') >= 0 || n.indexOf('06b') >= 0) sc += 8;
+        if (n.indexOf('pe_') >= 0) sc -= 8;
+        if (n.indexOf('qwen_image_2.1') >= 0) sc -= 4;
+        if (n.indexOf('t2i') >= 0) sc += 2;
+        if (n.indexOf('base') >= 0) sc += 1;
+      } else {
+        if (n.indexOf('qwen_image_vae') >= 0) sc += 6;
+        if (n.indexOf('2.1_vae') >= 0) sc -= 5;
+      }
+    } else if (family === 'qwen') {
+      if (kind === 'clip') {
+        if (n.indexOf('pe_t2i') >= 0) sc += 8;
+        if (n.indexOf('2.1') >= 0) sc += 3;
+        if (n.indexOf('qwen3vl') >= 0) sc -= 3;
+      } else {
+        if (n.indexOf('2.1_vae') >= 0) sc += 6;
+        if (n.indexOf('qwen_image_vae') >= 0) sc += 1;
+      }
+    }
+    sc -= n.length * 0.01;
+    if (sc > bestScore) { bestScore = sc; best = name; }
+  });
+  return best;
+}
+
+/* ---- CKPT 兼容：models/checkpoints 里塞的不一定是完整模型 ----
+   Anima 那批（anima_turboV11 / miaomiaoHarem_anima14,16 / miaomiaoRealskin_anima13）
+   其实只是纯 DiT 权重：685 个张量，前缀只有 model. 或 net.，既没有文本编码器也没有 VAE。
+   用 CheckpointLoaderSimple 加载时它的 CLIP / VAE 两个输出都是 None，出图必报
+   「clip input is invalid: None」——这就是「换成红框里那些 CKPT 底模不支持」的根因。
+   解法不是禁用它们，而是**按需补挂 CLIPLoader + VAELoader**（模型仍从 CKPT 出，文本编码和
+   VAE 用面板里那套），已在本机 miaomiaoHarem_anima14 / anima_turboV11 上实测出图成功。
+   判据两级：① 本地服务读 safetensors 文件头（准，只读几 KB）② 服务没起就按模型名（Anima 系一律当纯权重）。 */
+function ckptInfo(name) { return (comfy.ckptInfo && comfy.ckptInfo[String(name || '')]) || null; }
+function ckptSplit(name) {
+  const i = ckptInfo(name);
+  if (i) return { clip: i.clip === false, vae: i.vae === false, known: true };
+  const anima = familyOf(name) === 'anima';    /* 猜的：Anima 的 ckpt 全是纯权重 */
+  return { clip: anima, vae: anima, known: false };
+}
+async function ckptProbeOne(name) {
+  const ctl = new AbortController();
+  const t = setTimeout(() => ctl.abort(), 2500);
+  try {
+    const r = await fetch(svcBase() + '/__wb_ckptinfo?dir=checkpoints&name=' + encodeURIComponent(name),
+      { cache: 'no-store', signal: ctl.signal });
+    if (!r.ok) return null;
+    const j = await r.json();
+    if (!j || !j.ok) return null;
+    comfy.ckptInfo[name] = { clip: !!j.clip, vae: !!j.vae, keys: +j.keys || 0, prefix: String(j.prefix || '') };
+    return comfy.ckptInfo[name];
+  } catch (e) { return null; }
+  finally { clearTimeout(t); }
+}
+async function ckptProbe(names) {
+  const list = (names || []).filter(n => n && !ckptInfo(n));
+  if (!list.length) return;
+  await Promise.all(list.map(ckptProbeOne));
+}
+/* 面板上的底模 + CLIP/VAE 现状，一行说清（左栏 #usage 与生图配置「现况」共用） */
+function usageText(m) {
+  m = m || selMode();
+  if (m.mode !== 'ckpt') return `UNET：${m.name} + ${cfg.comfy.clip || '?'} + ${cfg.comfy.vae || '?'}`;
+  const sp = ckptSplit(m.name), need = [];
+  if (sp.clip) need.push('CLIP ' + (cfg.comfy.clip || '?'));
+  if (sp.vae) need.push('VAE ' + (cfg.comfy.vae || '?'));
+  return need.length
+    ? `CKPT：${m.name}（文件里没自带 CLIP/VAE，改用 ${need.join(' + ')}）`
+    : `CKPT：${m.name}（自带 CLIP/VAE）`;
+}
+/* 选定底模后把 CLIP/VAE 定下来：空的或不在服务端清单里就按模型家族挑一个 */
+async function resolveClipVae(name) {
+  const c = await objectInfo('CLIPLoader');
+  const v = await objectInfo('VAELoader');
+  const clips = ((((c || {}).input || {}).required || {}).clip_name || [])[0] || [];
+  const vaes = ((((v || {}).input || {}).required || {}).vae_name || [])[0] || [];
+  const types = ((((c || {}).input || {}).required || {}).type || [])[0] || [];
+  const fam = familyOf(name);
+  if (!cfg.comfy.clip || clips.indexOf(cfg.comfy.clip) < 0) cfg.comfy.clip = pickForFamily(clips, fam, 'clip') || clips[0] || '';
+  if (!cfg.comfy.vae || vaes.indexOf(cfg.comfy.vae) < 0) cfg.comfy.vae = pickForFamily(vaes, fam, 'vae') || vaes[0] || '';
+  cfg.comfy.clipType = (types.indexOf(cfg.comfy.clipType) >= 0) ? cfg.comfy.clipType : (types[0] || 'qwen_image');
+  return true;
+}
+/* 只换了底模下拉时走这条：体检 + 定 CLIP/VAE + 刷新那行现况，不整份重读模型列表 */
+async function applyModelSel() {
+  const m = selMode();
+  if (m.mode === 'ckpt') await ckptProbe([m.name]);
+  const sp = m.mode === 'ckpt' ? ckptSplit(m.name) : { clip: true, vae: true };
+  if (sp.clip || sp.vae) await resolveClipVae(m.name);
+  const u = $('#usage'); if (u) u.textContent = usageText(m);
+  saveCfg();
+  try { renderCfxStat(); } catch (e) { }
+}
+function fillSelect(sel, list, cur) {
+  if (!sel) return cur;
+  sel.innerHTML = (list || []).map(s => `<option value="${esc(s)}">${esc(s)}</option>`).join('') || '<option value="">（空）</option>';
+  if (cur && list.indexOf(cur) >= 0) sel.value = cur;
+  else if (list && list.length) sel.value = list[0];
+  return sel.value;
+}
+function selMode() {
+  const s = String(cfg.comfy.sel || '');
+  return { mode: s.slice(0, s.indexOf(':')) || 'ckpt', name: s.slice(s.indexOf(':') + 1) };
+}
+async function loadComfyMeta() {
+  const ping = await comfyPing(true);
+  if (!ping) return false;
+  try {
+    const opts = [];   // {value, label}
+    // UNET 分离加载（Anima / Qwen 这类 DiT 模型只放 diffusion_models）
+    let unets = [];
+    try {
+      const u = await objectInfo('UNETLoader');
+      unets = ((((u || {}).input || {}).required || {}).unet_name || [])[0] || [];
+      unets.forEach(n => opts.push({ value: 'unet:' + n, label: 'UNET · ' + n }));
+    } catch (e) {}
+    // 完整 checkpoint
+    let ckpts = [];
+    try {
+      const ck = await objectInfo('CheckpointLoaderSimple');
+      ckpts = ((((ck || {}).input || {}).required || {}).ckpt_name || [])[0] || [];
+      ckpts.forEach(n => opts.push({ value: 'ckpt:' + n, label: 'CKPT · ' + n }));
+    } catch (e) {}
+    if (!opts.length) throw new Error('没有任何模型');
+
+    /* CKPT 里常混着「只有权重」的文件（本机 Anima 那批就是），先体检一遍。
+       结果只记内存：换了文件重读一次就自动更新，不会留旧结论。 */
+    if (ckpts.length) await ckptProbe(ckpts);
+
+    // 默认选：优先 anima 的 aesthetic/UNET，其次第一个
+    if (!cfg.comfy.sel || !opts.some(o => o.value === cfg.comfy.sel)) {
+      const prefer = opts.find(o => o.value.indexOf('unet:') === 0 && /aesthetic/i.test(o.value) && /anima/i.test(o.value))
+        || opts.find(o => o.value.indexOf('unet:') === 0 && /anima/i.test(o.value))
+        || opts.find(o => o.value.indexOf('unet:') === 0)
+        || opts[0];
+      cfg.comfy.sel = prefer.value;
+    }
+    const sel = $('#ckpt');
+    sel.innerHTML = opts.map(o => `<option value="${esc(o.value)}">${esc(o.label)}</option>`).join('');
+    sel.value = cfg.comfy.sel;
+
+    /* 挑 CLIP/VAE：UNET 模式一定要；CKPT 模式下只有「文件里没自带」时才要（见 ckptSplit） */
+    const m = selMode();
+    const sp = m.mode === 'unet' ? { clip: true, vae: true } : ckptSplit(m.name);
+    if (sp.clip || sp.vae) await resolveClipVae(m.name);
+    $('#usage').textContent = usageText(m);
+    // 采样器
+    const ks = await objectInfo('KSampler');
+    const req = ((ks || {}).input || {}).required || {};
+    comfy.samplers = (req.sampler_name && req.sampler_name[0]) || [];
+    comfy.scheds = (req.scheduler && req.scheduler[0]) || [];
+    fillSelect($('#setSampler'), comfy.samplers, cfg.comfy.sampler);
+    fillSelect($('#setSched'), comfy.scheds, cfg.comfy.scheduler);
+    if (comfy.samplers.length) cfg.comfy.sampler = $('#setSampler').value;
+    if (comfy.scheds.length) cfg.comfy.scheduler = $('#setSched').value;
+    // LoRA
+    try {
+      const lo = await objectInfo('LoraLoader');
+      const lreq = ((lo || {}).input || {}).required || {};
+      comfy.loras = (lreq.lora_name && lreq.lora_name[0]) || [];
+      renderLoraPicker();
+    } catch (e) { comfy.loras = []; }
+    saveCfg();
+    return true;
+  } catch (e) {
+    toast(String((e && e.message) || e));
+    return false;
+  }
+}
+
+function currentSize() {
+  const s = $('#size').value;
+  if (s) { const [w, h] = s.split('x').map(Number); return { w, h }; }
+  return { w: +$('#w').value || 832, h: +$('#h').value || 1216 };
+}
+function defWorkflow(pos, neg, seed, batch) {
+  /* MOSS-SFT 是另一套架构（Flux2 latent + AuraFlow shift + 可选 SLG），不走下面这条 Anima 链 */
+  if (cfg.comfy.arch === 'mossSft') return cfxMossSftGraph(pos, neg, seed, batch);
+  /* batch 由调用方指定：逐张出图时固定 1，别再读全局张数，否则一张任务又出 N 张 */
+  const m = selMode();
+  const unet = m.mode === 'unet';
+  const wf = {};
+  let clipRef = ['4', 1], vaeRef = ['4', 2];
+  if (unet) {
+    wf['4'] = { class_type: 'UNETLoader', inputs: { unet_name: m.name || '', weight_dtype: 'default' } };
+    wf['11'] = { class_type: 'CLIPLoader', inputs: { clip_name: cfg.comfy.clip || '', type: cfg.comfy.clipType || 'qwen_image' } };
+    wf['12'] = { class_type: 'VAELoader', inputs: { vae_name: cfg.comfy.vae || '' } };
+    clipRef = ['11', 0]; vaeRef = ['12', 0];
+  } else {
+    wf['4'] = { class_type: 'CheckpointLoaderSimple', inputs: { ckpt_name: m.name || '' } };
+    /* 纯权重的 checkpoint（没有 CLIP/VAE）必须另外挂上这两个，否则 CLIPTextEncode 拿到 None、
+       VAEDecode 也没 VAE —— 也就是那句「clip input is invalid: None」。自带 CLIP/VAE 的完整
+       checkpoint 走原来的路（用 4 号节点的 1/2 号输出），不多加节点。 */
+    const sp = ckptSplit(m.name);
+    if (sp.clip) {
+      wf['11'] = { class_type: 'CLIPLoader', inputs: { clip_name: cfg.comfy.clip || '', type: cfg.comfy.clipType || 'qwen_image' } };
+      clipRef = ['11', 0];
+    }
+    if (sp.vae) {
+      wf['12'] = { class_type: 'VAELoader', inputs: { vae_name: cfg.comfy.vae || '' } };
+      vaeRef = ['12', 0];
+    }
+  }
+  const sz = currentSize();
+  let modelRef = ['4', 0];
+  // LoRA 链（off=true 的条目留在栈里但不进图：不加载文件、不计入链，等于「暂时关掉」）
+  (cfg.comfy.loras || []).filter(l => l && l.name && !l.off).forEach((l, i) => {
+    const id = 'lora' + i;
+    /* l.c 可选＝文本编码器强度（WeiLin LoraStack 的 text_encoder_weight）。
+       不写就沿用 w，和以前一致；从工作流搬过来的 LoRA 带 c=1，保持原图手感。 */
+    wf[id] = { class_type: 'LoraLoader', inputs: {
+      lora_name: l.name, strength_model: +l.w || 1,
+      strength_clip: (l.c === 0 || l.c) ? +l.c : (+l.w || 1),
+      model: modelRef, clip: clipRef } };
+    modelRef = [id, 0]; clipRef = [id, 1];
+  });
+  wf['3'] = { class_type: 'KSampler', inputs: {
+    seed: seed, steps: +cfg.params.steps || 28, cfg: +cfg.params.cfg || 7,
+    sampler_name: cfg.comfy.sampler || 'euler_ancestral', scheduler: cfg.comfy.scheduler || 'normal',
+    denoise: 1, model: modelRef, positive: ['6', 0], negative: ['7', 0], latent_image: ['5', 0] } };
+  wf['5'] = { class_type: 'EmptyLatentImage', inputs: { width: sz.w, height: sz.h, batch_size: Math.max(1, Math.min(8, +(batch || 1))) } };
+  wf['6'] = { class_type: 'CLIPTextEncode', inputs: { text: pos, clip: clipRef } };
+  wf['7'] = { class_type: 'CLIPTextEncode', inputs: { text: neg, clip: clipRef } };
+  wf['8'] = { class_type: 'VAEDecode', inputs: { samples: ['3', 0], vae: vaeRef } };
+  wf['9'] = { class_type: 'SaveImage', inputs: { filename_prefix: 'wb_v2', images: ['8', 0] } };
+  return wf;
+}
+/* 图里若带「放大链」，那颗 1 步采样器（SeedVR2 用）的 steps/cfg/采样器是算法固定的（1 步 / cfg1 / euler），
+   跟面板上的出图参数无关；面板参数灌进去会跑歪（还慢十倍）。判据：顺着 model 线往上找，
+   落在 unet_name 带 seedvr 的 UNETLoader 上。内置预设已不含放大段，这条逻辑留给用户自贴的放大图。 */
+function cfxIsUpscaleSampler(out, id) {
+  let ref = ((out[id] || {}).inputs || {}).model;
+  for (let d = 0; d < 6 && Array.isArray(ref); d++) {
+    const m = out[ref[0]];
+    if (!m) return false;
+    const cls = String(m.class_type || '');
+    if (/^UNETLoader$/.test(cls)) return /seedvr/i.test(String((m.inputs || {}).unet_name || ''));
+    if (/checkpointloader/i.test(cls)) return false;
+    ref = (m.inputs || {}).model;
+  }
+  return false;
+}
+function findTextNode(wf, linkId, depth) {
+  if (!linkId || depth > 6) return null;
+  const node = wf[linkId[0]];
+  if (!node || !node.inputs) return null;
+  if (typeof node.inputs.text === 'string') return node;
+  const keys = ['clip', 'model', 'positive', 'negative', 'conditioning'];
+  for (const k of keys) {
+    if (Array.isArray(node.inputs[k])) {
+      const r = findTextNode(wf, node.inputs[k], depth + 1);
+      if (r) return r;
+    }
+  }
+  return null;
+}
+function injectWorkflow(wf, o) {
+  const out = JSON.parse(JSON.stringify(wf));
+  let samplerId = null;
+  Object.keys(out).forEach(id => {
+    const n = out[id];
+    if (!n || !/KSampler/i.test(n.class_type || '')) return;
+    /* Flux2/MOSS 图里那颗 KSamplerSelect 只是「报个采样器名」的空壳，会被 /KSampler/i 误伤，
+       面板参数灌进去等于白改（真正的步数/CFG 在 Flux2Scheduler / CFGGuider 上） */
+    if (/KSamplerSelect/i.test(n.class_type || '')) return;
+    if (cfxIsUpscaleSampler(out, id)) return;   /* 放大段那颗固定参数，别动 */
+    samplerId = id;
+    const inp = n.inputs || {};
+    if (o.seed != null && 'seed' in inp) inp.seed = o.seed;
+    if ('steps' in inp) inp.steps = o.steps;
+    if ('cfg' in inp) inp.cfg = o.cfg;
+    if ('sampler_name' in inp) inp.sampler_name = o.sampler;
+    if ('scheduler' in inp) inp.scheduler = o.scheduler;
+    if ('denoise' in inp) inp.denoise = 1;
+    const pt = findTextNode(out, inp.positive, 0);
+    if (pt) pt.inputs.text = o.pos;
+    const nt = findTextNode(out, inp.negative, 0);
+    if (nt) nt.inputs.text = o.neg;
+  });
+  /* Flux2 / MOSS 系工作流没有 KSampler，上面那圈一个节点都改不到：
+     步数在 Flux2Scheduler（或 BasicScheduler）、CFG 与提示词在 CFGGuider、种子在 RandomNoise。
+     尺寸由下面那圈 width/height 处理（EmptyFlux2LatentImage 和 Flux2Scheduler 都带这两个字段）。 */
+  cfxInjectFlux2(out, o);
+  Object.keys(out).forEach(id => {
+    const n = out[id] || {};
+    const inp = n.inputs || {};
+    if ('width' in inp && 'height' in inp) { inp.width = o.w; inp.height = o.h; if ('batch_size' in inp) inp.batch_size = o.batch; }
+    if ('batch_size' in inp && 'width' in inp) inp.batch_size = o.batch;
+  });
+  cfxSyncModelNode(out);
+  return out;
+}
+/* Flux2/MOSS 参数注入：只碰这四类节点，别的图原样返回。
+   KaSamplerSelect 不动——面板采样器下拉是给 KSampler 用的枚举，MOSS 认 euler，别跟着面板漂。 */
+function cfxInjectFlux2(out, o) {
+  let n = 0;
+  Object.keys(out).forEach(id => {
+    const node = out[id] || {};
+    const inp = node.inputs || {};
+    const cls = String(node.class_type || '');
+    if (/^(Flux2Scheduler|BasicScheduler)$/.test(cls)) {
+      if ('steps' in inp) { inp.steps = o.steps; n++; }
+      if ('denoise' in inp) inp.denoise = 1;
+    }
+    if (/^CFGGuider$/.test(cls)) {
+      if ('cfg' in inp) inp.cfg = o.cfg;
+      const pt = findTextNode(out, inp.positive, 0);
+      if (pt) pt.inputs.text = o.pos;
+      const nt = findTextNode(out, inp.negative, 0);
+      if (nt) nt.inputs.text = o.neg;
+      n++;
+    }
+    if (/^RandomNoise$/.test(cls) && 'noise_seed' in inp) { inp.noise_seed = o.seed; n++; }
+  });
+  return n;
+}
+/* 自定义工作流里的底模：原来 injectWorkflow 一个字都不动 unet_name / ckpt_name，
+   于是「换了底模还是出老模型的图」。现在同类型节点跟着下拉框走（占位符 %MODEL_NAME% 也等价），
+   类型对不上就不强改——那种情况由生图配置里的「现况」那行点名提示。 */
+function cfxSyncModelNode(out) {
+  const ms = selMode();
+  if (!ms.name) return;
+  Object.keys(out).forEach(id => {
+    const n = out[id] || {};
+    const inp = n.inputs || {};
+    const cls = String(n.class_type || '');
+    if (ms.mode === 'unet' && /^UNETLoader$/.test(cls) && 'unet_name' in inp) inp.unet_name = ms.name;
+    if (ms.mode === 'ckpt' && /^CheckpointLoaderSimple$/.test(cls) && 'ckpt_name' in inp) inp.ckpt_name = ms.name;
+  });
+  cfxPatchCkptClipVae(out);
+}
+/* 自定义工作流选的是「只有权重」的 CKPT：图里如果拿 4 号节点的 CLIP/VAE 输出，就补两个加载节点
+   并把那几根线改过来。只在真有线指向它时才动手，自带 CLIPLoader 的图一张节点都不多。 */
+function cfxPatchCkptClipVae(out) {
+  const ms = selMode();
+  if (ms.mode !== 'ckpt') return 0;
+  const sp = ckptSplit(ms.name);
+  if (!sp.clip && !sp.vae) return 0;
+  let id4 = null;
+  Object.keys(out).forEach(id => {
+    if (/^CheckpointLoaderSimple$/.test(String((out[id] || {}).class_type || ''))) id4 = id4 || id;
+  });
+  if (!id4) return 0;
+  const isRef = (v, slot) => Array.isArray(v) && String(v[0]) === String(id4) && +v[1] === slot;
+  let useClip = false, useVae = false;
+  Object.keys(out).forEach(id => {
+    const inp = (out[id] || {}).inputs || {};
+    Object.keys(inp).forEach(k => { if (isRef(inp[k], 1)) useClip = true; if (isRef(inp[k], 2)) useVae = true; });
+  });
+  const ids = new Set(Object.keys(out));
+  const free = p => { let i = 0, s = p; while (ids.has(s)) { i++; s = p + i; } ids.add(s); return s; };
+  const cId = useClip ? free('wbClip') : '', vId = useVae ? free('wbVae') : '';
+  if (cId) out[cId] = { class_type: 'CLIPLoader', inputs: { clip_name: cfg.comfy.clip || '', type: cfg.comfy.clipType || 'qwen_image' } };
+  if (vId) out[vId] = { class_type: 'VAELoader', inputs: { vae_name: cfg.comfy.vae || '' } };
+  Object.keys(out).forEach(id => {
+    const inp = (out[id] || {}).inputs || {};
+    Object.keys(inp).forEach(k => {
+      if (cId && isRef(inp[k], 1)) inp[k] = [cId, 0];
+      if (vId && isRef(inp[k], 2)) inp[k] = [vId, 0];
+    });
+  });
+  return (cId ? 1 : 0) + (vId ? 1 : 0);
+}
+function parseCustomWorkflow() {
+  const s = (cfg.comfy.workflow || '').trim();
+  if (!s) return null;
+  try {
+    const j = JSON.parse(s);
+    return (j && j.prompt) ? j.prompt : j;
+  } catch (e) { throw new Error('自定义工作流不是合法 JSON'); }
+}
+
+let genBusy = false;
+function setStage(text, prog) {
+  $('#stageInfo').textContent = text;
+  if (prog != null) $('#progBar').style.width = Math.max(0, Math.min(100, prog)) + '%';
+}
+
+/* ---- 占位符：智绘姬/酒馆那套工作流模板里写的是 %vae% %MODEL_NAME% %positive_prompt% 这类变量，
+   直接粘进「自定义工作流」会原样发给 ComfyUI，报「Value not in list」（比如 vae_name = "%vae%"）。
+   这里把能推出来的都填上，推不出来的留原样并明确点名哪个节点哪个参数。 */
+const PH_NUM = new Set(['seed', 'noise_seed', 'steps', 'cfg', 'cfg_scale', 'scale', 'denoise', 'width', 'height',
+  'batch', 'batch_size', 'strength', 'weight', 'start_at_step', 'end_at_step', 'guidance',
+  'c_quanzhong', 'c_idquanzhong', 'c_xijie', 'c_fenwei', 'inpaint_denoise']);
+async function phContext(o) {
+  const m = selMode();
+  let clip = cfg.comfy.clip || '', vae = cfg.comfy.vae || '';
+  const fam = familyOf(m.name);
+  if (!vae) {
+    const s = await enumSpecOf('VAELoader');
+    const list = (s && s.vae_name) || [];
+    vae = pickForFamily(list, fam, 'vae') || list[0] || '';
+  }
+  if (!clip) {
+    const s = await enumSpecOf('CLIPLoader');
+    const list = (s && s.clip_name) || [];
+    clip = pickForFamily(list, fam, 'clip') || list[0] || '';
+  }
+  return {
+    model_name: m.name, unet_name: m.name, ckpt_name: m.name,
+    checkpoint: m.name, model: m.name,
+    vae, vae_name: vae, clip, clip_name: clip,
+    prompt: o.pos, positive: o.pos, positive_prompt: o.pos,
+    negative_prompt: o.neg, negative: o.neg,
+    seed: o.seed, noise_seed: o.seed, steps: o.steps, cfg: o.cfg, cfg_scale: o.cfg,
+    sampler_name: o.sampler, sampler: o.sampler, scheduler: o.scheduler,
+    width: o.w, height: o.h, batch: o.batch, batch_size: o.batch, denoise: 1
+  };
+}
+async function applyPlaceholders(wf, o) {
+  const ctx = await phContext(o);
+  const left = [];
+  Object.keys(wf).forEach(id => {
+    const node = wf[id] || {};
+    const inp = node.inputs || {};
+    Object.keys(inp).forEach(k => {
+      const v = inp[k];
+      if (typeof v !== 'string' || v.indexOf('%') < 0) return;
+      const whole = v.match(/^%([A-Za-z0-9_]+)%$/);
+      if (whole) {
+        const key = whole[1].toLowerCase();
+        const got = ctx[key];
+        if (got === undefined || got === null || got === '') {
+          left.push({ id, cls: node.class_type, k, ph: whole[1] });
+          return;
+        }
+        inp[k] = PH_NUM.has(key) ? (+got || 0) : String(got);
+        return;
+      }
+      inp[k] = v.replace(/%([A-Za-z0-9_]+)%/g, (m0, n1) => {
+        const key = n1.toLowerCase();
+        const got = ctx[key];
+        if (got === undefined || got === null || got === '') { left.push({ id, cls: node.class_type, k, ph: n1 }); return m0; }
+        return String(got);
+      });
+    });
+  });
+  return left;
+}
+function fmtLeftPh(left) {
+  return left.slice(0, 5).map(it => `· 节点 ${it.id}（${it.cls}）参数 ${it.k} 还留着占位符 %${it.ph}%`).join('\n');
+}
+
+/* ---- 图片自动另存：由本地服务（8199）从 ComfyUI 取图再写到你指定的目录 ----
+   浏览器本身给不了绝对路径，所以这一步必须靠本地服务；没开服务就提示一次，不挡出图。 */
+function svcBase() {
+  if (/^https?:$/.test(location.protocol) && servedBase) return location.origin;
+  return 'http://127.0.0.1:8199';
+}
+async function svcPost(path, body) {
+  const r = await fetch(svcBase() + path, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body || {})
+  });
+  const txt = await r.text();
+  let j = null;
+  try { j = JSON.parse(txt); } catch (e) {}
+  if (!j) throw new Error(r.ok ? '本地服务没返回 JSON' : ('HTTP ' + r.status));
+  if (!r.ok || j.ok === false) throw new Error(j.error || ('HTTP ' + r.status));
+  return j;
+}
+let saveWarned = false;
+async function autoSaveImages(urls) {
+  const s = cfg.save || {};
+  if (!s.on) return [];
+  const dir = String(s.dir || '').trim();
+  if (!dir) return [];
+  const files = urls.map(u => {
+    const q = new URLSearchParams(u.split('?')[1] || '');
+    return { filename: q.get('filename') || '', subfolder: q.get('subfolder') || '', type: q.get('type') || 'output' };
+  }).filter(f => f.filename);
+  if (!files.length) return [];
+  try {
+    const d = await svcPost('/__wb_save', { dir, sub: !!s.sub, files });
+    if (d.errors && d.errors.length) toast('有图没存成：' + d.errors[0], 5200);
+    saveWarned = false;
+    return d.saved || [];
+  } catch (e) {
+    if (!saveWarned) {
+      saveWarned = true;
+      toast(String((e && e.message) || e), 6500);
+    }
+    return [];
+  }
+}
+
+/* ---- 出图前体检：ComfyUI 的「Value not in list」只会回一个节点号，根本看不出是哪个参数。
+   先把工作流里所有「下拉型」参数（模型/VAE/CLIP/LoRA/采样器/调度器/类型…）跟 /object_info 对一遍：
+   只是大小写或下划线/空格不同就当场修好，确实不存在就明确报「哪个节点、哪个参数、当前值、可选值」。 */
+const enumCache = new Map();       // class_type -> { inputName: [可选项] }
+async function enumSpecOf(cls) {
+  if (enumCache.has(cls)) return enumCache.get(cls);
+  let spec = null;
+  try {
+    const info = await objectInfo(cls);
+    const bag = Object.assign({}, (info && info.input && info.input.required) || {},
+      (info && info.input && info.input.optional) || {});
+    spec = {};
+    Object.keys(bag).forEach(k => {
+      const v = bag[k];
+      if (!Array.isArray(v)) return;
+      if (Array.isArray(v[0])) { spec[k] = v[0]; return; }                       // 新版：[[opt...], {...}]
+      if (v.length && v.every(x => typeof x === 'string')) spec[k] = v;          // 旧版：直接给数组
+    });
+  } catch (e) { spec = null; }
+  enumCache.set(cls, spec);
+  return spec;
+}
+function normName(s) { return String(s).toLowerCase().replace(/[\s_\-.\\/]+/g, ''); }
+async function preflightWorkflow(wf) {
+  const classes = Object.keys(wf).map(id => wf[id] && wf[id].class_type).filter(Boolean);
+  const uniq = classes.filter((c, i) => classes.indexOf(c) === i);
+  await Promise.all(uniq.map(c => enumSpecOf(c)));
+  const issues = [], fixes = [];
+  Object.keys(wf).forEach(id => {
+    const node = wf[id];
+    if (!node || !node.inputs) return;
+    const spec = enumCache.get(node.class_type);
+    if (!spec) return;
+    Object.keys(node.inputs).forEach(k => {
+      const opts = spec[k], val = node.inputs[k];
+      if (!opts || typeof val !== 'string') return;        // 连线是数组，跳过
+      if (opts.indexOf(val) >= 0) return;
+      const cand = opts.filter(o => normName(o) === normName(val))[0];
+      if (cand) { node.inputs[k] = cand; fixes.push(`${k}：${val} → ${cand}`); return; }
+      issues.push({ id, cls: node.class_type, k, val, opts });
+    });
+  });
+  return { issues, fixes };
+}
+function fmtIssues(issues) {
+  return issues.slice(0, 4).map(it => {
+    const show = it.opts.slice(0, 5).join(' / ');
+    const more = it.opts.length > 5 ? ` …共 ${it.opts.length} 项` : '';
+    return `· 节点 ${it.id}（${it.cls}）参数 ${it.k} = "${it.val}" 在 ComfyUI 里找不到。可选：${show}${more}`;
+  }).join('\n');
+}
+/* 用户点「中断」：先立标记位 + 掐断本地等待，再让 ComfyUI 停手。
+   不直接用 AbortController 走正常流程，是因为循环里有 sleep 和多处 await，
+   标记位能让它们在任何一处醒过来就退出，且已出的图不会丢。 */
+function abortGen() {
+  if (!genBusy || genAbort) return;
+  genAbort = true;
+  const btn = $('#btnGenImage');
+  if (btn) { btn.className = 'btn danger wide'; btn.disabled = true; btn.innerHTML = '<span class="spin"></span> 中断中…'; }
+  setStage('正在中断…', null);
+  if (genCtl) { try { genCtl.abort(); } catch (e) { } }
+  comfyInterrupt(curPid);
+}
+async function generateImage(opts) {
+  if (genBusy) return;
+  /* queue：[{pos, neg, label}] —— 随机组合出图走这条，一条一组提示词；
+     不传就是原来的「右栏最终提示词 × 张数」。两种模式共用后面整套提交/等待/落盘逻辑。 */
+  const queue = (opts && Array.isArray(opts.queue) && opts.queue.length) ? opts.queue : null;
+  const pos0 = queue ? String(queue[0].pos || '').trim() : composeShot().trim();
+  if (!pos0) { toast('提示词是空的：先点「生成提示词」或手动加 tag'); return; }
+  const neg0 = composeNeg(true);
+  /* 出图当时左侧填的「需求」原文和「角色库」锁定词：存进 meta，
+     灯箱的「回填需求」靠它把这两块原样搬回去（提示词是合成结果，需求是原料，两码事） */
+  const reqNow = String(($('#req') && $('#req').value) || '').trim();
+  const lockNow = String(cfg.charLock || '').trim();
+  genBusy = true;
+  genAbort = false;
+  curPid = null;
+  ++genToken;
+  /* 出图期间这颗按钮就是「中断」：不额外加按钮，出图中想停就在同一个位置停 */
+  const btn = $('#btnGenImage');
+  btn.className = 'btn danger wide';
+  btn.disabled = false;
+  btn.textContent = '■ 中断';
+  /* 张数 = 分开排队 N 个任务（每个 batch=1）。
+     这样每张算完就能立刻贴上去，真正做到「一张一张出」；
+     如果合并成一个 batch，ComfyUI 要等整批算完才一次性返回，看起来就是「一口全出来」。 */
+  const total = queue ? queue.length : Math.max(1, Math.min(8, +cfg.params.batch || 1));
+  const sz = currentSize();
+  const tAll = Date.now();
+  let done = 0, at = 0;
+  let lastShot = null;          /* 失败时用它记下「最后一张发出去的参数」 */
+  clearShots();
+  $('#stageMsg').innerHTML = '';
+  $('#stagePh').classList.add('hidden');
+  setStage(total > 1 ? `准备 0/${total}…` : '提交任务…', 4);
+  try {
+    if (!comfy.ok && !(await comfyPing(true))) {
+      throw new Error('ComfyUI 未连接。启动时加 --enable-cors-header=*（本机可用 ComfyUI-cors-enabled.bat），再点右上角状态重试');
+    }
+    if (!cfg.comfy.sel) {
+      const ok = await loadComfyMeta();
+      if (!ok) throw new Error('读不到模型列表');
+    }
+    /* CKPT 但文件里没自带 CLIP/VAE：出图前先把面板那套定下来（空的话按家族自动挑一个），
+       否则 CLIPLoader 会带着空名字提交，报 Value not in list。 */
+    const mPre = selMode();
+    if (mPre.mode === 'ckpt') {
+      const spPre = ckptSplit(mPre.name);
+      if ((spPre.clip && !cfg.comfy.clip) || (spPre.vae && !cfg.comfy.vae)) await resolveClipVae(mPre.name);
+    }
+    let ckptRetried = false;      /* 「以为自带 CLIP/VAE，其实没有」只自动重来一次 */
+    for (let n = 1; n <= total; n++) {
+      at = n;
+      checkAbort();
+      /* 随机组合模式下，这一张用自己的提示词；普通模式全用同一串 */
+      const q = queue ? queue[n - 1] : null;
+      const pos = q ? String(q.pos || '').trim() : pos0;
+      const posF = pos;
+      const neg = q ? (q.neg || neg0) : neg0;
+      const lbl = (q && q.label) ? String(q.label) : '';
+      /* 多张时始终把「已出几张」写在前面，用户随时知道进度（不是一闪而过） */
+      const pre = total > 1 ? `已出 ${n - 1}/${total} · ` : '';
+      const tag = total > 1 ? `第 ${n} 张 ` : '';
+      const who = lbl ? lbl + ' · ' : '';
+      const base = Math.round((n - 1) / total * 100);   // 这一张在总进度里的起点
+      const span = 100 / total;
+      setStage(pre + tag + who + '提交任务…', base + 2);
+      const seed = (cfg.seedLock && cfg.seed) ? cfg.seed : Math.floor(Math.random() * 1e15);
+      cfg.seed = seed;
+      refreshSeedUI();   /* 锁着要把「这一张用的种子」显示出来，没锁也别让框停在上一次的值 */
+      const o = { pos: posF, neg, seed, steps: +cfg.params.steps || 28, cfg: +cfg.params.cfg || 7,
+        sampler: cfg.comfy.sampler, scheduler: cfg.comfy.scheduler, w: sz.w, h: sz.h, batch: 1 };
+      let wf = parseCustomWorkflow();
+      if (!wf) wf = defWorkflow(posF, neg, seed, 1);   // 一张一个任务：batch 固定 1
+      else wf = injectWorkflow(wf, o);
+      const wfLoras = shotLoras(wf);   /* 这一张实际加载的 LoRA（含工作流里写死的 / 图内自动补的） */
+      lastShot = { n, total, pos: posF, neg, seed, o, sz, wf, lbl, loras: wfLoras };
+      if (cfg.comfy.workflow && n === 1) toast('用自定义工作流出图');
+
+      /* 先填占位符（%vae% / %MODEL_NAME% / %prompt% …），再体检枚举值 */
+      const leftPh = await applyPlaceholders(wf, o);
+      if (leftPh.length) {
+        throw new Error('工作流里有填不上的占位符（这类 %xxx% 是酒馆/智绘姬模板的变量）：\n' + fmtLeftPh(leftPh)
+          + '\n模型 / VAE / CLIP / 提示词 / 步数 / 尺寸这些能自动填的已经填了；剩下这些请手动改成实际值，'
+          + '或在「ComfyUI 生图配置」里清空「自定义工作流」改用内置最简图。');
+      }
+      /* 提交前先把「值不在列表」这类问题在本地拦下来，并给出人话解释 */
+      const pf = await preflightWorkflow(wf);
+      if (pf.fixes.length) { toast('已自动修正参数写法：' + pf.fixes[0], 3800); }
+      if (pf.issues.length) {
+        throw new Error('工作流里有参数值 ComfyUI 不认（就是那句 Value not in list）：\n' + fmtIssues(pf.issues)
+          + (cfg.comfy.workflow ? '\n用的是自定义工作流，去「ComfyUI 生图配置」改掉那个参数，或清空自定义工作流改用内置的。'
+            : '\n点左上「↻ 模型」刷新列表后重新选一次，多半是模型/VAE/CLIP 被移动或改名了。'));
+      }
+
+      const r = await comfyFetchTracked('/prompt', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ prompt: wf, client_id: 'wbv2-' + Date.now() })
+      }, 30000);
+      const d = await r.json().catch(() => ({}));
+      if (!r.ok || d.error) {
+        /* 报错只留 ComfyUI 原文（2026-11-18 用户要求）：不拼中文前缀、不加「参数 / 值 / 节点」注释、不截断、不列可选项 */
+        const lines = [];
+        const add = t => {
+          const s = String(t === undefined || t === null ? '' : t).trim();
+          if (s && !lines.some(x => x === s || x.indexOf(s) >= 0)) lines.push(s);
+        };
+        add((d.error && (d.error.message || d.error.type)) || ('HTTP ' + r.status));
+        if (d.node_errors) {
+          const k = Object.keys(d.node_errors)[0];
+          const ne = d.node_errors[k] || {};
+          const e0 = (ne.errors || [])[0] || {};
+          add(e0.message);
+          add(e0.details);
+        }
+        throw new Error(lines.join('\n'));
+      }
+      const pid = d.prompt_id;
+      if (!pid) throw new Error('没拿到任务号');
+      curPid = pid;
+      checkAbort();      /* 提交成功后才点的中断：任务已在队列里，交给 catch 里的 comfyInterrupt 收尾 */
+      const t0 = Date.now();
+      setStage(pre + tag + who + '排队/生成中…', base + 4);
+      let urls = [];
+      let retryThis = false;       /* 这轮作废，回 for 顶部按「分离加载」重搭一次图 */
+      while (Date.now() - t0 < 10 * 60 * 1000) {
+        checkAbort();
+        await sleep(1000);
+        checkAbort();
+        const secs = Math.round((Date.now() - t0) / 1000);
+        setStage(pre + tag + who + `生成中 ${secs}s`, base + Math.min(span * 0.9, 6 + secs * (span / 14)));
+        let h;
+        try { const hr = await comfyFetchTracked('/history/' + pid, {}, 12000); h = await hr.json(); }
+        catch (e) {
+          if (genAbort) throw abortErr();   /* 中断时这里会 abort 掉请求，别当成网络抖动丢掉 */
+          continue;
+        }
+        checkAbort();
+        const job = h && h[pid];
+        if (!job) continue;
+        if (job.status && job.status.status_str === 'error') {
+          const msgs = (job.status.messages || []).filter(m => m[0] === 'execution_error');
+          const e0 = msgs.length ? msgs[msgs.length - 1][1] : {};
+          /* 报错直出 ComfyUI 原文（2026-11-18 用户要求）：不改写成「显存不够」「模型没 CLIP/VAE」，
+             不截首行、不追加节点类型。下面只保留「自动补挂 CLIP/VAE 重跑一次」这个行为。 */
+          const m = e0.exception_message || 'ComfyUI 执行报错';
+          const noCV = /clip input is invalid|vae input is invalid/i.test(m)
+            || /clip(?: input)? is (?:None|invalid)/i.test(m);
+          if (noCV) {
+            /* 兜底：万一体检没查到（本地服务没起 / 模型名不像 Anima），这一张报错就等于告诉我们
+               「这文件里没有 CLIP/VAE」。记下来、改成补挂加载节点，重跑同一张，不打断整批。 */
+            const mc = selMode();
+            if (!ckptRetried && !cfg.comfy.workflow && mc.mode === 'ckpt' && mc.name) {
+              ckptRetried = true;
+              const cur = Object.assign({ keys: 0, prefix: '' }, ckptInfo(mc.name) || {});
+              cur.clip = false; cur.vae = false;
+              comfy.ckptInfo[mc.name] = cur;
+              await resolveClipVae(mc.name);
+              saveCfg();
+              retryThis = true;
+              toast('这个 CKPT 里没有 CLIP/VAE，已改用分离加载重试（以后会记住）', 4200);
+              break;
+            }
+          }
+          throw new Error(m);
+        }
+        urls = collectImages(job.outputs);
+        if (urls.length || (job.status && job.status.completed)) break;
+      }
+      if (retryThis) { n--; continue; }     /* for 末尾的 n++ 会把张号补回来，等于原地重跑 */
+      if (!urls.length) throw new Error('等太久没出图，去 ComfyUI 队列看看');
+      const took = Date.now() - t0;                 // 从任务被接收算到出图：排队 + 生成
+      const saved = await autoSaveImages(urls);
+      /* 一张出完就贴一张，不等后面的 */
+      urls.forEach((u, k) => appendShot(u, {
+        pos, neg, seed, w: sz.w, h: sz.h, steps: o.steps, cfg: o.cfg,
+        loras: wfLoras, base: cfg.comfy.sel,
+        req: reqNow, lock: lockNow,
+        took, savedPath: saved[k] || '', label: lbl
+      }));
+      pushHistory(urls, { pos, neg, seed, w: sz.w, h: sz.h, steps: o.steps, cfg: o.cfg,
+        loras: wfLoras, base: cfg.comfy.sel, req: reqNow, lock: lockNow, took, saved, label: lbl });
+      /* 记日志：这一张到底发了什么、回来什么 */
+      try {
+        logImg({
+          title: `出图${total > 1 ? ` · ${n}/${total}` : ''}${lbl ? ' · ' + lbl : ''} · ${sz.w}×${sz.h}`,
+          pos, neg, seed, w: sz.w, h: sz.h, steps: o.steps, cfg: o.cfg, took,
+          params: shotParamsText(),
+          wf: JSON.stringify(wf, null, 2),
+          saved: saved.filter(Boolean)[0] || '',
+          result: urls.map((u, k) => `${comfyUrl()}${u}` + (saved[k] ? `\n已保存：${saved[k]}` : '')).join('\n')
+        });
+      } catch (e) { }
+      done += urls.length;
+      const lastFig = $('#imgs').lastElementChild;
+      if (lastFig && lastFig.scrollIntoView) lastFig.scrollIntoView({ block: 'nearest' });
+      if (total === 1) {
+        setStage(`完成 · 1 张 · ${fmtSec(took)}`, 100);
+      } else {
+        setStage(`已出 ${n}/${total} 张 · 共 ${fmtSec(Date.now() - tAll)}`, Math.round(n / total * 100));
+        await sleep(220);   // 让「已出 1/N」和新图稳稳亮一下，再进下一张
+      }
+    }
+    const wall = Date.now() - tAll;
+    setStage(`完成 · ${done} 张 · ${fmtSec(wall)}`, 100);
+    toast(`出图完成 ${done} 张 · ${fmtSec(wall)}` + (cfg.save && cfg.save.on ? `，已存到 ${cfg.save.dir}` : ''), 3600);
+  } catch (e) {
+    /* 用户点了「中断」：不是错误，不弹红条、不写失败日志，已出的图原样留着 */
+    if (genAbort || e.name === 'UserAbort') {
+      comfyInterrupt(curPid);          /* 把 ComfyUI 那边的任务停掉 / 从队列删掉 */
+      if (!done) $('#stagePh').classList.remove('hidden');   /* 一张都没出：把空状态摆回来 */
+      setStage(done ? `已中断 · 已出 ${done} 张` : '已中断', done ? Math.round(done / total * 100) : 0);
+      $('#stageMsg').innerHTML = `<div class="msg info" style="margin-top:8px">已中断`
+        + (total > 1 && at ? `（停在第 ${at}/${total} 张）` : '')
+        + `${done ? `，已出的 ${done} 张留在下面` : ''}。ComfyUI 里的任务已经在停（正在跑的那一个会被打断）。</div>`;
+      toast(`已中断${done ? `，保留已出的 ${done} 张` : ''}`, 2600);
+    } else {
+      /* 报错直出原文（2026-11-18 用户要求）：不加「出图失败：」「第 N/M 张失败：」前缀，toast 也不截首行 */
+      const m = (e && e.name === 'AbortError') ? '请求超时' : String((e && e.message) || e || '未知错误');
+      setStage(done ? `完成 ${done} 张，第 ${at} 张失败` : '失败', done ? Math.round(done / total * 100) : 0);
+      const canDrop = !!cfg.comfy.workflow;
+      $('#stageMsg').innerHTML = `<div class="msg err" style="margin-top:8px;white-space:pre-wrap;word-break:break-word;line-height:1.6">${esc(m)}</div>`
+        + (canDrop ? `<div class="row" style="margin-top:8px;gap:8px"><button class="btn mini" id="btnDropWf">清空自定义工作流，用内置的重试</button></div>` : '');
+      const bd = $('#btnDropWf');
+      if (bd) bd.onclick = () => {
+        cfg.comfy.workflow = ''; cfxStash(); saveCfg();
+        const ta = $('#setWorkflow'); if (ta) ta.value = '';
+        $('#stageMsg').innerHTML = '';
+        toast('已改用内置工作流');
+        generateImage();
+      };
+      toast(m, 5000);
+      /* 失败也留一条：提示词 + 参数 + 报错 + 当时的工作流，方便回头查是哪一步不对 */
+      try {
+        const s = lastShot || { pos: pos0, neg: neg0, seed: cfg.seed, o: { steps: cfg.params.steps, cfg: cfg.params.cfg }, sz, wf: null };
+        logImg({
+          title: `出图失败${s.n ? ` · ${s.n}/${s.total}` : ''}`,
+          err: m, pos: s.pos, neg: s.neg, seed: s.seed, w: s.sz.w, h: s.sz.h,
+          steps: s.o.steps, cfg: s.o.cfg, took: 0,
+          params: shotParamsText(),
+          wf: s.wf ? JSON.stringify(s.wf, null, 2) : '（还没走到提交工作流这一步）'
+        });
+      } catch (e2) { }
+    }
+  } finally {
+    genBusy = false;
+    genAbort = false;
+    curPid = null;
+    genCtl = null;
+    btn.className = 'btn go wide';
+    btn.disabled = false; btn.textContent = '出图';
+  }
+}
+function collectImages(outputs) {
+  const out = [];
+  Object.keys(outputs || {}).forEach(nid => {
+    ['images', 'gifs'].forEach(k => {
+      const arr = (outputs[nid] || {})[k];
+      if (!Array.isArray(arr)) return;
+      arr.forEach(im => {
+        if (!im || !im.filename) return;
+        out.push('/view?filename=' + encodeURIComponent(im.filename) + '&subfolder=' + encodeURIComponent(im.subfolder || '') + '&type=' + encodeURIComponent(im.type || 'output'));
+      });
+    });
+  });
+  return out;
+}
+function fmtSec(ms) { return ms >= 1000 ? (ms / 1000).toFixed(1) + 's' : Math.round(ms) + 'ms'; }

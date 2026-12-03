@@ -1,0 +1,262 @@
+/* =========================================================================
+   js/prompt-ui.js — 提示词拼装与右侧结果区渲染
+   ========================================================================= */
+'use strict';
+
+/* ---------------------------------------------------------------- 3. 提示词拼装 */
+/* 画质/年代这类触发词里下划线是语义的一部分，不能按 Anima 惯例转空格 */
+const KEEP_UNDERSCORE = /^(?:score_\d+(?:_up)?|year_?\d{4})$/i;
+function normTag(s) {
+  const t = String(s || '').trim();
+  return KEEP_UNDERSCORE.test(t) ? t : t.replace(/_/g, ' ');
+}
+function splitTags(str) {
+  return String(str || '')
+    .split(/[,，\n]/).map(s => normTag(s)).filter(Boolean);
+}
+function uniqKey(t) { return String(t).toLowerCase().replace(/_/g, ' ').replace(/\s+/g, ' ').trim(); }
+function uniqJoin(list) {
+  const seen = new Set(), out = [];
+  list.forEach(x => {
+    const k = uniqKey(x);
+    if (!k || seen.has(k)) return;
+    seen.add(k);
+    out.push(String(x).trim());
+  });
+  return out;
+}
+function fixedPosList() { return splitTags(cfg.fixed.pos); }
+function charLockList() { return splitTags(cfg.charLock); }
+/* MOSS 流派的正文清洗：模型爱套 ``` 代码块 / 加「Prompt:」前缀。
+   只剥包装，不动内容——Layout 单行 JSON 也是原样保留。 */
+function cleanCaption(s) {
+  let t = String(s == null ? '' : s).trim();
+  t = t.replace(/^```[a-zA-Z]*\s*\n?/, '').replace(/\n?```\s*$/, '').trim();
+  t = t.replace(/^(?:positive(?:\s*prompt)?|prompt|caption|正向提示词)\s*[:：]\s*/i, '').trim();
+  return t;
+}
+/* AI 若给了建议画布，能对上尺寸下拉就选它，对不上就走自定义宽高 */
+function applyAiSize(v) {
+  const m = String(v || '').match(/(\d{2,5})\s*[x×*]\s*(\d{2,5})/i);
+  if (!m) return false;
+  const w = Math.round(+m[1] / 16) * 16, h = Math.round(+m[2] / 16) * 16;   /* 16 的倍数，MOSS 的 latent 要求 */
+  if (w < 256 || h < 256 || w > 4096 || h > 4096) return false;
+  const val = w + 'x' + h;
+  const sel = $('#size');
+  if (sel && [...sel.options].some(o => o.value === val)) {
+    sel.value = val;
+    cfg.params.size = val;
+  } else if (sel) {
+    sel.value = '';
+    $('#w').value = w; $('#h').value = h;
+    $('#whBox').classList.remove('hidden');
+    cfg.params.size = '';
+  }
+  cfg.params.w = w; cfg.params.h = h;
+  if ($('#w')) $('#w').value = w;
+  if ($('#h')) $('#h').value = h;
+  saveCfg();
+  return true;
+}
+function composeAI() {
+  if (pdMoss()) return mossSendText(ST.caption);
+  const head = uniqJoin(ST.pos).join(', ');
+  const nl = ST.texts.map(t => (t && t.en) || '').filter(Boolean).join(' ');
+  return [head, nl].filter(Boolean).join(', ');
+}
+function composeShot() {
+  if (ST.override) return ST.override;
+  /* MOSS 吃整段自然语言（或结构化 JSON）：不再拼固定词、不再插角色锁定 tag（那些是 tag 流的槽位规则），
+     要带的东西在写词阶段就该写进正文里了 */
+  if (pdMoss()) return mossSendText(ST.caption);
+  const ai = composeAI();
+  const fx = fixedPosList();
+  /* 角色锁定词：和 AI 标签去重后拼在 AI 段最前面（固定词仍在最外层） */
+  const lock = uniqJoin(charLockList().filter(t => ST.pos.every(p => uniqKey(p) !== uniqKey(t))));
+  const body = [lock.join(', '), ai].filter(Boolean).join(', ');
+  if (!fx.length) return body;
+  if (cfg.fixed.posAt === 'post') return [body, uniqJoin(fx).join(', ')].filter(Boolean).join(', ');
+  return [uniqJoin(fx).join(', '), body].filter(Boolean).join(', ');
+}
+function composeNeg(includeFixed) {
+  const fx = (includeFixed !== false && cfg.fixed.negOn) ? splitTags(cfg.fixed.neg) : [];
+  const list = uniqJoin(fx.concat(ST.neg));
+  /* MOSS 中文档的负向是「最差画质，低画质…」，用中文逗号接；英文档和 tag 流都是英文逗号 */
+  return list.join((pdMoss() && mossLang() !== 'en') ? '，' : ', ');
+}
+
+/* ---------------------------------------------------------------- 4. 右侧渲染 */
+function tagInfo(en) {
+  const t = TAGGED.get(en);
+  return t || { en: en, zh: '', cat: '' };
+}
+function renderChips() {
+  const pc = $('#posChips'), nc = $('#negChips');
+  pc.innerHTML = ST.pos.length ? ST.pos.map((en, i) => {
+    const t = tagInfo(en);
+    return `<span class="chip" data-del-pos="${i}" title="${esc(t.zh || '')} ${esc(en)}">${esc(en)}${t.zh ? `<span class="zh">${esc(t.zh)}</span>` : ''}<span class="x">×</span></span>`;
+  }).join('') : '<span class="empty">还没有正向标签</span>';
+  nc.innerHTML = ST.neg.length ? ST.neg.map((en, i) =>
+    `<span class="chip neg" data-del-neg="${i}">${esc(en)}<span class="x">×</span></span>`).join('')
+    : '<span class="empty">还没有负面标签</span>';
+  $('#posN').textContent = ST.pos.length;
+  $('#negN').textContent = ST.neg.length;
+
+  const tl = $('#textList');
+  tl.innerHTML = ST.texts.length ? ST.texts.map((t, i) =>
+    `<span class="chip" style="font-family:inherit;white-space:normal;line-height:1.5;align-items:flex-start" data-del-text="${i}" title="点击删除">
+       <span>${esc(t.en)}</span>${t.zh ? `<span class="zh">${esc(t.zh)}</span>` : ''}<span class="x">×</span></span>`).join('')
+    : '<span class="empty">没有自然语言补充（可选）</span>';
+
+  $('#aiNote').textContent = ST.reply || 'AI 的说明会显示在这里';
+  renderMoss();
+  saveWork();
+}
+/* MOSS 流派下右栏换版式：三栏 tag 收起来，换成一个「正文」块。
+   两套内容各自留着，切流派不会把另一边的东西删掉。 */
+/* 实时正文块（流式时才露）跟着「正文」走：MOSS 下留在 #secMoss 里当最后一节；
+   tag 流派下 #secMoss 整体收起来，就挪到出图串那块下面，别让实时内容没地方显示 */
+function placeLive() {
+  const el = $('#secLive');
+  if (!el) return;
+  const host = pdMoss() ? $('#secMoss') : $('#finalBox');
+  if (host && el.parentElement !== host) host.appendChild(el);
+}
+function renderMoss() {
+  const on = pdMoss();
+  placeLive();
+  /* 顶部「出图串 / 纯 AI 串」在 MOSS 下跟正文是同一段，两处显示等于白占一行，收起来 */
+  [['#finalBox', on], ['#secPos', on], ['#secText', on], ['#secMoss', !on]].forEach(([sel, hide]) => {
+    const el = $(sel);
+    if (el) el.classList.toggle('hidden', hide);
+  });
+  const cap = String(ST.caption || '');
+  const ta = $('#mossCaption');
+  if (ta && ta.value !== cap) ta.value = cap;
+  const view = $('#mossView');
+  if (view) {
+    /* 打字时每敲一下都会重渲预览，保留滚动位置，否则长正文看着看着就跳回顶 */
+    const keep = view.scrollTop;
+    view.textContent = cap || '还没有正文。写一句需求点「生成提示词」：会自动拼底稿、写好正文、配好负向；也可以点「编辑」手写。';
+    view.classList.toggle('empty', !cap);
+    if (keep) view.scrollTop = keep;
+  }
+  const st = $('#mossStat');
+  if (st) {
+    const t = cap;
+    const j = mossJsonOf(t);
+    const lines = t ? (t.match(/[。！？]|[.!?](?:\s|$)/g) || []).length : 0;
+    st.textContent = !t ? '还没有正文'
+      : j.ok ? `${t.length} 字 · 结构化 ${j.obj.items.length} 项（character ${(j.obj.items || []).filter(i => String(i && i.label).toLowerCase() === 'character').length}）${j.shot ? '' : ' · 缺 shot（动作与镜头）'}`
+        : j.is ? `${t.length} 字 · JSON 待修：${j.why}`
+          : `${t.length} 字 · 约 ${lines} 句`;
+  }
+  /* 手写框的提示语跟着格式走：结构化预设下不能还教人「首句画风 + 4~12 句」 */
+  if (ta && ta.dataset.fmt !== (on ? (mossJson() ? 'json' : 'prose') : 'off')) {
+    ta.dataset.fmt = on ? (mossJson() ? 'json' : 'prose') : 'off';
+    ta.placeholder = !on ? ''
+      : mossJson()
+        ? '单行结构化 JSON：{"summary":{"meta":["插画"],"canvas":"single","caption":"..."},"shot":{"camera":"…","composition":"…","action":"…"},"items":[{"label":"character","caption":"...","bbox":[-416,-320,608,384]}]}'
+        : '输入英文自然语言描述（画风、人物、动作、环境、光线）';
+  }
+  const hint = $('#mossHint');
+  if (hint) {
+    /* 正文原样进正向框（JSON 会压成单行），中英文都照发。这里只报来源与发送形态，不对正文语言下判断。
+       2026-11-22：发送形态固定整段 JSON，「只发正文」已下线。 */
+    hint.textContent = (mossJson() ? '压缩为单行 JSON' : '原样发送')
+      + ' · 负向自动填入左侧'
+      + (cfg.comfy.arch === 'mossSft' ? '' : ' · 当前预设非 MOSS');
+    hint.style.color = 'var(--faint)';
+  }
+  renderMossEditStat();
+}
+function renderFinal() {
+  const shot = composeShot();
+  const ai = composeAI();
+  const isShot = ST.mode === 'shot';
+  const body = $('#finalBody');
+  const text = isShot ? shot : ai;
+
+  if (!text) {
+    body.innerHTML = '<span class="empty">还没有内容</span>';
+    $('#finalStat').textContent = '0 字';
+    $('#finalFlag').innerHTML = '';
+    return;
+  }
+  /* MOSS 正文是一段散文/JSON，不做固定词高亮（那是 tag 串才有的切分） */
+  if (pdMoss()) {
+    body.textContent = text;
+    $('#finalStat').textContent = `${text.length} 字`;
+    $('#finalFlag').innerHTML = ST.override ? '<span class="tag-flag hand">已手改</span>' : '<span class="tag-flag">自然语言</span>';
+    if (ST.mode === 'shot') st_lastShot = text;
+    return;
+  }
+  if (isShot && !ST.override && fixedPosList().length) {
+    // 标出固定词与 NL 句，方便看清来源
+    const fx = uniqJoin(fixedPosList()).join(', ');
+    let html = esc(text);
+    if (cfg.fixed.posAt === 'pre' && fx && text.indexOf(fx) === 0) {
+      html = `<span class="fx">${esc(fx)}</span>` + esc(text.slice(fx.length));
+    } else if (cfg.fixed.posAt === 'post' && fx && text.endsWith(fx)) {
+      html = esc(text.slice(0, text.length - fx.length)) + `<span class="fx">${esc(fx)}</span>`;
+    }
+    const nl = ST.texts.map(t => t.en).filter(Boolean);
+    nl.forEach(s => { html = html.replace(esc(s), `<span class="nl">${esc(s)}</span>`); });
+    body.innerHTML = html;
+  } else {
+    body.textContent = text;
+  }
+  const pos = (text.match(/[^\s,]+/g) || []).length;
+  $('#finalStat').textContent = `${text.length} 字 / ${pos} 项`;
+  $('#finalFlag').innerHTML = (isShot && ST.override ? '<span class="tag-flag hand">已手改</span>' : '')
+    + (isShot && cfg.fixed.posAt === 'pre' && fixedPosList().length ? '<span class="tag-flag">含固定词</span>' : '');
+  if (ST.mode === 'shot') st_lastShot = text;
+}
+let st_lastShot = '';
+
+$('#finalTabs').addEventListener('click', e => {
+  const b = e.target.closest('button[data-final]');
+  if (!b) return;
+  ST.mode = b.dataset.final;
+  $$('#finalTabs button').forEach(x => x.classList.toggle('on', x === b));
+  renderFinal();
+});
+
+/* 手改最终串 */
+$('#btnEditFinal').addEventListener('click', () => {
+  const body = $('#finalBody');
+  if (ST.mode !== 'shot') { toast('请先切回「出图串」'); return; }
+  if (body.classList.contains('edit')) {
+    const v = body.innerText.trim();
+    ST.override = v && v !== (body.dataset.base || '') ? v : '';
+    ST.handEdited = !!ST.override;
+    body.classList.remove('edit');
+    body.removeAttribute('contenteditable');
+    renderFinal();
+    toast(ST.override ? '已保存修改' : '未修改');
+    return;
+  }
+  body.classList.add('edit');
+  body.setAttribute('contenteditable', 'true');
+  body.dataset.base = composeShot();
+  body.textContent = composeShot();
+  body.focus();
+  toast('改完再点一次「手改」保存', 3200);
+});
+
+$('#btnCopyFinal').addEventListener('click', async () => {
+  const t = ST.mode === 'shot' ? composeShot() : composeAI();
+  if (!t) { toast('还没有内容'); return; }
+  try { await navigator.clipboard.writeText(t); toast('已复制'); }
+  catch (e) { toast('复制失败，请手动选中'); }
+});
+
+$('#btnDiffFinal').addEventListener('click', () => {
+  const body = $('#finalBody');
+  if (body.dataset.diff === '1') { body.dataset.diff = ''; renderFinal(); return; }
+  if (!ST.prevShot) { toast('还没有上一版可以对照'); return; }
+  const cur = composeShot();
+  body.dataset.diff = '1';
+  body.innerHTML = `<div style="color:var(--faint);margin-bottom:6px">上一版</div><div style="opacity:.65">${esc(ST.prevShot)}</div>
+    <div style="color:var(--faint);margin:8px 0 6px">当前</div><div>${esc(cur)}</div>`;
+});
