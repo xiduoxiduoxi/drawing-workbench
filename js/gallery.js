@@ -21,32 +21,61 @@ function shotLoras(wf) {
 }
 /* shotList 是「本次出图」的图池，灯箱靠它左右翻页；每张自带 meta，用来「回填提示词」 */
 let shotList = [];
+let shotBatchId = 0;
 function clearShots() {
+  shotBatchId++;
   shotList = [];
   $('#imgs').innerHTML = '';
   $('#stagePh').classList.remove('hidden');
 }
+function shotImgUrl(url, savedPath, preferLocal) {
+  /* 云端出图已自动保存到本机时，直接读本机 /__wb_img（秒开、免走隧道二次下载、切回本地或云端停机后仍可看） */
+  const p = String(savedPath || '').trim();
+  if (p && (preferLocal || (typeof comfyIsRemote === 'function' && comfyIsRemote(comfyRawUrl())))) {
+    const i = Math.max(p.lastIndexOf('\\'), p.lastIndexOf('/'));
+    if (i > 0) {
+      return svcBase() + '/__wb_img?dir=' + encodeURIComponent(p.slice(0, i))
+        + '&path=' + encodeURIComponent(p.slice(i + 1));
+    }
+  }
+  return comfyUrl() + url;
+}
 function shotFigure(url, meta, i) {
-  const full = comfyUrl() + url;
   const sv = (meta && meta.savedPath) || '';
+  const dl = !!(meta && meta.downloading);
+  const full = dl ? '' : shotImgUrl(url, sv, !!(meta && meta.remote));
   const seedTxt = String((meta && meta.seed) || '');
   const took = (meta && meta.took) || 0;
   const lbl = (meta && meta.label) || '';      /* 随机组合时写着「角色 × 模板」 */
-  const tip = [lbl, sv ? '已保存到 ' + sv : '', took ? '耗时 ' + fmtSec(took) : '', seedTxt ? 'seed ' + seedTxt : '']
+  const tip = [lbl, dl ? '后台下载中…' : (sv ? '已保存到 ' + sv : ''), took ? '耗时 ' + fmtSec(took) : '', seedTxt ? 'seed ' + seedTxt : '']
     .filter(Boolean).join(' · ');
-  return `<figure data-shot="${i}" title="${esc(tip)}"><img src="${esc(full)}" alt="结果 ${i + 1}" loading="lazy">
-      <figcaption>${lbl ? `<span class="lbl" title="${esc(lbl)}">${esc(lbl)}</span>` : ''}<span>#${i + 1}${took ? ' · ' + fmtSec(took) : ''}${sv ? ' · 已存' : ''}</span>
+  const body = dl
+    ? `<div class="shot-wait"><span class="spin"></span>下载中…</div>`
+    : `<img src="${esc(full)}" alt="结果 ${i + 1}" loading="lazy">`;
+  return `<figure data-shot="${i}" title="${esc(tip)}">${body}
+      <figcaption>${lbl ? `<span class="lbl" title="${esc(lbl)}">${esc(lbl)}</span>` : ''}<span>#${i + 1}${took ? ' · ' + fmtSec(took) : ''}${dl ? ' · 下载中' : (sv ? ' · 已存' : '')}</span>
       <span class="sd" title="${esc(seedTxt)}">${esc(seedTxt)}</span></figcaption></figure>`;
 }
 /* 追加一张（每张出完就调一次，所以多张是一张张冒出来的） */
 function appendShot(url, meta) {
   meta = meta || {};
-  shotList.push({ full: comfyUrl() + url, meta });
+  shotList.push({ full: meta.downloading ? '' : shotImgUrl(url, meta.savedPath), meta });
   const i = shotList.length - 1;
   $('#imgs').insertAdjacentHTML('beforeend', shotFigure(url, meta, i));
   $('#stagePh').classList.add('hidden');
   syncImgsMax();
   return i;
+}
+/* 后台下载落盘完成后回填到对应卡片（若用户已开下一批出图，则只落盘与入历史、不覆写新批次 DOM） */
+function finishShotDownload(batchId, idx, url, savedPath) {
+  if (batchId !== shotBatchId) return;
+  const item = shotList[idx];
+  if (!item) return;
+  item.meta.savedPath = savedPath || '';
+  delete item.meta.downloading;
+  item.full = shotImgUrl(url, item.meta.savedPath, !!(item.meta && item.meta.remote));
+  const old = $(`#imgs figure[data-shot="${idx}"]`);
+  if (old) old.outerHTML = shotFigure(url, item.meta, idx);
 }
 function renderImages(urls, info) {
   info = info || {};
@@ -319,7 +348,9 @@ function shotsAsItems() {
 $('#imgs').addEventListener('click', e => {
   const f = e.target.closest('[data-shot]');
   if (!f) return;
-  openLightbox(shotsAsItems(), +f.dataset.shot);
+  const idx = +f.dataset.shot;
+  if (shotList[idx] && shotList[idx].meta && shotList[idx].meta.downloading) return;
+  openLightbox(shotsAsItems(), idx);
 });
 $('#lbPrev').addEventListener('click', e => { e.stopPropagation(); lbGo(-1); });
 $('#lbNext').addEventListener('click', e => { e.stopPropagation(); lbGo(1); });
@@ -340,11 +371,7 @@ function backfillMeta(m) {
   if (m.steps) { cfg.params.steps = m.steps; $('#steps').value = m.steps; }
   if (m.cfg != null) { cfg.params.cfg = m.cfg; $('#cfg').value = m.cfg; }
   if (m.w && m.h) {
-    cfg.params.size = m.w + 'x' + m.h;
-    cfg.params.w = m.w; cfg.params.h = m.h;
-    $('#size').value = m.w + 'x' + m.h;
-    $('#w').value = m.w; $('#h').value = m.h;
-    $('#whBox').classList.add('hidden');
+    applySizeWH(m.w, m.h, false);
   }
   saveCfg(); renderChips(); renderFinal(); refreshSeedUI();
   return true;
@@ -627,7 +654,7 @@ function renderHistory() {
       const tip = ['点击预览（可左右翻页）', h.meta && h.meta.took ? '耗时 ' + fmtSec(h.meta.took) : '',
         sv ? '已存 ' + sv : ''].filter(Boolean).join(' · ');
       html.push(`<figure data-hist="${gi}" data-hi="${ii}" data-gidx="${g}" title="${esc(tip)}">
-        <img src="${esc(comfyUrl() + u)}" alt="历史 ${gi + 1}-${ii + 1}" loading="lazy">
+        <img src="${esc(shotImgUrl(u, sv, !!(h.meta && h.meta.remote)))}" alt="历史 ${gi + 1}-${ii + 1}" loading="lazy">
         <figcaption>${sv ? '已存' : 'seed ' + esc(String((h.meta && h.meta.seed) || '').slice(-6))}</figcaption>
       </figure>`);
       g++;
@@ -640,10 +667,11 @@ function allHistItems() {
   const items = [];
   wbHistory.forEach((h, gi) => {
     (h.urls || []).forEach((u, ii) => {
+      const sv = (h.meta && h.meta.saved && h.meta.saved[ii]) || '';
       items.push({
-        full: comfyUrl() + u,
+        full: shotImgUrl(u, sv, !!(h.meta && h.meta.remote)),
         meta: h.meta,
-        saved: (h.meta && h.meta.saved && h.meta.saved[ii]) || '',
+        saved: sv,
         gi, ii
       });
     });
@@ -652,11 +680,14 @@ function allHistItems() {
 }
 /* 单组（保留给需要只看这一轮的场景） */
 function histItems(h) {
-  return (h.urls || []).map((u, i) => ({
-    full: comfyUrl() + u,
-    meta: h.meta,
-    saved: (h.meta && h.meta.saved && h.meta.saved[i]) || ''
-  }));
+  return (h.urls || []).map((u, i) => {
+    const sv = (h.meta && h.meta.saved && h.meta.saved[i]) || '';
+    return {
+      full: shotImgUrl(u, sv, !!(h.meta && h.meta.remote)),
+      meta: h.meta,
+      saved: sv
+    };
+  });
 }
 $('#hist').addEventListener('click', e => {
   if (histMode === 'files') {

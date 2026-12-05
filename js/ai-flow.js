@@ -571,15 +571,14 @@ function revUserText(q) {
     if (mossJson()) {
       o.push('');
       o.push('Return exactly one finish tool call. Its caption field is a single-line JSON object:');
-      o.push('{"summary":{"meta":["anime illustration"],"canvas":"single","caption":"overall scene and style"},'
-        + '"shot":{"camera":"shot size + angle + camera height","composition":"subject placement",'
+      o.push('{"summary":{"meta":["anime illustration"],"canvas":"single","caption":"art style, color palette, key light, and overall scene"},'
+        + '"shot":{"camera":"shot size + explicit crop boundary + angle + camera height","composition":"subject scale and placement",'
         + '"action":"per character: pose / facing / both hands / gaze, separated by ;"},'
-        + '"items":[{"label":"character","caption":"description","bbox":[y0,x0,y1,x1]}]}');
+        + '"items":[{"label":"character","caption":"description"},{"label":"photo_background","caption":"depth and background"}]}');
       o.push('label is one of character / object / text / photo_background. Every person in frame gets a character item;'
         + ' use a text item only for words that are part of the picture.');
-      o.push('bbox is optional: [y0,x0,y1,x1] with the canvas center as origin, computed on the attached '
-        + revImg.w + 'x' + revImg.h + ' frame; when any bbox is written, put the same canvas in finish\'s size field.'
-        + ' Leave bbox out when unsure.');
+      o.push('Omit bbox for single-subject or standard compositions. Include bbox ([y0,x0,y1,x1] with canvas center as origin, computed on the attached '
+        + revImg.w + 'x' + revImg.h + ' frame) only for multi-subject layouts or strongly positioned text/objects; when any bbox is written, put the same canvas in finish\'s size field.');
     } else {
       o.push('');
       o.push('Return exactly one finish tool call. Its caption field is the positive prompt:'
@@ -588,17 +587,21 @@ function revUserText(q) {
     o.push('');
     o.push('Rules:');
     o.push('- Describe the composition, key subjects, actions, setting, colors, lighting, and artistic style in detail.'
+      + ' Specify the rendering style (e.g., cel-shaded anime, painterly, watercolor, or photograph), overall color temperature, key light direction, and how light falls on skin, hair, and fabric.'
       + ' Include only information visible in the image.');
+    o.push('- Use positive visual wording throughout; avoid negative or exclusion phrasing (no, not, never, without, rather than) that can trigger unwanted elements during image generation.');
     o.push('- Describe text layout as much as possible: line breaks, ordering, relative position, alignment,'
       + ' size hierarchy, font/style, color, spacing, and how text blocks are arranged.');
     o.push('- Preserve visible text exactly, excluding watermarks. Do not translate, paraphrase, romanize,'
       + ' or normalize image text.');
-    o.push('- Give subject scale and placement, and state the relative position of people and objects in words.');
+    o.push('- State the exact framing crop boundary (e.g., framed from mid-thigh up, cropped at the waist, or full body with shoes visible),'
+      + ' subject scale, and the relative position of people and objects in words.');
     o.push('- Anything hidden, covered, cropped out, or outside the frame is not written and not filled in.'
       + ' Do not infer names, brands, ages, or places that the image does not show.');
     o.push('- Watermarks, signatures, borders, and screenshot UI are not image content: keep them out of every field'
       + ' and do not turn them into tags. Visible outer margins may take one short closing clause.');
     o.push('- Write the detailed description only; do not also produce a one-paragraph and a one-sentence summary.');
+    o.push('- Do not output a <draft> planning block and do not call local search tools; describe only what is directly visible in the image and call finish immediately.');
     o.push('- Do not explain, do not comment on this task, and do not wrap the result in a code block.');
     return o.join('\n');
   }
@@ -705,6 +708,16 @@ function revSyncStat() {
   el.textContent = '接口：' + (rv.api || '跟工作台') + ' · 破甲：' + (rv.eng || '跟工作台')
     + ' · 上下文预设跟工作台';
 }
+/* 反推完成后自动同步左下角比例尺寸：优先取模型回填的 size，没填则取原图尺寸，折算成简洁 宽/高/基础值 */
+function revApplySize(aiSize) {
+  let w = 0, h = 0;
+  const m = String(aiSize || '').match(/(\d{2,5})\s*[x×*]\s*(\d{2,5})/i);
+  if (m) { w = +m[1]; h = +m[2]; }
+  else if (revImg.w > 0 && revImg.h > 0) { w = revImg.w; h = revImg.h; }
+  if (!w || !h) return false;
+  applySizeRatioFromWH(w, h);
+  return true;
+}
 async function revGo() {
   if (aiBusy) { revMsg('AI 接口正忙：等这一轮结束，或先点按钮中断', 'err'); return; }
   if (!revImg.url) { revMsg('先放一张图片：拖进来 / 点一下选文件 / Ctrl+V 粘贴', 'err'); return; }
@@ -766,7 +779,7 @@ async function revGo() {
       ST.override = ''; ST.handEdited = false;
       ST.neg = mossNegList('full');
       if (!ST.neg.length) ST.neg = uniqJoin((d.negative || []).map(x => normTag(x)));
-      const sized = applyAiSize(d.size) ? ` · 画布 ${currentSize().w}×${currentSize().h}` : '';
+      const sized = revApplySize(d.size) ? ` · 画布 ${currentSize().w}×${currentSize().h}` : '';
       renderMoss(); renderChips(); renderFinal(); saveWork();
       revShowJson(revJsonOf(d));
       revMsg(`已反推 ${cap.length} 字正文 · ${ST.neg.length} 个负向${sized}`
@@ -782,9 +795,10 @@ async function revGo() {
     })).filter(x => x.en);
     ST.reply = String(d.reply || '');
     ST.override = ''; ST.handEdited = false;
+    const sized = revApplySize(d.size) ? ` · 画布 ${currentSize().w}×${currentSize().h}` : '';
     renderChips(); renderFinal(); saveWork();
     revShowJson(revJsonOf(d));
-    revMsg(`已反推 ${ST.pos.length} 个正向 · ${ST.neg.length} 个负面 · ${ST.texts.length} 句补充`
+    revMsg(`已反推 ${ST.pos.length} 个正向 · ${ST.neg.length} 个负面 · ${ST.texts.length} 句补充${sized}`
       + (d.__cut ? ` · 反截断：${esc(d.__cut)}` : ''), 'ok');
     lastPromptOk = true;
   } catch (e) {

@@ -35,27 +35,49 @@ function cleanCaption(s) {
   t = t.replace(/^(?:positive(?:\s*prompt)?|prompt|caption|正向提示词)\s*[:：]\s*/i, '').trim();
   return t;
 }
-/* AI 若给了建议画布，能对上尺寸下拉就选它，对不上就走自定义宽高 */
+/* 尺寸同步：宽 = 宽比 × 基础值，高 = 高比 × 基础值；实时刷新像素显示与 3 个预设高亮 */
+function syncSizeUI() {
+  const rw = Math.max(1, +cfg.params.rw || 9);
+  const rh = Math.max(1, +cfg.params.rh || 16);
+  const rb = Math.max(1, +cfg.params.rbase || 80);
+  const w = Math.max(1, Math.round(rw * rb));
+  const h = Math.max(1, Math.round(rh * rb));
+  cfg.params.rw = rw; cfg.params.rh = rh; cfg.params.rbase = rb;
+  cfg.params.w = w; cfg.params.h = h; cfg.params.size = w + 'x' + h;
+  const ew = $('#ratioW'), eh = $('#ratioH'), eb = $('#ratioBase');
+  if (ew && document.activeElement !== ew) ew.value = rw;
+  if (eh && document.activeElement !== eh) eh.value = rh;
+  if (eb && document.activeElement !== eb) eb.value = rb;
+  const live = $('#sizeLive');
+  if (live) live.textContent = `${w}×${h}`;
+  $$('#sizePresets [data-sp]').forEach(b => {
+    const p = SIZE_PRESETS.find(x => x.key === b.dataset.sp);
+    b.classList.toggle('on', !!(p && p.rw === rw && p.rh === rh && p.base === rb));
+  });
+}
+function applySizeRatio(rw, rh, rbase, save) {
+  cfg.params.rw = Math.max(1, +rw || 9);
+  cfg.params.rh = Math.max(1, +rh || 16);
+  cfg.params.rbase = Math.max(1, +rbase || 80);
+  syncSizeUI();
+  if (save !== false) saveCfg();
+}
+function applySizeWH(w, h, save) {
+  const r = sizeToRatio(w, h);
+  applySizeRatio(r.rw, r.rh, r.rbase, save);
+}
+function applySizeRatioFromWH(w, h, save) {
+  const r = sizeSnapRatio(w, h);
+  applySizeRatio(r.rw, r.rh, r.rbase, save);
+  return r;
+}
+/* AI 若给了建议画布，按比例×基础值同步到尺寸栏 */
 function applyAiSize(v) {
   const m = String(v || '').match(/(\d{2,5})\s*[x×*]\s*(\d{2,5})/i);
   if (!m) return false;
   const w = Math.round(+m[1] / 16) * 16, h = Math.round(+m[2] / 16) * 16;   /* 16 的倍数，MOSS 的 latent 要求 */
   if (w < 256 || h < 256 || w > 4096 || h > 4096) return false;
-  const val = w + 'x' + h;
-  const sel = $('#size');
-  if (sel && [...sel.options].some(o => o.value === val)) {
-    sel.value = val;
-    cfg.params.size = val;
-  } else if (sel) {
-    sel.value = '';
-    $('#w').value = w; $('#h').value = h;
-    $('#whBox').classList.remove('hidden');
-    cfg.params.size = '';
-  }
-  cfg.params.w = w; cfg.params.h = h;
-  if ($('#w')) $('#w').value = w;
-  if ($('#h')) $('#h').value = h;
-  saveCfg();
+  applySizeWH(w, h);
   return true;
 }
 function composeAI() {

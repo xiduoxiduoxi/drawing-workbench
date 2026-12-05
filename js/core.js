@@ -31,6 +31,7 @@ function makeSaver(fn, ms) {
   const run = () => { t = null; fn(); };
   const s = function () { clearTimeout(t); t = setTimeout(run, ms); };
   s.flush = () => { if (t) { clearTimeout(t); run(); } };
+  s.cancel = () => { if (t) { clearTimeout(t); t = null; } };
   return s;
 }
 
@@ -144,6 +145,7 @@ const DEF = {
     presets: null, current: ''
   },
   comfy: {
+    mode: 'local', localBase: 'http://127.0.0.1:8188', cloudBase: '',
     base: 'http://127.0.0.1:8188', sel: '', clip: '', clipType: 'qwen_image', vae: '',
     sampler: 'euler_ancestral', scheduler: 'normal', workflow: '', loras: [],
     /* arch：内置图走哪套架构。''＝Anima 那套（EmptyLatentImage + KSampler + LoRA 链）；
@@ -156,7 +158,7 @@ const DEF = {
      切预设＝把快照灌进去，改字段＝回写当前预设。
      ⚠️ 预设列表完全由用户说了算：删了就没了、改了就存住，代码不再播种内置预设。 */
   cfx: { presets: null, current: '' },
-  params: { size: '832x1216', w: 832, h: 1216, steps: 28, cfg: 7, batch: 1 },
+  params: { size: '720x1280', w: 720, h: 1280, rw: 9, rh: 16, rbase: 80, steps: 28, cfg: 7, batch: 1 },
   fixed: { pos: '', neg: 'lowres, worst quality, low quality, bad anatomy, bad hands, extra digits, watermark, signature, jpeg artifacts', posAt: 'pre', negOn: true },
   save: { on: true, dir: '~/Pictures/AI绘图', sub: true },
   charLock: '',
@@ -187,7 +189,79 @@ function merge(base, over) {
   });
   return out;
 }
+const SIZE_PRESETS = [
+  { key: '9:16', label: '9:16', rw: 9, rh: 16, base: 80 },
+  { key: '16:9', label: '16:9', rw: 16, rh: 9, base: 80 },
+  { key: '1:1',  label: '1:1',  rw: 1, rh: 1,  base: 1024 }
+];
+const COMMON_RATIOS = [
+  [1, 1],
+  [9, 16], [16, 9],
+  [3, 4],  [4, 3],
+  [2, 3],  [3, 2],
+  [4, 5],  [5, 4],
+  [5, 7],  [7, 5],
+  [3, 7],  [7, 3]
+];
+function gcdInt(a, b) {
+  a = Math.abs(Math.round(a)) || 1;
+  b = Math.abs(Math.round(b)) || 1;
+  while (b) { const t = a % b; a = b; b = t; }
+  return a || 1;
+}
+function sizeToRatio(w, h) {
+  w = Math.max(1, Math.round(+w || 720));
+  h = Math.max(1, Math.round(+h || 1280));
+  const hit = SIZE_PRESETS.find(p => p.rw * p.base === w && p.rh * p.base === h);
+  if (hit) return { rw: hit.rw, rh: hit.rh, rbase: hit.base, w, h };
+  const g = gcdInt(w, h);
+  return { rw: w / g, rh: h / g, rbase: g, w, h };
+}
+/* 任意原图尺寸 → 适合人工微调的简洁「宽 / 高 / 基础值」（~100 万像素档，结果宽高均为 16 的倍数） */
+function sizeSnapRatio(w0, h0) {
+  w0 = Math.max(1, +w0 || 720);
+  h0 = Math.max(1, +h0 || 1280);
+  const ratio = w0 / h0;
+  let rw = 1, rh = 1, bestErr = Infinity;
+  COMMON_RATIOS.forEach(([a, b]) => {
+    const err = Math.abs(Math.log(ratio / (a / b)));
+    if (err < bestErr) { bestErr = err; rw = a; rh = b; }
+  });
+  if (bestErr > 0.045) {
+    /* 极偏门比例：在 1~21 内找最接近的小整数比，避免出现 56:71 这类难调数字 */
+    let fErr = Infinity, fSum = Infinity;
+    for (let a = 1; a <= 21; a++) {
+      for (let b = 1; b <= 21; b++) {
+        if (gcdInt(a, b) !== 1) continue;
+        const err = Math.abs(Math.log(ratio / (a / b)));
+        if (err < fErr - 0.005 || (Math.abs(err - fErr) <= 0.005 && (a + b) < fSum)) {
+          fErr = err; fSum = a + b; rw = a; rh = b;
+        }
+      }
+    }
+  }
+  const step = 16;
+  const ideal = Math.sqrt(1048576 / (rw * rh));
+  let rbase = Math.max(step, Math.round(ideal / step) * step);
+  const maxBase = Math.max(step, Math.floor(2048 / Math.max(rw, rh) / step) * step);
+  if (rbase > maxBase) rbase = maxBase;
+  return { rw, rh, rbase, w: rw * rbase, h: rh * rbase };
+}
 let cfg = merge(DEF, store.get('cfg', {}));
+/* 兼容旧配置：老版本只存了 w/h，按最大公约数还原成 宽比/高比/基础值，保持原像素尺寸不变 */
+(function migrateSizeCfg() {
+  const raw = store.get('cfg', {});
+  const rp = (raw && raw.params) || {};
+  if (rp.rw === undefined || rp.rh === undefined || rp.rbase === undefined) {
+    const r = sizeToRatio(cfg.params.w || 720, cfg.params.h || 1280);
+    cfg.params.rw = r.rw; cfg.params.rh = r.rh; cfg.params.rbase = r.rbase;
+    cfg.params.w = r.w; cfg.params.h = r.h; cfg.params.size = r.w + 'x' + r.h;
+  } else {
+    const w = Math.max(1, Math.round((+cfg.params.rw || 9) * (+cfg.params.rbase || 80)));
+    const h = Math.max(1, Math.round((+cfg.params.rh || 16) * (+cfg.params.rbase || 80)));
+    cfg.params.w = w; cfg.params.h = h; cfg.params.size = w + 'x' + h;
+  }
+})();
 /* 迁移旧配置：以前只有一个「连外观」开关（charAuto=false 等价于只填 trigger） */
 (function migrateCharCfg() {
   const raw = store.get('cfg', {});

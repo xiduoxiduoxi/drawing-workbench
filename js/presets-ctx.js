@@ -159,7 +159,7 @@ function ccLibEditorHtml(m) {
   <div class="cc-editor cc-libed" data-editor="${m.id}">
     <div><label>模板（占位符会实时替换；固定是 system 角色，排在默认提示词后面）</label>
       <textarea data-f="content" placeholder="留空 = 回到程序默认模板">${esc(tpl)}</textarea></div>
-    <div class="tip">可用占位符：{{标签总数}} {{分类列表}} {{角色总数}} {{模板套数}} {{模板族数}} {{模板样例}} {{内容限制}} {{已固定正向词}} {{已固定负面词}}${pdMoss() ? ' {{MOSS词库条数}} {{MOSS角色数}} {{MOSS分组}} {{MOSS风格条数}}' : ''}；也认 {{需求}} 这类通用占位符。整行 // 注释不发送。</div>
+    <div class="tip">可用占位符：{{标签总数}} {{分类列表}} {{角色总数}} {{模板套数}} {{模板族数}} {{模板样例}} {{内容限制}} {{已固定正向词}} {{已固定负面词}}${pdMoss() ? ' {{MOSS词库条数}} {{MOSS角色数}} {{MOSS分组}} {{MOSS风格条数}} {{体位条数}} {{体位类数}} {{体位分类}} {{体位样例}}' : ''}；也认 {{需求}} 这类通用占位符。整行 // 注释不发送。</div>
     <div><label>真实发送内容（只读，随上面的模板实时重算）</label>
       <pre class="cc-libprev" data-f="prev">${esc(real)}</pre></div>
     <div class="tip">关掉上面那个开关＝不告诉模型库里有啥（它只能凭猜选词，分类 id 可能对不上）；「交稿」那段固定不改，否则模型可能不调 finish。</div>
@@ -507,7 +507,7 @@ function ccEditorAction(id, act) {
     }
     if (act === 'dup') {
       const n = ctxBlankEntry(m.name + '副本');
-      n.role = 'system';
+      n.role = m.role || 'system';
       n.content = m.text();
       ctxEntries().push(n);
       ccEditId = n.id; saveCfg(); renderCcList();

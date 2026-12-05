@@ -66,39 +66,44 @@
         <div class="msg info hidden" id="leftMsg" style="margin-top:8px"></div>
       </div>
 
-      <div class="sec">
-        <div class="sec-head"><b>出图参数</b><span class="sp"></span><button class="btn-link" id="btnOpenSet">更多设置</button></div>
-        <div class="grid2">
-          <label class="fld">尺寸
-            <select id="size">
-              <option value="832x1216">竖 832×1216</option>
-              <option value="1216x832">横 1216×832</option>
-              <option value="1024x1024">方 1024×1024</option>
-              <option value="768x1024">竖 768×1024</option>
-              <option value="1024x1536">竖 1024×1536</option>
-              <option value="1536x1024">横 1536×1024</option>
-              <option value="">自定义</option>
-            </select>
-          </label>
+      <div class="sec param-sec">
+        <div class="sec-head">
+          <b>出图参数</b>
+          <span class="sp"></span>
+          <button class="btn mini" id="btnModels" title="刷新模型与 CLIP 列表">↻</button>
+        </div>
+        <div class="param-stack">
           <label class="fld">底模
-            <span class="row" style="gap:4px">
-              <select id="ckpt" style="min-width:0"></select>
-              <button class="btn mini" id="btnModels" title="刷新模型列表">↻</button>
-            </span>
+            <select id="ckpt"></select>
           </label>
+          <label class="fld">CLIP
+            <select id="clip"></select>
+          </label>
+        </div>
+        <div class="size-box">
+          <div class="size-bar">
+            <span class="size-lab">尺寸</span>
+            <div class="size-pres" id="sizePresets">
+              <button type="button" class="btn mini" data-sp="9:16">9:16</button>
+              <button type="button" class="btn mini" data-sp="16:9">16:9</button>
+              <button type="button" class="btn mini" data-sp="1:1">1:1</button>
+            </div>
+            <span class="size-live" id="sizeLive">720×1280</span>
+          </div>
+          <div class="grid3">
+            <label class="fld">宽<input type="number" id="ratioW" min="1" max="4096" step="1"></label>
+            <label class="fld">高<input type="number" id="ratioH" min="1" max="4096" step="1"></label>
+            <label class="fld">基础值<input type="number" id="ratioBase" min="1" max="4096" step="1"></label>
+          </div>
         </div>
         <div class="grid3" style="margin-top:8px">
           <label class="fld">步数<input type="number" id="steps" min="1" max="150"></label>
           <label class="fld">CFG<input type="number" id="cfg" min="0" max="30" step="0.5"></label>
           <label class="fld">张数<input type="number" id="batch" min="1" max="8"></label>
         </div>
-        <div class="grid2 hidden" id="whBox" style="margin-top:8px">
-          <label class="fld">宽<input type="number" id="w" min="64" max="4096" step="64"></label>
-          <label class="fld">高<input type="number" id="h" min="64" max="4096" step="64"></label>
-        </div>
         <!-- 种子：改数字＝自动锁住，清空＝每次随机；🎲 抽一个并锁住 -->
         <div style="margin-top:8px">
-          <div class="row" style="gap:6px;margin-bottom:5px;align-items:baseline">
+          <div class="row" style="gap:6px;margin-bottom:4px;align-items:baseline">
             <span style="font-size:11.5px;color:var(--muted)">种子</span>
             <span class="hint" id="seedHint" style="font-size:11px;color:var(--faint)">随机</span>
           </div>
@@ -667,6 +672,16 @@
       <span class="sp"></span>
       <button class="btn mini" data-close>关闭</button>
     </div>
+    <div class="cfx-srv" id="cfxSrv">
+      <span class="cc-syslab">服务</span>
+      <div class="tabs sm" id="cfxSrvMode">
+        <button data-cmode="local" class="on">本地</button>
+        <button data-cmode="cloud">云端</button>
+      </div>
+      <input type="text" id="setComfyBase" placeholder="http://127.0.0.1:8188" spellcheck="false">
+      <button class="btn mini" id="btnComfyPing">测试</button>
+      <span class="hint" id="comfyTestMsg" style="font-size:11px"></span>
+    </div>
     <div class="drawer-tools">
       <span class="hint" style="font-size:11.5px;color:var(--muted);flex:none">生图预设</span>
       <select id="cfxPreset" style="flex:0 1 280px;min-width:170px"
@@ -713,14 +728,11 @@
           </div>
         </div></div>
 
-      <h3 style="font-size:13px;margin:18px 0 8px">模型与采样 <span style="font-weight:400;color:var(--faint);font-size:11.5px">— 底模在左栏「出图参数」里选，这里管采样与 LoRA</span></h3>
-      <div class="set-row"><div class="lab"><b>地址</b><small>直连需带 --enable-cors-header=* 启动</small></div>
-        <div class="ctl"><span class="row"><input type="text" id="setComfyBase" placeholder="http://127.0.0.1:8188">
-          <button class="btn mini" id="btnComfyPing">测试</button></span>
-          <span class="hint" id="comfyTestMsg" style="font-size:11px"></span></div></div>
-      <div class="set-row"><div class="lab"><b>当前模型</b><small>点「↻ 模型」后从 ComfyUI 读取</small></div>
+      <h3 style="font-size:13px;margin:18px 0 8px">模型与采样 <span style="font-weight:400;color:var(--faint);font-size:11.5px">— 与左栏「出图参数」同步，随预设切换</span></h3>
+      <div class="set-row"><div class="lab"><b>底模 / CLIP</b><small>点「↻ 读取模型」后从 ComfyUI 读取</small></div>
         <div class="ctl">
-          <div class="row" style="flex-wrap:wrap">
+          <div class="grid2"><select id="cfxModel"></select><select id="cfxClip"></select></div>
+          <div class="row" style="flex-wrap:wrap;margin-top:6px">
             <button class="btn mini" id="btnModels2" title="重新读取底模 / VAE / CLIP / 采样器 / LoRA 清单">↻ 读取模型</button>
             <span class="hint" id="cfxModelStat" style="font-size:11px;color:var(--faint)"></span>
           </div>

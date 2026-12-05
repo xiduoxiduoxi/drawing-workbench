@@ -6,28 +6,92 @@
 /* ---------------------------------------------------------------- 11. ComfyUI */
 /* ckptInfo：{模型文件名: {clip:bool, vae:bool}} —— 「这个 CKPT 里到底有没有 CLIP/VAE」的体检结果，
    只放内存（每次读模型列表重新体检），免得换了文件还留着旧结论。见下方 ckptSplit() */
-const comfy = { ok: false, models: [], loras: [], samplers: [], scheds: [], ckptInfo: {} };
+const comfy = { ok: false, models: [], clips: [], loras: [], samplers: [], scheds: [], ckptInfo: {} };
 /* servedBase 只在本轮生效、不写进配置：否则用 8199 打开一次，配置里的地址会被替换成 /comfy，
    下次直接双击 index.html（file://）就变成 file:///comfy 而连不上——看起来像「设置没保存/被改坏」 */
 let servedBase = '';
-function comfyUrl() { return String(servedBase || cfg.comfy.base || '').trim().replace(/\/+$/, ''); }
-/* 页面由本地服务托管时（http://127.0.0.1:8199/），改用同源 /comfy 反代：
-   与酒馆的做法一致——请求从「页面→8188」变成「本地服务→8188」，不经过跨域检查 */
+let wbServerOk = false;
+let wbComfyProxy = false;
+function comfyMode() {
+  return cfg.comfy.mode === 'cloud' ? 'cloud' : 'local';
+}
+function comfyRawUrl() {
+  if (comfyMode() === 'cloud') return String(cfg.comfy.cloudBase || cfg.comfy.base || '').trim().replace(/\/+$/, '');
+  return String(cfg.comfy.base || cfg.comfy.localBase || servedBase || '').trim().replace(/\/+$/, '');
+}
+function comfyIsLocal(u) {
+  const s = String(u || '').trim().replace(/\/+$/, '');
+  return !s || s === DEF.comfy.base || /\/comfy$/i.test(s) || /:8199\b/.test(s)
+    || /^https?:\/\/(?:127\.0\.0\.1|localhost|\[::1\]):8188$/i.test(s);
+}
+function comfyIsRemote(u) {
+  const s = String(u || '').trim();
+  if (!/^https?:\/\//i.test(s)) return false;
+  try {
+    const h = (new URL(s).hostname || '').toLowerCase();
+    if (!h || h === 'localhost' || h === '::1' || h === '0.0.0.0') return false;
+    return !/^(?:10\.|127\.|169\.254\.|192\.168\.|172\.(?:1[6-9]|2\d|3[01])\.)/.test(h);
+  } catch (e) { return false; }
+}
+function comfyB64Url(s) {
+  const bytes = new TextEncoder().encode(String(s || ''));
+  let bin = '';
+  for (let i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]);
+  return btoa(bin).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+}
+function comfySrvInit() {
+  const raw = store.get('cfg', {});
+  const rc = (raw && raw.comfy) || {};
+  if (rc.mode === undefined) {
+    const b = String(cfg.comfy.base || '').trim();
+    if (comfyIsRemote(b)) {
+      cfg.comfy.mode = 'cloud';
+      cfg.comfy.cloudBase = b;
+      cfg.comfy.localBase = DEF.comfy.localBase;
+    } else {
+      cfg.comfy.mode = 'local';
+      cfg.comfy.localBase = b || DEF.comfy.localBase;
+      cfg.comfy.cloudBase = String(cfg.comfy.cloudBase || '').trim();
+    }
+  } else {
+    cfg.comfy.mode = cfg.comfy.mode === 'cloud' ? 'cloud' : 'local';
+    if (!cfg.comfy.localBase) cfg.comfy.localBase = DEF.comfy.localBase;
+    cfg.comfy.base = cfg.comfy.mode === 'cloud'
+      ? String(cfg.comfy.cloudBase || '').trim()
+      : String(cfg.comfy.localBase || DEF.comfy.localBase).trim();
+  }
+}
+comfySrvInit();
+function comfyUrl() {
+  const raw = String(cfg.comfy.base || '').trim().replace(/\/+$/, '');
+  if (comfyMode() === 'cloud') {
+    if (!raw) return '';
+    if (wbComfyProxy && comfyIsRemote(raw)) return location.origin + '/comfy_r/' + comfyB64Url(raw);
+    return raw;
+  }
+  if (servedBase && (!raw || comfyIsLocal(raw))) return servedBase;
+  if (wbComfyProxy && comfyIsRemote(raw)) return location.origin + '/comfy_r/' + comfyB64Url(raw);
+  return raw || servedBase || '';
+}
+/* 页面由本地服务托管时（http://127.0.0.1:8199/），本机地址走同源 /comfy 反代，
+   远端云地址（Colab / 公网隧道）走同源 /comfy_r/<target> 反代（同源免 CORS、自动走系统代理） */
 async function adoptServedBase() {
-  if (!/^https?:$/.test(location.protocol)) { servedBase = ''; return false; }
-  const cur = String(cfg.comfy.base || '').trim();
-  /* 用户手填过地址就一律尊重，不偷偷接管 */
-  const isAuto = !cur || cur === DEF.comfy.base || /\/comfy$/.test(cur) || /:8199\b/.test(cur);
-  if (!isAuto) { servedBase = ''; return false; }
+  if (!/^https?:$/.test(location.protocol)) { servedBase = ''; wbServerOk = false; wbComfyProxy = false; return false; }
   try {
     const r = await fetch('/__wb_ping', { cache: 'no-store' });
     if (!r.ok) return false;
     const j = await r.json();
     if (!j || !j.wb) return false;
+    wbServerOk = true;
+    wbComfyProxy = !!j.comfy_r;
     servedBase = location.origin + '/comfy';
-    const inp = $('#setComfyBase');
-    if (inp) inp.value = servedBase;
-    return true;
+    const isAuto = comfyMode() === 'local' && comfyIsLocal(cfg.comfy.localBase || cfg.comfy.base);
+    if (typeof syncComfySrv === 'function') syncComfySrv();
+    else {
+      const inp = $('#setComfyBase');
+      if (inp && isAuto) inp.value = servedBase;
+    }
+    return isAuto;
   } catch (e) { return false; }
 }
 async function comfyFetch(path, opts, ms) {
@@ -89,7 +153,7 @@ function setComfyStatus(text, kind) {
 }
 async function comfyPing(quiet) {
   try {
-    const r = await comfyFetch('/object_info/CheckpointLoaderSimple', {}, 6000);
+    const r = await comfyFetch('/object_info/CheckpointLoaderSimple', {}, 20000);
     if (!r.ok) throw new Error('HTTP ' + r.status);
     comfy.ok = true;
     setComfyStatus('ComfyUI 已连接', 'ok');
@@ -120,7 +184,7 @@ async function comfyDiagnose(base) {
 function comfyPopOpen() { return $('#comfyPop').classList.contains('on'); }
 function closeComfyPop() { $('#comfyPop').classList.remove('on'); }
 function renderComfyPop(kind) {
-  const base = comfyUrl();
+  const base = comfyRawUrl();
   $('#cpAddr').textContent = base || '（空）';
   const diag = $('#cpDiag'), acts = $('#cpActs'), tip = $('#cpTip');
   const btn = (act, label, primary) => `<button class="btn mini${primary ? ' go' : ''}" data-act="${act}">${label}</button>`;
@@ -193,7 +257,8 @@ $('#comfyPop').addEventListener('click', async e => {
     return;
   }
   if (act === 'proxy') {
-    servedBase = ''; cfg.comfy.base = PROXY_BASE; saveCfg();
+    servedBase = ''; cfg.comfy.mode = 'local'; cfg.comfy.localBase = PROXY_BASE; cfg.comfy.base = PROXY_BASE; saveCfg();
+    if (typeof syncComfySrv === 'function') syncComfySrv();
     $('#setComfyBase').value = PROXY_BASE;
     renderComfyPop('checking');
     const kind = await comfyDiagnose(PROXY_BASE);
@@ -210,7 +275,7 @@ $('#comfyPop').addEventListener('click', async e => {
 document.addEventListener('click', () => { if (comfyPopOpen()) closeComfyPop(); });
 
 async function objectInfo(node) {
-  const r = await comfyFetch('/object_info/' + node, {}, 12000);
+  const r = await comfyFetch('/object_info/' + node, {}, 25000);
   if (!r.ok) throw new Error(node + ' HTTP ' + r.status);
   const d = await r.json();
   return d[node] || null;
@@ -303,26 +368,39 @@ function usageText(m) {
 }
 /* 选定底模后把 CLIP/VAE 定下来：空的或不在服务端清单里就按模型家族挑一个 */
 async function resolveClipVae(name) {
-  const c = await objectInfo('CLIPLoader');
-  const v = await objectInfo('VAELoader');
+  const [c, v] = await Promise.all([objectInfo('CLIPLoader'), objectInfo('VAELoader')]);
   const clips = ((((c || {}).input || {}).required || {}).clip_name || [])[0] || [];
   const vaes = ((((v || {}).input || {}).required || {}).vae_name || [])[0] || [];
   const types = ((((c || {}).input || {}).required || {}).type || [])[0] || [];
+  if (clips.length) comfy.clips = clips;
   const fam = familyOf(name);
+  if (cfg.comfy.clip && clips.length && clips.indexOf(cfg.comfy.clip) < 0) {
+    const wantSlash = String(cfg.comfy.clip).replace(/\\/g, '/');
+    const hit = clips.find(x => String(x).replace(/\\/g, '/') === wantSlash);
+    if (hit) cfg.comfy.clip = hit;
+  }
   if (!cfg.comfy.clip || clips.indexOf(cfg.comfy.clip) < 0) cfg.comfy.clip = pickForFamily(clips, fam, 'clip') || clips[0] || '';
   if (!cfg.comfy.vae || vaes.indexOf(cfg.comfy.vae) < 0) cfg.comfy.vae = pickForFamily(vaes, fam, 'vae') || vaes[0] || '';
   cfg.comfy.clipType = (types.indexOf(cfg.comfy.clipType) >= 0) ? cfg.comfy.clipType : (types[0] || 'qwen_image');
+  renderClipSelects();
   return true;
 }
 /* 只换了底模下拉时走这条：体检 + 定 CLIP/VAE + 刷新那行现况，不整份重读模型列表 */
 async function applyModelSel() {
+  const wantSel = cfg.comfy.sel;
+  const wantPreset = cfg.cfx && cfg.cfx.current;
   const m = selMode();
   if (m.mode === 'ckpt') await ckptProbe([m.name]);
+  if (cfg.comfy.sel !== wantSel || (cfg.cfx && cfg.cfx.current) !== wantPreset) return false;
   const sp = m.mode === 'ckpt' ? ckptSplit(m.name) : { clip: true, vae: true };
-  if (sp.clip || sp.vae) await resolveClipVae(m.name);
+  if (sp.clip || sp.vae) {
+    try { await resolveClipVae(m.name); } catch (e) { }
+  }
+  if (cfg.comfy.sel !== wantSel || (cfg.cfx && cfg.cfx.current) !== wantPreset) return false;
   const u = $('#usage'); if (u) u.textContent = usageText(m);
   saveCfg();
   try { renderCfxStat(); } catch (e) { }
+  return true;
 }
 function fillSelect(sel, list, cur) {
   if (!sel) return cur;
@@ -335,32 +413,97 @@ function selMode() {
   const s = String(cfg.comfy.sel || '');
   return { mode: s.slice(0, s.indexOf(':')) || 'ckpt', name: s.slice(s.indexOf(':') + 1) };
 }
+function modelOptLabel(val) {
+  const s = String(val || '');
+  if (s.indexOf('unet:') === 0) return 'UNET · ' + s.slice(5);
+  if (s.indexOf('ckpt:') === 0) return 'CKPT · ' + s.slice(5);
+  return s;
+}
+/* 底模下拉同步：左栏 #ckpt 与生图配置 #cfxModel 共用同一份清单与当前值 */
+function renderModelSelects() {
+  const cur = String(cfg.comfy.sel || '');
+  const base = Array.isArray(comfy.models) ? comfy.models.slice() : [];
+  let picked = cur;
+  if (cur) {
+    const exact = base.find(o => o.value === cur);
+    const wantSlash = cur.replace(/\\/g, '/');
+    const hit = exact || base.find(o => o.value.replace(/\\/g, '/') === wantSlash);
+    if (hit) {
+      picked = hit.value;
+      if (hit.value !== cfg.comfy.sel) cfg.comfy.sel = hit.value;
+    } else {
+      base.unshift({ value: cur, label: modelOptLabel(cur) });
+    }
+  }
+  const html = base.length
+    ? base.map(o => `<option value="${esc(o.value)}">${esc(o.label)}</option>`).join('')
+    : '<option value="">（未读取）</option>';
+  ['#ckpt', '#cfxModel'].forEach(id => {
+    const el = $(id);
+    if (!el) return;
+    el.innerHTML = html;
+    if (picked) el.value = picked;
+  });
+}
+/* CLIP 下拉同步：左栏 #clip 与生图配置 #cfxClip 共用同一份清单与当前值 */
+function renderClipSelects() {
+  const cur = String(cfg.comfy.clip || '');
+  const base = Array.isArray(comfy.clips) ? comfy.clips.slice() : [];
+  let picked = cur;
+  if (cur) {
+    const exact = base.find(n => n === cur);
+    const wantSlash = cur.replace(/\\/g, '/');
+    const hit = exact || base.find(n => String(n).replace(/\\/g, '/') === wantSlash);
+    if (hit) {
+      picked = hit;
+      if (hit !== cfg.comfy.clip) cfg.comfy.clip = hit;
+    } else {
+      base.unshift(cur);
+    }
+  }
+  const html = base.length
+    ? base.map(n => `<option value="${esc(n)}">${esc(n)}</option>`).join('')
+    : '<option value="">（未读取）</option>';
+  ['#clip', '#cfxClip'].forEach(id => {
+    const el = $(id);
+    if (!el) return;
+    el.innerHTML = html;
+    if (picked) el.value = picked;
+  });
+}
 async function loadComfyMeta() {
   const ping = await comfyPing(true);
   if (!ping) return false;
+  enumCache.clear();
   try {
     const opts = [];   // {value, label}
-    // UNET 分离加载（Anima / Qwen 这类 DiT 模型只放 diffusion_models）
-    let unets = [];
-    try {
-      const u = await objectInfo('UNETLoader');
-      unets = ((((u || {}).input || {}).required || {}).unet_name || [])[0] || [];
-      unets.forEach(n => opts.push({ value: 'unet:' + n, label: 'UNET · ' + n }));
-    } catch (e) {}
-    // 完整 checkpoint
-    let ckpts = [];
-    try {
-      const ck = await objectInfo('CheckpointLoaderSimple');
-      ckpts = ((((ck || {}).input || {}).required || {}).ckpt_name || [])[0] || [];
-      ckpts.forEach(n => opts.push({ value: 'ckpt:' + n, label: 'CKPT · ' + n }));
-    } catch (e) {}
+    // 并行拉取底模 / CKPT / CLIP / 采样器 / LoRA（云端隧道下减少串行往返耗时）
+    const safeInfo = node => objectInfo(node).catch(() => null);
+    const [u, ck, cl, ks, lo] = await Promise.all([
+      safeInfo('UNETLoader'),
+      safeInfo('CheckpointLoaderSimple'),
+      safeInfo('CLIPLoader'),
+      safeInfo('KSampler'),
+      safeInfo('LoraLoader')
+    ]);
+    const unets = ((((u || {}).input || {}).required || {}).unet_name || [])[0] || [];
+    unets.forEach(n => opts.push({ value: 'unet:' + n, label: 'UNET · ' + n }));
+    const ckpts = ((((ck || {}).input || {}).required || {}).ckpt_name || [])[0] || [];
+    ckpts.forEach(n => opts.push({ value: 'ckpt:' + n, label: 'CKPT · ' + n }));
     if (!opts.length) throw new Error('没有任何模型');
+    comfy.models = opts;
+    comfy.clips = ((((cl || {}).input || {}).required || {}).clip_name || [])[0] || [];
 
     /* CKPT 里常混着「只有权重」的文件（本机 Anima 那批就是），先体检一遍。
-       结果只记内存：换了文件重读一次就自动更新，不会留旧结论。 */
-    if (ckpts.length) await ckptProbe(ckpts);
+       结果只记内存：换了文件重读一次就自动更新，不会留旧结论。远端云端没有本地文件，跳过。 */
+    if (ckpts.length && !comfyIsRemote(comfyRawUrl())) await ckptProbe(ckpts);
 
-    // 默认选：优先 anima 的 aesthetic/UNET，其次第一个
+    // 默认选：优先精确命中；其次按斜杠归一匹配（Windows \ ↔ Linux /）；最后按 anima/unet/首项回落
+    if (cfg.comfy.sel && !opts.some(o => o.value === cfg.comfy.sel)) {
+      const wantSlash = String(cfg.comfy.sel).replace(/\\/g, '/');
+      const hit = opts.find(o => o.value.replace(/\\/g, '/') === wantSlash);
+      if (hit) cfg.comfy.sel = hit.value;
+    }
     if (!cfg.comfy.sel || !opts.some(o => o.value === cfg.comfy.sel)) {
       const prefer = opts.find(o => o.value.indexOf('unet:') === 0 && /aesthetic/i.test(o.value) && /anima/i.test(o.value))
         || opts.find(o => o.value.indexOf('unet:') === 0 && /anima/i.test(o.value))
@@ -368,17 +511,15 @@ async function loadComfyMeta() {
         || opts[0];
       cfg.comfy.sel = prefer.value;
     }
-    const sel = $('#ckpt');
-    sel.innerHTML = opts.map(o => `<option value="${esc(o.value)}">${esc(o.label)}</option>`).join('');
-    sel.value = cfg.comfy.sel;
+    renderModelSelects();
 
     /* 挑 CLIP/VAE：UNET 模式一定要；CKPT 模式下只有「文件里没自带」时才要（见 ckptSplit） */
     const m = selMode();
     const sp = m.mode === 'unet' ? { clip: true, vae: true } : ckptSplit(m.name);
     if (sp.clip || sp.vae) await resolveClipVae(m.name);
+    else renderClipSelects();
     $('#usage').textContent = usageText(m);
     // 采样器
-    const ks = await objectInfo('KSampler');
     const req = ((ks || {}).input || {}).required || {};
     comfy.samplers = (req.sampler_name && req.sampler_name[0]) || [];
     comfy.scheds = (req.scheduler && req.scheduler[0]) || [];
@@ -387,13 +528,11 @@ async function loadComfyMeta() {
     if (comfy.samplers.length) cfg.comfy.sampler = $('#setSampler').value;
     if (comfy.scheds.length) cfg.comfy.scheduler = $('#setSched').value;
     // LoRA
-    try {
-      const lo = await objectInfo('LoraLoader');
-      const lreq = ((lo || {}).input || {}).required || {};
-      comfy.loras = (lreq.lora_name && lreq.lora_name[0]) || [];
-      renderLoraPicker();
-    } catch (e) { comfy.loras = []; }
+    const lreq = ((lo || {}).input || {}).required || {};
+    comfy.loras = (lreq.lora_name && lreq.lora_name[0]) || [];
+    renderLoraPicker();
     saveCfg();
+    try { renderCfxStat(); } catch (e) { }
     return true;
   } catch (e) {
     toast(String((e && e.message) || e));
@@ -402,9 +541,13 @@ async function loadComfyMeta() {
 }
 
 function currentSize() {
-  const s = $('#size').value;
-  if (s) { const [w, h] = s.split('x').map(Number); return { w, h }; }
-  return { w: +$('#w').value || 832, h: +$('#h').value || 1216 };
+  const rw = +($('#ratioW') && $('#ratioW').value) || +cfg.params.rw || 9;
+  const rh = +($('#ratioH') && $('#ratioH').value) || +cfg.params.rh || 16;
+  const rb = +($('#ratioBase') && $('#ratioBase').value) || +cfg.params.rbase || 80;
+  return {
+    w: Math.max(1, Math.round(rw * rb)),
+    h: Math.max(1, Math.round(rh * rb))
+  };
 }
 function defWorkflow(pos, neg, seed, batch) {
   /* MOSS-SFT 是另一套架构（Flux2 latent + AuraFlow shift + 可选 SLG），不走下面这条 Anima 链 */
@@ -559,6 +702,7 @@ function cfxSyncModelNode(out) {
     const cls = String(n.class_type || '');
     if (ms.mode === 'unet' && /^UNETLoader$/.test(cls) && 'unet_name' in inp) inp.unet_name = ms.name;
     if (ms.mode === 'ckpt' && /^CheckpointLoaderSimple$/.test(cls) && 'ckpt_name' in inp) inp.ckpt_name = ms.name;
+    if (/^CLIPLoader$/.test(cls) && 'clip_name' in inp && cfg.comfy.clip) inp.clip_name = cfg.comfy.clip;
   });
   cfxPatchCkptClipVae(out);
 }
@@ -693,7 +837,7 @@ async function svcPost(path, body) {
   return j;
 }
 let saveWarned = false;
-async function autoSaveImages(urls) {
+async function autoSaveImages(urls, baseOverride) {
   const s = cfg.save || {};
   if (!s.on) return [];
   const dir = String(s.dir || '').trim();
@@ -704,7 +848,7 @@ async function autoSaveImages(urls) {
   }).filter(f => f.filename);
   if (!files.length) return [];
   try {
-    const d = await svcPost('/__wb_save', { dir, sub: !!s.sub, files });
+    const d = await svcPost('/__wb_save', { dir, sub: !!s.sub, files, base: baseOverride || comfyRawUrl() });
     if (d.errors && d.errors.length) toast('有图没存成：' + d.errors[0], 5200);
     saveWarned = false;
     return d.saved || [];
@@ -810,6 +954,9 @@ async function generateImage(opts) {
   let done = 0, at = 0;
   let lastShot = null;          /* 失败时用它记下「最后一张发出去的参数」 */
   clearShots();
+  const batchId = shotBatchId;
+  const asyncDl = comfyIsRemote(comfyRawUrl()) && !!(cfg.save && cfg.save.on && String(cfg.save.dir || '').trim());
+  let dlPending = 0, wallDone = 0;
   $('#stageMsg').innerHTML = '';
   $('#stagePh').classList.add('hidden');
   setStage(total > 1 ? `准备 0/${total}…` : '提交任务…', 4);
@@ -950,40 +1097,78 @@ async function generateImage(opts) {
       if (retryThis) { n--; continue; }     /* for 末尾的 n++ 会把张号补回来，等于原地重跑 */
       if (!urls.length) throw new Error('等太久没出图，去 ComfyUI 队列看看');
       const took = Date.now() - t0;                 // 从任务被接收算到出图：排队 + 生成
-      const saved = await autoSaveImages(urls);
-      /* 一张出完就贴一张，不等后面的 */
-      urls.forEach((u, k) => appendShot(u, {
-        pos, neg, seed, w: sz.w, h: sz.h, steps: o.steps, cfg: o.cfg,
-        loras: wfLoras, base: cfg.comfy.sel,
-        req: reqNow, lock: lockNow,
-        took, savedPath: saved[k] || '', label: lbl
-      }));
-      pushHistory(urls, { pos, neg, seed, w: sz.w, h: sz.h, steps: o.steps, cfg: o.cfg,
-        loras: wfLoras, base: cfg.comfy.sel, req: reqNow, lock: lockNow, took, saved, label: lbl });
-      /* 记日志：这一张到底发了什么、回来什么 */
-      try {
-        logImg({
-          title: `出图${total > 1 ? ` · ${n}/${total}` : ''}${lbl ? ' · ' + lbl : ''} · ${sz.w}×${sz.h}`,
-          pos, neg, seed, w: sz.w, h: sz.h, steps: o.steps, cfg: o.cfg, took,
-          params: shotParamsText(),
-          wf: JSON.stringify(wf, null, 2),
-          saved: saved.filter(Boolean)[0] || '',
-          result: urls.map((u, k) => `${comfyUrl()}${u}` + (saved[k] ? `\n已保存：${saved[k]}` : '')).join('\n')
+      if (asyncDl) {
+        /* 云端模式：跑图与下图解耦 —— 立即把下一张提交给云端 GPU，当前图在后台单次下载落盘后秒切本地渲染 */
+        const dlBase = comfyRawUrl();
+        const dlUrls = urls.slice();
+        const dlMeta = {
+          pos, neg, seed, w: sz.w, h: sz.h, steps: o.steps, cfg: o.cfg,
+          loras: wfLoras, base: cfg.comfy.sel,
+          req: reqNow, lock: lockNow, took, label: lbl, remote: true
+        };
+        const shotIdxs = dlUrls.map(u => appendShot(u, Object.assign({}, dlMeta, { savedPath: '', downloading: true })));
+        const dlWf = JSON.stringify(wf, null, 2);
+        const dlParams = shotParamsText();
+        const dlTitle = `出图${total > 1 ? ` · ${n}/${total}` : ''}${lbl ? ' · ' + lbl : ''} · ${sz.w}×${sz.h}`;
+        dlPending++;
+        autoSaveImages(dlUrls, dlBase).then(saved => {
+          dlUrls.forEach((u, k) => finishShotDownload(batchId, shotIdxs[k], u, saved[k] || ''));
+          pushHistory(dlUrls, Object.assign({}, dlMeta, { saved }));
+          try {
+            logImg({
+              title: dlTitle, pos: dlMeta.pos, neg: dlMeta.neg, seed: dlMeta.seed,
+              w: dlMeta.w, h: dlMeta.h, steps: dlMeta.steps, cfg: dlMeta.cfg, took: dlMeta.took,
+              params: dlParams, wf: dlWf,
+              saved: saved.filter(Boolean)[0] || '',
+              result: dlUrls.map((u, k) => `${dlBase}${u}` + (saved[k] ? `\n已保存：${saved[k]}` : '')).join('\n')
+            });
+          } catch (e) { }
+        }).finally(() => {
+          dlPending = Math.max(0, dlPending - 1);
+          if (!genBusy && batchId === shotBatchId && wallDone > 0) {
+            setStage(dlPending ? `出图完成 · ${done} 张 · ${fmtSec(wallDone)}（后台下载 ${dlPending} 张…）`
+              : `完成 · ${done} 张 · ${fmtSec(wallDone)}`, 100);
+          }
         });
-      } catch (e) { }
+      } else {
+        const saved = await autoSaveImages(urls);
+        /* 一张出完就贴一张，不等后面的 */
+        urls.forEach((u, k) => appendShot(u, {
+          pos, neg, seed, w: sz.w, h: sz.h, steps: o.steps, cfg: o.cfg,
+          loras: wfLoras, base: cfg.comfy.sel,
+          req: reqNow, lock: lockNow,
+          took, savedPath: saved[k] || '', label: lbl
+        }));
+        pushHistory(urls, { pos, neg, seed, w: sz.w, h: sz.h, steps: o.steps, cfg: o.cfg,
+          loras: wfLoras, base: cfg.comfy.sel, req: reqNow, lock: lockNow, took, saved, label: lbl });
+        /* 记日志：这一张到底发了什么、回来什么 */
+        try {
+          logImg({
+            title: `出图${total > 1 ? ` · ${n}/${total}` : ''}${lbl ? ' · ' + lbl : ''} · ${sz.w}×${sz.h}`,
+            pos, neg, seed, w: sz.w, h: sz.h, steps: o.steps, cfg: o.cfg, took,
+            params: shotParamsText(),
+            wf: JSON.stringify(wf, null, 2),
+            saved: saved.filter(Boolean)[0] || '',
+            result: urls.map((u, k) => `${comfyRawUrl()}${u}` + (saved[k] ? `\n已保存：${saved[k]}` : '')).join('\n')
+          });
+        } catch (e) { }
+      }
       done += urls.length;
       const lastFig = $('#imgs').lastElementChild;
       if (lastFig && lastFig.scrollIntoView) lastFig.scrollIntoView({ block: 'nearest' });
       if (total === 1) {
-        setStage(`完成 · 1 张 · ${fmtSec(took)}`, 100);
+        setStage(dlPending ? `出图完成 · 1 张 · ${fmtSec(took)}（后台下载中…）` : `完成 · 1 张 · ${fmtSec(took)}`, 100);
       } else {
         setStage(`已出 ${n}/${total} 张 · 共 ${fmtSec(Date.now() - tAll)}`, Math.round(n / total * 100));
         await sleep(220);   // 让「已出 1/N」和新图稳稳亮一下，再进下一张
       }
     }
     const wall = Date.now() - tAll;
-    setStage(`完成 · ${done} 张 · ${fmtSec(wall)}`, 100);
-    toast(`出图完成 ${done} 张 · ${fmtSec(wall)}` + (cfg.save && cfg.save.on ? `，已存到 ${cfg.save.dir}` : ''), 3600);
+    wallDone = wall;
+    setStage(dlPending ? `出图完成 · ${done} 张 · ${fmtSec(wall)}（后台下载 ${dlPending} 张…）` : `完成 · ${done} 张 · ${fmtSec(wall)}`, 100);
+    toast(dlPending
+      ? `出图完成 ${done} 张 · ${fmtSec(wall)}（后台下载中…）`
+      : `出图完成 ${done} 张 · ${fmtSec(wall)}` + (cfg.save && cfg.save.on ? `，已存到 ${cfg.save.dir}` : ''), 3600);
   } catch (e) {
     /* 用户点了「中断」：不是错误，不弹红条、不写失败日志，已出的图原样留着 */
     if (genAbort || e.name === 'UserAbort') {

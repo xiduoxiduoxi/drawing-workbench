@@ -338,16 +338,21 @@ function aiKindFix(kind) {
   const model = String(cfg.ai.model || '').trim();
   const google = /googleapis\.com|generativelanguage|google\.com/i.test(base);
   const region = !!base && !/\./.test(base) && /^[a-z]+(-[a-z0-9]+)*$/i.test(base);  /* global / us-central1 / europe-west4 */
+  const knownOpenAI = /(?:api\.deepseek\.com|api\.openai\.com|api\.siliconflow\.cn|openrouter\.ai|api\.anthropic\.com)/i.test(base)
+    || /\/v1(?:\/|$)/i.test(base);
   const msgs = [];
   if (g) {
-    if (base && !google && !region) { cfg.ai.base = 'global'; msgs.push('地址'); }
-    if (!/^gemini/i.test(model)) {
+    if (base && !google && !region && knownOpenAI) { cfg.ai.base = 'global'; msgs.push('地址'); }
+    if (!model || !/gemini/i.test(model)) {
       cfg.ai.model = aiAuth() === 'sa' ? 'gemini-4-argon' : 'gemini-3.8-flash';
       msgs.push('模型');
     }
   } else {
-    if (!base || google || region) { cfg.ai.base = DEF.ai.base; msgs.push('地址'); }
-    if (/^gemini/i.test(model)) { cfg.ai.model = DEF.ai.model; msgs.push('模型'); }
+    const badBase = !base || google || region;
+    if (badBase) { cfg.ai.base = DEF.ai.base; msgs.push('地址'); }
+    if (/^gemini/i.test(model) && (badBase || /deepseek\.com/i.test(cfg.ai.base))) {
+      cfg.ai.model = DEF.ai.model; msgs.push('模型');
+    }
   }
   return msgs.length
     ? `已换掉${msgs.join(' / ')}（原来的值在${g ? ' Gemini ' : ' OpenAI '}下用不了）`
@@ -427,12 +432,12 @@ function aiModelNameOf(m) {
   const raw = String((m && (m.id || m.name || m.model)) || '').trim();
   return raw.replace(/^publishers\/google\/models\//, '').replace(/^models\//, '');
 }
-async function aiGetJson(url, headers, relayTarget) {
+async function aiGetJson(url, headers, relayTarget, relayPath) {
   let r;
   try {
     r = await fetch(url, { headers: headers || {} });
   } catch (e) {
-    const hit = relayTarget ? aiRelayHit(relayTarget, '/models') : null;
+    const hit = relayTarget ? aiRelayHit(relayTarget, relayPath || '/models') : null;
     if (!hit) throw new Error(String((e && (e.message || e.name)) || '请求失败'));
     try {
       r = await fetch(hit.url, { headers: { ...(headers || {}), ...hit.headers } });
@@ -489,7 +494,9 @@ async function aiFetchModelList() {
   }
   let url = baseUrl, page = 0;
   while (url && page++ < 12) {
-    const d = await aiGetJson(url, headers);
+    let uOrigin = '', uRest = '';
+    try { const u = new URL(url); uOrigin = u.origin; uRest = u.pathname + u.search; } catch (e) { }
+    const d = await aiGetJson(url, headers, uOrigin, uRest);
     const rows = Array.isArray(d.models) ? d.models : (Array.isArray(d.publisherModels) ? d.publisherModels : []);
     rows.forEach(m => {
       /* AI Studio 会把 embedding / veo 之类一起列出来；能 generateContent 的才写得进这个框 */

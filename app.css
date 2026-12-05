@@ -118,6 +118,18 @@ label.fld{display:block;font-size:11.5px;color:var(--muted);margin-bottom:5px}
 #seed{flex:1;min-width:0}
 #seed.locked{border-color:var(--accent);box-shadow:0 0 0 2px var(--accent-soft)}
 #btnSeedLock.on{background:var(--accent);border-color:var(--accent);color:var(--accent-ink)}
+/* 左栏出图参数：底模与 CLIP 全宽排布，尺寸按比例×基础值实时换算 */
+.param-sec .sec-head{margin-bottom:8px}
+.param-sec label.fld{margin-bottom:0;display:flex;flex-direction:column;gap:3px}
+.param-sec select,.param-sec input[type=number]{padding:6px 8px;font-size:12px}
+.param-stack{display:flex;flex-direction:column;gap:7px}
+.size-box{margin-top:9px;padding-top:9px;border-top:1px solid var(--line)}
+.size-bar{display:flex;align-items:center;gap:6px;margin-bottom:6px}
+.size-lab{font-size:11.5px;color:var(--muted);flex:none}
+.size-pres{display:flex;gap:4px;flex:none}
+.size-pres .btn.mini{padding:2px 7px;font-size:11px;border-radius:6px}
+.size-pres .btn.mini.on{background:var(--accent);border-color:var(--accent);color:var(--accent-ink);font-weight:600}
+.size-live{margin-left:auto;font-family:var(--mono);font-size:11.5px;font-weight:600;color:var(--txt);white-space:nowrap}
 
 .btn{padding:8px 12px;border-radius:var(--r-sm);border:1px solid var(--line);background:var(--panel);color:var(--txt);font-size:13px;transition:.15s;white-space:nowrap}
 .btn:hover{border-color:var(--line2);background:var(--panel2)}
@@ -254,6 +266,7 @@ label.fld{display:block;font-size:11.5px;color:var(--muted);margin-bottom:5px}
 .imgs{display:grid;grid-template-columns:repeat(auto-fill,minmax(190px,1fr));gap:10px;align-content:start}
 .imgs figure{margin:0;border:1px solid var(--line);border-radius:var(--r-sm);overflow:hidden;background:var(--panel2);position:relative;cursor:zoom-in}
 .imgs img{display:block;width:auto;height:auto;max-width:100%;max-height:var(--imgs-max,420px);object-fit:contain;margin:0 auto}
+.imgs .shot-wait{display:flex;align-items:center;justify-content:center;gap:8px;min-height:180px;color:var(--faint);font-size:12px}
 .imgs figcaption{font-size:10.5px;color:var(--faint);padding:4px 6px;font-family:var(--mono);display:flex;gap:6px}
 .imgs figcaption .sd{margin-left:auto;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:52%;opacity:.8}
 .ph{height:100%;min-height:320px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:8px;
@@ -343,6 +356,11 @@ label.fld{display:block;font-size:11.5px;color:var(--muted);margin-bottom:5px}
 .mono{font-family:var(--mono);font-size:12px}
 
 /* ---------- ComfyUI 生图配置（多预设） ---------- */
+/* 顶层服务地址栏：本地 / 云端独立存储，不跟生图预设绑定 */
+.cfx-srv{display:flex;align-items:center;gap:8px;padding:9px 16px;border-bottom:1px solid var(--line);
+  background:var(--panel2);flex-wrap:wrap;flex:none}
+.cfx-srv .tabs.sm{background:var(--panel);border:1px solid var(--line);flex:none}
+.cfx-srv input[type=text]{flex:1;min-width:220px;font-family:var(--mono);font-size:12px}
 /* 预设一键切换：一排胶囊，当前那套实心 */
 .cfx-quick{display:flex;align-items:center;gap:8px;padding:8px 16px;border-bottom:1px solid var(--line);
   background:var(--panel2);flex-wrap:wrap;flex:none}

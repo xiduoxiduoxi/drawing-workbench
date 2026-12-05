@@ -1,0 +1,1036 @@
+{
+  "wb_cfx": 1,
+  "current": "MOSS heal · HR14 冰蓝晶瞳还原 (14支)",
+  "presets": [
+    {
+      "name": "灰9",
+      "fixed": {
+        "pos": "",
+        "neg": "worst quality, bad anatomy, bad hands, extra fingers, extra limbs, extra toes, asymmetric eyes, text, watermark, signature, jpeg artifacts, oversaturated, flat lighting, extra people, duplicate character, blurry, lowres, daytime sky, clouds, bright sun, extra halos, multiple characters, cropped figure,Halo",
+        "posAt": "pre",
+        "negOn": true
+      },
+      "comfy": {
+        "base": "",
+        "sel": "unet:moss_image_heal_int8_convrot.safetensors",
+        "clip": "qwen3.5_9b_int8_convrot.safetensors",
+        "clipType": "moss_image",
+        "vae": "flux2-vae.safetensors",
+        "sampler": "euler",
+        "scheduler": "sgm_uniform",
+        "workflow": "",
+        "loras": [
+          {
+            "name": "moss画风\\lodestones-8-steps-dmd2-lora.safetensors",
+            "w": 1,
+            "off": false
+          },
+          {
+            "name": "moss画风\\moss_context_detaile_tweaker_20261018_rank2.safetensors",
+            "w": 0.75,
+            "off": false
+          },
+          {
+            "name": "moss画风\\moss_anima_pure_text_slider_rank16.safetensors",
+            "w": 1,
+            "off": false
+          },
+          {
+            "name": "moss画风\\sky02mossv1.safetensors",
+            "w": 0.8,
+            "off": false
+          },
+          {
+            "name": "moss画风\\moss_style_v2_01750.safetensors",
+            "w": 0.3,
+            "off": false
+          },
+          {
+            "name": "moss画风\\gray9 style_000002500.safetensors",
+            "w": 0.8
+          }
+        ],
+        "arch": "mossSft",
+        "accel": true
+      },
+      "params": {
+        "steps": 12,
+        "cfg": 1.5
+      }
+    },
+    {
+      "name": "常用2d",
+      "fixed": {
+        "pos": "",
+        "neg": "worst quality, bad anatomy, bad hands, extra fingers, extra limbs, extra toes, asymmetric eyes, text, watermark, signature, jpeg artifacts, oversaturated, flat lighting, extra people, duplicate character, blurry, lowres, daytime sky, clouds, bright sun, extra halos, multiple characters, cropped figure,Halo",
+        "posAt": "pre",
+        "negOn": true
+      },
+      "comfy": {
+        "base": "",
+        "sel": "unet:moss_image_sft_int8_convrot.safetensors",
+        "clip": "qwen3.5_9b_int8_convrot.safetensors",
+        "clipType": "moss_image",
+        "vae": "flux2-vae.safetensors",
+        "sampler": "euler",
+        "scheduler": "sgm_uniform",
+        "workflow": "",
+        "loras": [
+          {
+            "name": "moss画风\\lodestones-8-steps-dmd2-lora.safetensors",
+            "w": 1
+          },
+          {
+            "name": "moss画风\\moss_context_detaile_tweaker_20261018_rank2.safetensors",
+            "w": 0.75
+          },
+          {
+            "name": "moss画风\\moss_anima_pure_text_slider_rank16.safetensors",
+            "w": 1
+          },
+          {
+            "name": "moss画风\\sky02mossv1.safetensors",
+            "w": 0.4
+          },
+          {
+            "name": "moss画风\\umina_style1_moss_uma_v1-750.safetensors",
+            "w": 0.2
+          },
+          {
+            "name": "moss画风\\ningen_style_moss_uma_v1.safetensors",
+            "w": 0.4
+          },
+          {
+            "name": "moss画风\\moss_style_v2_01750.safetensors",
+            "w": 0.5
+          },
+          {
+            "name": "moss画风\\xzxhg_Moss_base_bf16_816.safetensors",
+            "w": 0.4
+          }
+        ],
+        "arch": "mossSft",
+        "accel": true
+      },
+      "params": {
+        "steps": 12,
+        "cfg": 1.5
+      }
+    },
+    {
+      "name": "常用2D改1",
+      "fixed": {
+        "pos": "",
+        "neg": "worst quality, bad anatomy, bad hands, extra fingers, extra limbs, extra toes, asymmetric eyes, text, watermark, signature, jpeg artifacts, oversaturated, flat lighting, extra people, duplicate character, blurry, lowres, daytime sky, clouds, bright sun, extra halos, multiple characters, cropped figure,Halo",
+        "posAt": "pre",
+        "negOn": true
+      },
+      "comfy": {
+        "base": "",
+        "sel": "unet:moss_image_sft_int8_convrot.safetensors",
+        "clip": "qwen3.5_9b_int8_convrot.safetensors",
+        "clipType": "moss_image",
+        "vae": "flux2-vae.safetensors",
+        "sampler": "euler",
+        "scheduler": "sgm_uniform",
+        "workflow": "",
+        "loras": [
+          {
+            "name": "moss画风\\lodestones-8-steps-dmd2-lora.safetensors",
+            "w": 1
+          },
+          {
+            "name": "moss画风\\moss_context_detaile_tweaker_20261018_rank2.safetensors",
+            "w": 0.75,
+            "off": false
+          },
+          {
+            "name": "moss画风\\moss_anima_pure_text_slider_rank16.safetensors",
+            "w": 1,
+            "off": false
+          },
+          {
+            "name": "moss画风\\mochizuki_kei_moss_style_heal_lora_rd32_15MP-step_00005700.safetensors",
+            "w": 0.3
+          },
+          {
+            "name": "moss画风\\maliker_moss_base_style_v3_e40.safetensors",
+            "w": 0.3
+          },
+          {
+            "name": "moss画风\\moss_style_v2_01750.safetensors",
+            "w": 0.5,
+            "off": false
+          },
+          {
+            "name": "moss画风\\xzxhg_Moss_base_bf16_816.safetensors",
+            "w": 0.3,
+            "off": false
+          },
+          {
+            "name": "moss画风\\lighting-slider-epoch0150-step000450.safetensors",
+            "w": -1.5,
+            "off": false
+          },
+          {
+            "name": "moss角色\\祀\\si-arknights.safetensors",
+            "w": 0.5
+          }
+        ],
+        "arch": "mossSft",
+        "accel": true
+      },
+      "params": {
+        "steps": 12,
+        "cfg": 1
+      }
+    },
+    {
+      "name": "常用2D改2",
+      "fixed": {
+        "pos": "",
+        "neg": "worst quality, bad anatomy, bad hands, extra fingers, extra limbs, extra toes, asymmetric eyes, text, watermark, signature, jpeg artifacts, oversaturated, flat lighting, extra people, duplicate character, blurry, lowres, daytime sky, clouds, bright sun, extra halos, multiple characters, cropped figure,Halo",
+        "posAt": "pre",
+        "negOn": true
+      },
+      "comfy": {
+        "base": "",
+        "sel": "unet:moss_image_sft_int8_convrot.safetensors",
+        "clip": "qwen3.5_9b_int8_convrot.safetensors",
+        "clipType": "moss_image",
+        "vae": "flux2-vae.safetensors",
+        "sampler": "euler",
+        "scheduler": "sgm_uniform",
+        "workflow": "",
+        "loras": [
+          {
+            "name": "moss画风\\lodestones-8-steps-dmd2-lora.safetensors",
+            "w": 1
+          },
+          {
+            "name": "moss画风\\moss_context_detaile_tweaker_20261018_rank2.safetensors",
+            "w": 0.75
+          },
+          {
+            "name": "moss画风\\moss_anima_pure_text_slider_rank16.safetensors",
+            "w": 1
+          },
+          {
+            "name": "moss画风\\sky02mossv1.safetensors",
+            "w": 0.4,
+            "off": false
+          },
+          {
+            "name": "moss画风\\moss_style_v2_01750.safetensors",
+            "w": 0.5,
+            "off": false
+          },
+          {
+            "name": "moss画风\\umina_style1_moss_uma_v1-750.safetensors",
+            "w": 0.2
+          },
+          {
+            "name": "moss画风\\ningen_style_moss_uma_v1.safetensors",
+            "w": 0.4
+          },
+          {
+            "name": "moss画风\\kiriaina_style_final.safetensors",
+            "w": 0.2,
+            "off": false
+          },
+          {
+            "name": "moss画风\\lighting-slider-epoch0150-step000450.safetensors",
+            "w": -1,
+            "off": true
+          }
+        ],
+        "arch": "mossSft",
+        "accel": true
+      },
+      "params": {
+        "steps": 12,
+        "cfg": 1
+      }
+    },
+    {
+      "name": "常用3D",
+      "fixed": {
+        "pos": "",
+        "neg": "worst quality, low quality, score_1, score_2, score_3, artist name, extra fingers, mutated hands, extra legs, extra toe, extra arms",
+        "posAt": "pre",
+        "negOn": true
+      },
+      "comfy": {
+        "sel": "unet:moss_image_sft_bf16.safetensors",
+        "clip": "qwen3.5_9b_int8_convrot.safetensors",
+        "clipType": "moss_image",
+        "vae": "flux2-vae.safetensors",
+        "sampler": "euler",
+        "scheduler": "sgm_uniform",
+        "workflow": "",
+        "loras": [
+          {
+            "name": "moss画风\\lodestones-8-steps-dmd2-lora.safetensors",
+            "w": 1
+          },
+          {
+            "name": "moss画风\\sby1_v1_step1100.safetensors",
+            "w": 0.2
+          },
+          {
+            "name": "moss画风\\ba_style_moss_uma_v1_1000.safetensors",
+            "w": 0.4
+          },
+          {
+            "name": "moss画风\\meion_moss_style_heal_lora_rd64_15MP-step_00006000.safetensors",
+            "w": 0.2
+          },
+          {
+            "name": "moss画风\\moss_anima_pure_text_slider_rank16.safetensors",
+            "w": 1
+          },
+          {
+            "name": "moss画风\\moss_context_detaile_tweaker_20261018_rank2.safetensors",
+            "w": 0.75
+          },
+          {
+            "name": "moss画风\\kouyafu_moss.safetensors",
+            "w": 0.75
+          },
+          {
+            "name": "moss画风\\betanonbeet_Moss_v1_step2600.safetensors",
+            "w": 0.2
+          },
+          {
+            "name": "moss画风\\dyfstyle_c1-st6000.safetensors",
+            "w": 0.25
+          },
+          {
+            "name": "moss画风\\mossNai5E585B6E4B889.Ng66.safetensors",
+            "w": 0.25
+          },
+          {
+            "name": "moss画风\\moss_RBEv2.safetensors",
+            "w": 0.5
+          },
+          {
+            "name": "moss画风\\Moss-Afterlight-V1.safetensors",
+            "w": 0.3
+          },
+          {
+            "name": "moss画风\\nijireol-lora2k-nb22-comfy.safetensors",
+            "w": 0.4
+          },
+          {
+            "name": "moss画风\\moss-mixdark_v2_lora_e100.safetensors",
+            "w": 0.4
+          },
+          {
+            "name": "moss画风\\sky02mossv1.safetensors",
+            "w": 0.2
+          },
+          {
+            "name": "moss角色\\哈基米\\geminicat_moss_image_v1.safetensors",
+            "w": 0.6
+          }
+        ],
+        "arch": "mossSft",
+        "accel": true
+      },
+      "params": {
+        "steps": 12,
+        "cfg": 1.5
+      }
+    },
+    {
+      "name": "常用3D改1",
+      "fixed": {
+        "pos": "",
+        "neg": "worst quality, low quality, score_1, score_2, score_3, artist name, extra fingers, mutated hands, extra legs, extra toe, extra arms",
+        "posAt": "pre",
+        "negOn": true
+      },
+      "comfy": {
+        "base": "",
+        "sel": "unet:moss_image_sft_int8_convrot.safetensors",
+        "clip": "qwen3.5_9b_int8_convrot.safetensors",
+        "clipType": "moss_image",
+        "vae": "flux2-vae.safetensors",
+        "sampler": "euler",
+        "scheduler": "sgm_uniform",
+        "workflow": "",
+        "loras": [
+          {
+            "name": "moss画风\\lodestones-8-steps-dmd2-lora.safetensors",
+            "w": 1
+          },
+          {
+            "name": "moss画风\\sby1_v1_step1100.safetensors",
+            "w": 0.2
+          },
+          {
+            "name": "moss画风\\ba_style_moss_uma_v1_1000.safetensors",
+            "w": 0.4
+          },
+          {
+            "name": "moss画风\\meion_moss_style_heal_lora_rd64_15MP-step_00006000.safetensors",
+            "w": 0.2
+          },
+          {
+            "name": "moss画风\\moss_anima_pure_text_slider_rank16.safetensors",
+            "w": 1
+          },
+          {
+            "name": "moss画风\\moss_context_detaile_tweaker_20261018_rank2.safetensors",
+            "w": 0.75
+          },
+          {
+            "name": "moss画风\\kouyafu_moss.safetensors",
+            "w": 0.75
+          },
+          {
+            "name": "moss画风\\betanonbeet_Moss_v1_step2600.safetensors",
+            "w": 0.2
+          },
+          {
+            "name": "moss画风\\alllisso_moss.safetensors",
+            "w": 0.65
+          },
+          {
+            "name": "moss画风\\sky02mossv2.safetensors",
+            "w": 0.8
+          },
+          {
+            "name": "moss画风\\dyfstyle_c1-st6000.safetensors",
+            "w": 0.25
+          },
+          {
+            "name": "moss画风\\mossNai5E585B6E4B889.Ng66.safetensors",
+            "w": 0.25
+          },
+          {
+            "name": "moss画风\\moss_RBEv2.safetensors",
+            "w": 1
+          },
+          {
+            "name": "moss画风\\Moss-Afterlight-V1.safetensors",
+            "w": 0.3
+          },
+          {
+            "name": "moss画风\\nijireol-lora2k-nb22-comfy.safetensors",
+            "w": 0.4
+          },
+          {
+            "name": "moss画风\\moss-mixdark_v2_lora_e100.safetensors",
+            "w": 0.4
+          },
+          {
+            "name": "moss画风\\sky02mossv1.safetensors",
+            "w": 0.2
+          },
+          {
+            "name": "moss角色\\祀\\si-arknights.safetensors",
+            "w": 0.8
+          }
+        ],
+        "arch": "mossSft",
+        "accel": true
+      },
+      "params": {
+        "steps": 12,
+        "cfg": 1
+      }
+    },
+    {
+      "name": "常用3D改2",
+      "fixed": {
+        "pos": "masterpiece, very aesthetic,absurdres, newest, highres, score_9, score_8,",
+        "neg": "extra toes,lowres, (bad), text, error, fewer, extra, missing, worst quality, jpeg artifacts, low quality, watermark, unfinished, displeasing, oldest, early, signature, artistic error, username, bad feet,scan, [abstract], english text, shiny hair\n",
+        "posAt": "pre",
+        "negOn": true
+      },
+      "comfy": {
+        "base": "",
+        "sel": "unet:moss_image_sft_int8_convrot.safetensors",
+        "clip": "qwen3.5_9b_int8_convrot.safetensors",
+        "clipType": "moss_image",
+        "vae": "flux2-vae.safetensors",
+        "sampler": "euler",
+        "scheduler": "sgm_uniform",
+        "workflow": "",
+        "loras": [
+          {
+            "name": "moss画风\\lodestones-8-steps-dmd2-lora.safetensors",
+            "w": 1,
+            "off": false
+          },
+          {
+            "name": "moss画风\\moss_context_detaile_tweaker_20261018_rank2.safetensors",
+            "w": 1,
+            "off": false
+          },
+          {
+            "name": "moss画风\\sky02mossv2.safetensors",
+            "w": 0.4
+          },
+          {
+            "name": "moss画风\\realskin_style_moss_v1.0.safetensors",
+            "w": 0.5
+          },
+          {
+            "name": "moss画风\\helives3d_dora_r64_s00006400_comfy.safetensors",
+            "w": 0.45,
+            "off": false
+          },
+          {
+            "name": "moss画风\\dlss5E4BA8CE6B8B8.nPmf.safetensors",
+            "w": 0.4
+          },
+          {
+            "name": "moss画风\\ningen_style_moss_uma_v1.safetensors",
+            "w": 0.6
+          },
+          {
+            "name": "moss画风\\lighting-slider-epoch0150-step000450.safetensors",
+            "w": -1
+          }
+        ],
+        "arch": "mossSft",
+        "accel": false
+      },
+      "params": {
+        "steps": 12,
+        "cfg": 1
+      }
+    },
+    {
+      "name": "测试",
+      "fixed": {
+        "pos": "",
+        "neg": "worst quality, bad anatomy, bad hands, extra fingers, extra limbs, extra toes, asymmetric eyes, text, watermark, signature, jpeg artifacts, oversaturated, flat lighting, extra people, duplicate character, blurry, lowres, daytime sky, clouds, bright sun, extra halos, multiple characters, cropped figure,Halo",
+        "posAt": "pre",
+        "negOn": true
+      },
+      "comfy": {
+        "base": "",
+        "sel": "unet:moss_image_sft_int8_convrot.safetensors",
+        "clip": "qwen3.5_9b_int8_convrot.safetensors",
+        "clipType": "moss_image",
+        "vae": "flux2-vae.safetensors",
+        "sampler": "euler",
+        "scheduler": "sgm_uniform",
+        "workflow": "",
+        "loras": [
+          {
+            "name": "moss画风\\lodestones-8-steps-dmd2-lora.safetensors",
+            "w": 1
+          },
+          {
+            "name": "moss画风\\moss_context_detaile_tweaker_20261018_rank2.safetensors",
+            "w": 0.75
+          },
+          {
+            "name": "moss画风\\moss_anima_pure_text_slider_rank16.safetensors",
+            "w": 0.4
+          },
+          {
+            "name": "moss画风\\sky02mossv1.safetensors",
+            "w": 0.4,
+            "off": false
+          },
+          {
+            "name": "moss画风\\civ_cel_animation_style.safetensors",
+            "w": 0.3
+          },
+          {
+            "name": "moss画风\\civ_kemmy_flat_half.safetensors",
+            "w": 0.3
+          },
+          {
+            "name": "moss画风\\civ_mema_flat.safetensors",
+            "w": 0.3
+          },
+          {
+            "name": "moss画风\\moss_style_v2_01750.safetensors",
+            "w": 0.5
+          },
+          {
+            "name": "moss画风\\ningen_style_moss_uma_v1.safetensors",
+            "w": 0.5,
+            "off": false
+          },
+          {
+            "name": "moss画风\\ba_style_moss_uma_v1_1000.safetensors",
+            "w": 0.2,
+            "off": false
+          }
+        ],
+        "arch": "mossSft",
+        "accel": true
+      },
+      "params": {
+        "steps": 12,
+        "cfg": 1.5
+      }
+    },
+    {
+      "name": "anima",
+      "fixed": {
+        "pos": "masterpiece, best quality, amazing quality, very aesthetic, extremely detailed, very detailed, absurdres, newest, highres, score_9, score_8,p1ct01,@tekitou midori, @hana1u, @pile, @washiya0, @fefss,@rella\n",
+        "neg": "worst quality, low quality, score_1, score_2, score_3, artist name, extra fingers, mutated hands, extra legs, extra toe, extra arms",
+        "posAt": "pre",
+        "negOn": true
+      },
+      "comfy": {
+        "base": "",
+        "sel": "ckpt:anima_turboV11.safetensors",
+        "clip": "qwen306BBaseAnima_1.safetensors",
+        "clipType": "qwen_image",
+        "vae": "qwen_image_vae.safetensors",
+        "sampler": "euler_ancestral",
+        "scheduler": "normal",
+        "workflow": "",
+        "loras": [
+          {
+            "name": "anima\\画风用\\bakaE79AAEE882A4.Md2S.safetensors",
+            "w": 0.75,
+            "c": 1,
+            "off": false
+          },
+          {
+            "name": "anima\\画风用\\nffastyle_animaV1.4.safetensors",
+            "w": 0.6,
+            "c": 1,
+            "off": false
+          },
+          {
+            "name": "anima\\画风用\\sby1_epoch14.safetensors",
+            "w": 0.5,
+            "c": 1,
+            "off": false
+          },
+          {
+            "name": "anima\\画风用\\reina1_v1_epoch16.safetensors",
+            "w": 0.7,
+            "c": 1,
+            "off": false
+          },
+          {
+            "name": "anima\\画风用\\@animeface2-000010.safetensors",
+            "w": 0.72,
+            "c": 1,
+            "off": false
+          },
+          {
+            "name": "anima\\画风用\\p1ct01_v1_epoch20.safetensors",
+            "w": 0.3,
+            "c": 1
+          },
+          {
+            "name": "anima\\画风用\\wlop-2_v1_epoch15.safetensors",
+            "w": 0.3,
+            "c": 1
+          },
+          {
+            "name": "anima\\画风用\\gpt-image-2_anima-base1_v1-1.safetensors",
+            "w": 0.4,
+            "c": 1
+          },
+          {
+            "name": "anima\\画风用\\front_lighting_anima_2.safetensors",
+            "w": 0.5,
+            "c": 1
+          },
+          {
+            "name": "anima\\画风用\\anima_context_detailer_base10.safetensors",
+            "w": 0.3,
+            "c": 1
+          }
+        ],
+        "arch": "",
+        "accel": true
+      },
+      "params": {
+        "steps": 30,
+        "cfg": 4
+      }
+    },
+    {
+      "name": "预设 10",
+      "fixed": {
+        "pos": "",
+        "neg": "worst quality, bad anatomy, bad hands, extra fingers, extra limbs, extra toes, asymmetric eyes, text, watermark, signature, jpeg artifacts, oversaturated, flat lighting, extra people, duplicate character, blurry, lowres, daytime sky, clouds, bright sun, extra halos, multiple characters, cropped figure,Halo",
+        "posAt": "pre",
+        "negOn": true
+      },
+      "comfy": {
+        "base": "",
+        "sel": "unet:moss_image_sft_int8_convrot.safetensors",
+        "clip": "qwen3.5_9b_int8_convrot.safetensors",
+        "clipType": "moss_image",
+        "vae": "flux2-vae.safetensors",
+        "sampler": "euler",
+        "scheduler": "sgm_uniform",
+        "workflow": "",
+        "loras": [
+          {
+            "name": "moss画风\\lodestones-8-steps-dmd2-lora.safetensors",
+            "w": 1
+          },
+          {
+            "name": "moss画风\\moss_context_detaile_tweaker_20261018_rank2.safetensors",
+            "w": 0.75
+          },
+          {
+            "name": "moss画风\\moss_anima_pure_text_slider_rank16.safetensors",
+            "w": 1
+          },
+          {
+            "name": "moss画风\\sky02mossv1.safetensors",
+            "w": 0.2
+          },
+          {
+            "name": "moss画风\\umina_style1_moss_uma_v1-750.safetensors",
+            "w": 0.2
+          },
+          {
+            "name": "moss画风\\ningen_style_moss_uma_v1.safetensors",
+            "w": 0.2
+          },
+          {
+            "name": "moss画风\\moss_style_v2_01750.safetensors",
+            "w": 0.3
+          },
+          {
+            "name": "moss画风\\xzxhg_Moss_base_bf16_816.safetensors",
+            "w": 0.3
+          }
+        ],
+        "arch": "mossSft",
+        "accel": true
+      },
+      "params": {
+        "steps": 12,
+        "cfg": 1
+      }
+    },
+    {
+      "name": "MOSS heal · HB08 电影二游 (15支)",
+      "fixed": {
+        "pos": "",
+        "neg": "worst quality, low quality, bad anatomy, bad hands, extra fingers, extra limbs, extra toes, asymmetric eyes, watermark, signature, jpeg artifacts, blurry, lowres, duplicate character, mutated hands, fused fingers",
+        "posAt": "pre",
+        "negOn": true
+      },
+      "comfy": {
+        "sel": "unet:moss_image_heal_bf16.safetensors",
+        "clip": "qwen3.5_9b_int8_convrot.safetensors",
+        "clipType": "moss_image",
+        "vae": "flux2-vae.safetensors",
+        "sampler": "euler",
+        "scheduler": "sgm_uniform",
+        "workflow": "",
+        "loras": [
+          {
+            "name": "moss画风\\lodestones-8-steps-dmd2-lora.safetensors",
+            "w": 1
+          },
+          {
+            "name": "moss画风\\moss_context_detaile_tweaker_20261018_rank2.safetensors",
+            "w": 0.8
+          },
+          {
+            "name": "moss画风\\moss_anima_pure_text_slider_rank16.safetensors",
+            "w": 0.95
+          },
+          {
+            "name": "moss画风\\FymriE_moss_style_heal_lora_rd64_15MP-step_00006000.safetensors",
+            "w": 0.6
+          },
+          {
+            "name": "moss画风\\Moss-画风-光泽角色立绘.safetensors",
+            "w": 0.55
+          },
+          {
+            "name": "moss画风\\helives3d_dora_r64_s00006400_comfy.safetensors",
+            "w": 0.4
+          },
+          {
+            "name": "moss画风\\kiriaina_style_final.safetensors",
+            "w": 0.45
+          },
+          {
+            "name": "moss画风\\Sonsp_Moss_Style_v2.safetensors",
+            "w": 0.45
+          },
+          {
+            "name": "moss画风\\warren_moss_v1.safetensors",
+            "w": 0.45
+          },
+          {
+            "name": "moss画风\\dyfstyle_c1-st6000.safetensors",
+            "w": 0.45
+          },
+          {
+            "name": "moss画风\\umina_style1_moss_uma_v1-750.safetensors",
+            "w": 0.45
+          },
+          {
+            "name": "moss画风\\DLSS5二游.safetensors",
+            "w": 0.35
+          },
+          {
+            "name": "moss画风\\sky02mossv2.safetensors",
+            "w": 0.5
+          },
+          {
+            "name": "moss画风\\nijireol-lora2k-nb22-comfy.safetensors",
+            "w": 0.35
+          },
+          {
+            "name": "moss画风\\moss_RBEv2.safetensors",
+            "w": 0.35
+          }
+        ],
+        "arch": "mossSft",
+        "accel": true
+      },
+      "params": {
+        "steps": 12,
+        "cfg": 1.5
+      }
+    },
+    {
+      "name": "MOSS heal · HF07 星瞳平涂 (15支)",
+      "fixed": {
+        "pos": "",
+        "neg": "worst quality, low quality, bad anatomy, bad hands, extra fingers, extra limbs, extra toes, asymmetric eyes, watermark, signature, jpeg artifacts, blurry, lowres, duplicate character, mutated hands, fused fingers",
+        "posAt": "pre",
+        "negOn": true
+      },
+      "comfy": {
+        "base": "",
+        "sel": "unet:moss_image_heal_int8_convrot.safetensors",
+        "clip": "qwen3.5_9b_int8_convrot.safetensors",
+        "clipType": "moss_image",
+        "vae": "flux2-vae.safetensors",
+        "sampler": "euler",
+        "scheduler": "sgm_uniform",
+        "workflow": "",
+        "arch": "mossSft",
+        "accel": true,
+        "loras": [
+          {
+            "name": "moss画风\\lodestones-8-steps-dmd2-lora.safetensors",
+            "w": 1
+          },
+          {
+            "name": "moss画风\\moss_context_detaile_tweaker_20261018_rank2.safetensors",
+            "w": 0.75
+          },
+          {
+            "name": "moss画风\\moss_anima_pure_text_slider_rank16.safetensors",
+            "w": 0.85
+          },
+          {
+            "name": "moss画风\\civ_mema_flat.safetensors",
+            "w": 0.55
+          },
+          {
+            "name": "moss画风\\civ_flat_moss.safetensors",
+            "w": 0.5
+          },
+          {
+            "name": "moss画风\\civ_cel_animation_style.safetensors",
+            "w": 0.4
+          },
+          {
+            "name": "moss画风\\civ_lp_flat_ai_style.safetensors",
+            "w": 0.35
+          },
+          {
+            "name": "moss画风\\dyfstyle_c1-st6000.safetensors",
+            "w": 0.45
+          },
+          {
+            "name": "moss画风\\kiriaina_style_final.safetensors",
+            "w": 0.4
+          },
+          {
+            "name": "moss画风\\ningen_style_moss_uma_v1.safetensors",
+            "w": 0.5
+          },
+          {
+            "name": "moss画风\\kouyafu_moss.safetensors",
+            "w": 0.45
+          },
+          {
+            "name": "moss画风\\warren_moss_v1.safetensors",
+            "w": 0.4
+          },
+          {
+            "name": "moss画风\\umina_style1_moss_uma_v1-750.safetensors",
+            "w": 0.4
+          },
+          {
+            "name": "moss画风\\sky02mossv2.safetensors",
+            "w": 0.35
+          },
+          {
+            "name": "moss画风\\ba_style_moss_uma_v1_1000.safetensors",
+            "w": 0.3
+          }
+        ]
+      },
+      "params": {
+        "steps": 12,
+        "cfg": 1.5
+      }
+    },
+    {
+      "name": "MOSS heal · HR14 冰蓝晶瞳还原 (14支)",
+      "fixed": {
+        "pos": "",
+        "neg": "worst quality, low quality, bad anatomy, bad hands, extra fingers, extra limbs, extra toes, asymmetric eyes, watermark, signature, jpeg artifacts, blurry, lowres, duplicate character, mutated hands, fused fingers",
+        "posAt": "pre",
+        "negOn": true
+      },
+      "comfy": {
+        "sel": "unet:moss_image_heal_bf16.safetensors",
+        "clip": "qwen3.5_9b_int8_convrot.safetensors",
+        "clipType": "moss_image",
+        "vae": "flux2-vae.safetensors",
+        "sampler": "euler",
+        "scheduler": "sgm_uniform",
+        "workflow": "",
+        "loras": [
+          {
+            "name": "moss画风\\lodestones-8-steps-dmd2-lora.safetensors",
+            "w": 1
+          },
+          {
+            "name": "moss画风\\moss_context_detaile_tweaker_20261018_rank2.safetensors",
+            "w": 0.75
+          },
+          {
+            "name": "moss画风\\moss_anima_pure_text_slider_rank16.safetensors",
+            "w": 0.9
+          },
+          {
+            "name": "moss画风\\gray9 style_000002500.safetensors",
+            "w": 0.4
+          },
+          {
+            "name": "moss画风\\FymriE_moss_style_heal_lora_rd64_15MP-step_00006000.safetensors",
+            "w": 0.65
+          },
+          {
+            "name": "moss画风\\ningen_style_moss_uma_v1.safetensors",
+            "w": 0.6
+          },
+          {
+            "name": "moss画风\\umina_style1_moss_uma_v1-750.safetensors",
+            "w": 0.45
+          },
+          {
+            "name": "moss画风\\warren_moss_v1.safetensors",
+            "w": 0.45
+          },
+          {
+            "name": "moss画风\\civ_flat_moss.safetensors",
+            "w": 0.45
+          },
+          {
+            "name": "moss画风\\xzxhg_Moss_base_bf16_816.safetensors",
+            "w": 0.45
+          },
+          {
+            "name": "moss画风\\baichuanbaichuan-heal-muon-comfy.safetensors",
+            "w": 0.3
+          },
+          {
+            "name": "moss画风\\mochizuki_kei_moss_style_heal_lora_rd32_15MP-step_00005700.safetensors",
+            "w": 0.35
+          },
+          {
+            "name": "moss画风\\sky02mossv2.safetensors",
+            "w": 0.4
+          },
+          {
+            "name": "moss画风\\nijireol-lora2k-nb22-comfy.safetensors",
+            "w": 0.3
+          }
+        ],
+        "arch": "mossSft",
+        "accel": true
+      },
+      "params": {
+        "steps": 12,
+        "cfg": 1.5
+      }
+    },
+    {
+      "name": "MOSS heal · PB05 9支精绘 (9支)",
+      "fixed": {
+        "pos": "",
+        "neg": "worst quality, low quality, bad anatomy, bad hands, extra fingers, extra limbs, extra toes, asymmetric eyes, watermark, signature, jpeg artifacts, blurry, lowres, duplicate character, mutated hands, fused fingers",
+        "posAt": "pre",
+        "negOn": true
+      },
+      "comfy": {
+        "base": "",
+        "sel": "unet:moss_image_heal_int8_convrot.safetensors",
+        "clip": "qwen3.5_9b_int8_convrot.safetensors",
+        "clipType": "moss_image",
+        "vae": "flux2-vae.safetensors",
+        "sampler": "euler",
+        "scheduler": "sgm_uniform",
+        "workflow": "",
+        "arch": "mossSft",
+        "accel": true,
+        "loras": [
+          {
+            "name": "moss画风\\lodestones-8-steps-dmd2-lora.safetensors",
+            "w": 1
+          },
+          {
+            "name": "moss画风\\moss_context_detaile_tweaker_20261018_rank2.safetensors",
+            "w": 0.8
+          },
+          {
+            "name": "moss画风\\moss_anima_pure_text_slider_rank16.safetensors",
+            "w": 0.95
+          },
+          {
+            "name": "moss画风\\FymriE_moss_style_heal_lora_rd64_15MP-step_00006000.safetensors",
+            "w": 0.7
+          },
+          {
+            "name": "moss画风\\Moss-画风-光泽角色立绘.safetensors",
+            "w": 0.65
+          },
+          {
+            "name": "moss画风\\helives3d_dora_r64_s00006400_comfy.safetensors",
+            "w": 0.45
+          },
+          {
+            "name": "moss画风\\kiriaina_style_final.safetensors",
+            "w": 0.5
+          },
+          {
+            "name": "moss画风\\warren_moss_v1.safetensors",
+            "w": 0.55
+          },
+          {
+            "name": "moss画风\\sky02mossv2.safetensors",
+            "w": 0.55
+          }
+        ]
+      },
+      "params": {
+        "steps": 12,
+        "cfg": 1.5
+      }
+    }
+  ]
+}

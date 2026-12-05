@@ -576,7 +576,7 @@ function cfxSnap() {
   return {
     fixed: { pos: cfg.fixed.pos || '', neg: cfg.fixed.neg || '', posAt: cfg.fixed.posAt === 'post' ? 'post' : 'pre', negOn: !!cfg.fixed.negOn },
     comfy: {
-      base: cfg.comfy.base || '', sel: cfg.comfy.sel || '', clip: cfg.comfy.clip || '',
+      sel: cfg.comfy.sel || '', clip: cfg.comfy.clip || '',
       clipType: cfg.comfy.clipType || '', vae: cfg.comfy.vae || '',
       sampler: cfg.comfy.sampler || '', scheduler: cfg.comfy.scheduler || '',
       workflow: cfg.comfy.workflow || '',
@@ -709,7 +709,7 @@ function cfxApply(name, quiet) {
   cfg.fixed.neg = f.neg != null ? f.neg : cfg.fixed.neg;
   cfg.fixed.posAt = f.posAt === 'post' ? 'post' : 'pre';
   cfg.fixed.negOn = f.negOn !== false;
-  if (c.base) cfg.comfy.base = c.base;          /* 内置预设没写 base＝沿用现在这个地址 */
+  /* ComfyUI 地址按当前连接保持，切生图预设时不覆盖（防止在云端切预设时被拉回旧地址） */
   cfg.comfy.sel = c.sel || cfg.comfy.sel;
   cfg.comfy.clip = c.clip || '';
   cfg.comfy.clipType = c.clipType || 'qwen_image';
@@ -725,9 +725,8 @@ function cfxApply(name, quiet) {
   if (q.cfg != null && q.cfg !== '') cfg.params.cfg = +q.cfg;
   saveCfg();
   syncCfxForm();
-  /* 底模下拉是左栏那个 #ckpt：选项里有就同步过去，没有就等下次刷新模型 */
-  const sel = $('#ckpt');
-  if (sel && cfg.comfy.sel && [...sel.options].some(o => o.value === cfg.comfy.sel)) sel.value = cfg.comfy.sel;
+  const u = $('#usage');
+  if (u && cfg.comfy.sel && typeof usageText === 'function') u.textContent = usageText(selMode());
   $('#steps').value = cfg.params.steps; $('#cfg').value = cfg.params.cfg;
   renderFinal();
   if (!quiet) toast(`已切到「${p.name}」：${cfxBrief(p)}`, 3200);
@@ -785,18 +784,31 @@ function wfModelTip(m) {
   if (m.mode === 'ckpt' && hasU && !hasC) return '⚠️ 当前工作流固定使用 UNET，切换 Checkpoint 无效';
   return '';
 }
+function syncComfySrv() {
+  const cloud = comfyMode() === 'cloud';
+  $$('#cfxSrvMode button').forEach(b => b.classList.toggle('on', b.dataset.cmode === (cloud ? 'cloud' : 'local')));
+  const inp = $('#setComfyBase');
+  if (inp) {
+    inp.placeholder = cloud ? 'https://xxxx.trycloudflare.com' : 'http://127.0.0.1:8188';
+    inp.value = cloud
+      ? String(cfg.comfy.cloudBase || '')
+      : ((servedBase && comfyIsLocal(cfg.comfy.localBase || cfg.comfy.base)) ? servedBase : String(cfg.comfy.localBase || cfg.comfy.base || DEF.comfy.localBase));
+  }
+}
 function syncCfxForm() {
   cfxPresetsInit();
+  syncComfySrv();
   $('#setFixedPos').value = cfg.fixed.pos || '';
   $('#setFixedNeg').value = cfg.fixed.neg || '';
   $$('input[name=fxpos]').forEach(r => { r.checked = r.value === cfg.fixed.posAt; });
   $('#setFixedNegOn').checked = !!cfg.fixed.negOn;
-  $('#setComfyBase').value = servedBase || cfg.comfy.base || '';
   $('#setWorkflow').value = cfg.comfy.workflow || '';
   $('#cfxSteps').value = cfg.params.steps;
   $('#cfxCfg').value = cfg.params.cfg;
   fillSelect($('#setSampler'), comfy.samplers.length ? comfy.samplers : [cfg.comfy.sampler], cfg.comfy.sampler);
   fillSelect($('#setSched'), comfy.scheds.length ? comfy.scheds : [cfg.comfy.scheduler], cfg.comfy.scheduler);
+  if (typeof renderModelSelects === 'function') renderModelSelects();
+  if (typeof renderClipSelects === 'function') renderClipSelects();
   if ($('#loraW')) {
     $('#loraW').value = loraW0(cfg.comfy.loraW === undefined ? 0.7 : cfg.comfy.loraW);
     if ($('#loraPick')) $('#loraPick').value = '';      /* 搜索框不跟预设走，切预设清空 */
@@ -815,6 +827,7 @@ function cfxMenuAction(act) {
   if (act === 'new') {
     const v = askName('新预设名称（例：waiANIMA 精简 / SDXL 备用）：', '预设 ' + (list.length + 1));
     if (!v) return;
+    try { saveCfx.flush(); } catch (e) { }
     const name = cfxUniqName(v);
     list.push({ name, ...cfxSnap() });          /* 新预设＝从当前这套复制一份，改完就是新的一套 */
     cfg.cfx.current = name;
@@ -825,6 +838,7 @@ function cfxMenuAction(act) {
   if (act === 'dup') {
     const v = askName('另存为：', cur.name + ' 副本');
     if (!v) return;
+    try { saveCfx.flush(); } catch (e) { }
     const name = cfxUniqName(v);
     cfxStash();
     list.push({ name, ...clone({ fixed: cur.fixed, comfy: cur.comfy, params: cur.params }) });
@@ -837,6 +851,7 @@ function cfxMenuAction(act) {
     const v = askName('改名为：', cur.name);
     if (!v || v === cur.name) return;
     if (list.some(p => p.name === v)) { toast('已经有同名预设了'); return; }
+    try { saveCfx.flush(); } catch (e) { }
     cur.name = v; cfg.cfx.current = v;
     saveCfg(); renderCfxPresets(); renderCfxStat();
     toast('已改名为「' + v + '」');
@@ -845,6 +860,7 @@ function cfxMenuAction(act) {
   if (act === 'delete') {
     if (list.length <= 1) { toast('至少留一套预设'); return; }
     if (!confirm(`删除预设「${cur.name}」？`)) return;
+    try { saveCfx.cancel(); } catch (e) { }
     const i = list.findIndex(p => p.name === cur.name);
     list.splice(i, 1);
     cfxApply(list[Math.max(0, i - 1)].name, true);
@@ -911,6 +927,7 @@ function cfxMenuAction(act) {
     return;
   }
   if (act === 'export' || act === 'exportall') {
+    try { saveCfx.cancel(); } catch (e) { }
     cfxStash(); saveCfg();
     const obj = act === 'export'
       ? { wb_cfx: 1, preset: clone(cur) }
@@ -1041,16 +1058,53 @@ $('#cfxFile').addEventListener('change', async e => {
     toast(String((err && err.message) || err), 4000);
   }
 });
+function cfxSaveNow() {
+  saveCfx.cancel();
+  cfxStash();
+  saveCfg();
+  saveCfg.flush();
+  renderCfxPresets();
+  renderCfxStat();
+}
+/* 底模 / CLIP 变更：左栏（#ckpt / #clip）与生图配置抽屉（#cfxModel / #cfxClip）共用，双向同步并立即写入当前预设 */
+async function onModelPick(val) {
+  cfg.comfy.sel = val;
+  const targetPreset = cfg.cfx && cfg.cfx.current;
+  const targetSel = cfg.comfy.sel;
+  if (typeof renderModelSelects === 'function') renderModelSelects();
+  const u = $('#usage');
+  if (u && typeof usageText === 'function') u.textContent = usageText(selMode());
+  cfxSaveNow();
+  const ok = await applyModelSel();      /* 体检 + 定 CLIP/VAE + 刷新现况 */
+  if (ok !== false && (cfg.cfx && cfg.cfx.current) === targetPreset && cfg.comfy.sel === targetSel) {
+    if (typeof renderClipSelects === 'function') renderClipSelects();
+    cfxSaveNow();
+  }
+}
+function onClipPick(val) {
+  cfg.comfy.clip = val;
+  if (typeof renderClipSelects === 'function') renderClipSelects();
+  const u = $('#usage');
+  if (u && typeof usageText === 'function') u.textContent = usageText(selMode());
+  cfxSaveNow();
+}
+const cfxModelSel = $('#cfxModel');
+if (cfxModelSel) cfxModelSel.addEventListener('change', e => onModelPick(e.target.value));
+const cfxClipSel = $('#cfxClip');
+if (cfxClipSel) cfxClipSel.addEventListener('change', e => onClipPick(e.target.value));
 $('#cfxSaveSnap').addEventListener('click', () => {
-  cfxStash(); saveCfg(); renderCfxPresets(); renderCfxStat();
+  cfxSaveNow();
   toast(`已存进「${cfg.cfx.current}」`);
 });
-/* 窗口里任何改动 → 防抖后回写当前预设 + 落盘（同设置抽屉那套捕获写法） */
+/* 窗口里任何改动 → 防抖后回写当前预设 + 落盘（顶层服务地址栏不跟预设走；#cfxModel/#cfxClip 已立即落盘） */
 const saveCfx = makeSaver(() => { cfxStash(); saveCfg(); renderCfxPresets(); renderCfxStat(); }, 450);
-['input', 'change'].forEach(ev => $('#drawerCfx').addEventListener(ev, () => saveCfx(), true));
-/* 左栏的步数 / CFG / 底模改了，也算改这套预设 */
+['input', 'change'].forEach(ev => $('#drawerCfx').addEventListener(ev, e => {
+  if (e.target && e.target.closest && e.target.closest('#cfxSrv')) return;
+  if (e.target && (e.target.id === 'cfxModel' || e.target.id === 'cfxClip')) return;
+  saveCfx();
+}, true));
+/* 左栏的步数 / CFG 改了，也算改这套预设（底模 #ckpt 与 CLIP #clip 走 onModelPick / onClipPick 立即落盘） */
 ['#steps', '#cfg'].forEach(k => ['input', 'change'].forEach(ev => $(k).addEventListener(ev, () => saveCfx())));
-$('#ckpt').addEventListener('change', () => saveCfx());
 
 /* 看这套参数最终提交给 ComfyUI 的是什么图（纯预览，不提交） */
 $('#btnWfView').addEventListener('click', () => {
@@ -1059,6 +1113,7 @@ $('#btnWfView').addEventListener('click', () => {
     wf = parseCustomWorkflow();
     custom = !!wf;
     if (!wf) wf = defWorkflow('（正面提示词会填在这里）', '（负面提示词会填在这里）', 0, 1);
+    else cfxSyncModelNode(wf);
   } catch (e) { toast(String((e && e.message) || e), 4200); return; }
   const ids = Object.keys(wf);
   const lines = ids.map(id => {
@@ -1153,7 +1208,8 @@ $('#btnModels2').addEventListener('click', async () => {
    真正写入发生在防抖回调里，那时 cfg 已被各 handler 更新，读到的一定是新值 */
 ['input', 'change'].forEach(ev => $('#drawerSet').addEventListener(ev, () => saveCfg(), true));
 /* 关标签页 / 切到别的窗口 / 手机息屏：防抖还没到点就先把 cfg 落盘 */
-function flushSave() { saveCfg.flush(); saveWork.flush(); if (typeof logFlush === 'function') logFlush(); }
+let wbResetting = false;
+function flushSave() { if (wbResetting) return; saveCfx.flush(); saveCfg.flush(); saveWork.flush(); if (typeof logFlush === 'function') logFlush(); }
 ['pagehide', 'beforeunload'].forEach(ev => window.addEventListener(ev, flushSave));
 document.addEventListener('visibilitychange', () => { if (document.hidden) flushSave(); });
 
@@ -1279,6 +1335,7 @@ $('#aiPresetQuick').addEventListener('change', e => aiPresetApply(e.target.value
 function aiPresetNew() {
   const raw = prompt('新预设名称（例：OpenAI / 硅基流动 / DeepSeek 备用）：', '预设 ' + (aiPresetList().length + 1));
   if (raw == null || !String(raw).trim()) return;
+  aiPresetStash();
   const name = aiPresetUniq(raw);
   /* 新预设继承当前接口类型：在 Gemini 下点新增，就是再建一套 Gemini */
   const kind = aiKind();
@@ -1295,9 +1352,7 @@ function aiPresetNew() {
   cfg.ai.project = '';
   cfg.ai.auth = kind === 'gemini' && aiAuth() === 'sa' ? 'sa' : 'key';
   cfg.ai.saJson = '';      /* 服务账号 JSON 不继承：私钥是按项目发的，别拿 A 项目的去填 B 项目 */
-  cfg.ai.anti = aiAntiNorm(null);      /* 新接口先不继承当前的反截断，等确认这套模型会截断再开 */
-  cfg.ai.mix = aiMixNorm(null);        /* 混淆 / 填充同理：新接口默认全关，按这套模型的实际能力再开 */
-  cfg.ai.fill = aiFillNorm(null);
+  /* anti / mix / fill 已解绑归「破甲 / 防截断」引擎预设管，新建接口预设不动它们 */
   cfg.ai.think = aiThinkNorm(null);    /* 思考强度也一样，先留默认由服务端决定 */
   cfg.ai.stream = false;               /* 流式默认关：新接口认不认 stream / alt=sse 得试过才知道 */
   saveCfg(); syncAiFields();
@@ -1310,6 +1365,7 @@ function aiPresetDup() {
   if (!cur) return;
   const raw = prompt('复制成新预设，起个名字：', cur.name + ' 副本');
   if (raw == null || !String(raw).trim()) return;
+  aiPresetStash();
   const name = aiPresetUniq(raw);
   aiPresetList().push({
     name, kind: aiKind(), base: cfg.ai.base, model: cfg.ai.model, key: cfg.ai.key,
@@ -1470,11 +1526,12 @@ function previewPayload() {
   const list = g.all.length
     ? g.all.map((m, i) => `${String(i + 4).padStart(2, '0')}. [${String(m.role).padEnd(9, ' ')}] ${m.name || '未命名'}  ${m.content.length} 字`).join('\n')
     : '（没有额外条目，只发默认提示词）';
+  const engName = typeof engCurName === 'function' ? engCurName() : '默认';
   const extra = [];
-  if (anti.on) extra.push(`反截断（跟接口「${cfg.ai.current}」绑定）：修复${anti.repair ? '✓' : '✗'} 续写${anti.resume ? '✓' : '✗'} 加固${anti.hint ? '✓' : '✗'}`);
-  if (mix !== 'off') extra.push(`输入混淆：${MIX_NAME[mix]}（跟接口「${cfg.ai.current}」绑定）`);
-  if (fill.sysOn) extra.push(`头部填充 ${fillChars('sys') || '整段'} 字（跟接口「${cfg.ai.current}」绑定）`);
-  if (fill.usrOn) extra.push(`{{LATEST_USER_INPUT}} 替换开（跟接口「${cfg.ai.current}」绑定）`);
+  if (anti.on) extra.push(`反截断（跟引擎预设「${engName}」绑定）：修复${anti.repair ? '✓' : '✗'} 续写${anti.resume ? '✓' : '✗'} 加固${anti.hint ? '✓' : '✗'}`);
+  if (mix !== 'off') extra.push(`输入混淆：${MIX_NAME[mix]}（跟引擎预设「${engName}」绑定）`);
+  if (fill.sysOn) extra.push(`头部填充 ${fillChars('sys') || '整段'} 字（跟引擎预设「${engName}」绑定）`);
+  if (fill.usrOn) extra.push(`{{LATEST_USER_INPUT}} 替换开（跟引擎预设「${engName}」绑定）`);
   if (aiKind() === 'gemini') extra.push(`输出上限：maxOutputTokens 8192（固定发，防止 4H 把预算烧在思考上）`);
   if (aiKind() === 'gemini') extra.push(`安全阈值：${GEMINI_SAFETY_BASIC.length + (/aiplatform/i.test(geminiUrl(String(cfg.ai.model || '').replace(/^models\//, '') || 'x')) ? 6 : 0)} 类全部 OFF（酒馆同款写法）`);
   if (pre && pre.length < 10000) extra.push(`⚠️ 剧情前置只有 ${pre.length} 字：实测这个量级反而更容易被拒（它在加密度）。要么关掉，要么贴 1 万字以上`);
@@ -1493,7 +1550,7 @@ function previewPayload() {
     `03. [assistant] 剧情前置    ${pre.length} 字${ctxPrefaceOn() ? (pre ? '' : '（空，不发送）') : '（已关闭，不发送）'}`,
     list,
     '',
-    '===== 思考强度 / 反截断 / 输入混淆 / 文本插入（都跟随当前接口预设） =====',
+    '===== 思考强度（接口预设） / 反截断・混淆・填充（引擎预设） =====',
     extra.length ? extra.join('\n') : '（都没开）',
     '',
     '===== messages（实际发送顺序）=====',
@@ -1506,7 +1563,7 @@ function previewPayload() {
       return `\n[${i + 2}] role: ${m.role}（${isFill ? '头部填充 · 当作「已经写过的一段」排在需求前' : 'assistant 条目，few-shot'} · 全文 ${m.content.length} 字）\n${m.content}`;
     }),
     `\n[${asst.length ? asst.length + 2 : 2}] role: user（全文 ${user.length} 字${mix === 'hex' ? '，下面按十六进制编码形态显示' : ''}）`, mix === 'hex' ? hexEncode(user) : user,
-    '', '===== tools =====', TOOLS.map(t => `· ${t.function.name}：${t.function.description}`).join('\n'),
+    '', '===== tools =====', aiTools().map(t => `· ${t.function.name}：${t.function.description}`).join('\n'),
     '', '===== 请求参数 =====',
     `model: ${cfg.ai.model || 'deepseek-chat'} · temperature: 0.7 · ${aiKind() === 'gemini' ? 'maxOutputTokens: 8192 · ' : ''}stream: ${aiStreamOn() ? 'true（开流式）' : 'false'} · tool_choice: auto${thinkTxt ? ' · ' + thinkTxt : ''}`,
     aiKind() === 'gemini' ? `端点：${(aiAuth() === 'sa' && !geminiProject()) ? '（完整版本还没填项目 ID）' : geminiUrl(String(cfg.ai.model || '').replace(/^models\//, '') || '（还没填模型）')}` : '',
@@ -1517,7 +1574,8 @@ function previewPayload() {
       : (cfg.ai.key ? 'API Key 已填（尾号 ' + cfg.ai.key.slice(-4) + '）' : '未填，点生成会直接报错')}`
   ].filter(s => s !== '').join('\n');
   const len = sys.length + user.length + asst.reduce((n, m) => n + m.content.length, 0);
-  openCtxView('预览本次实际发送', body, `${len} 字 · 约 ${tkEst(sys) + tkEst(user)} tokens`);
+  const tk = tkEst(sys) + tkEst(user) + asst.reduce((n, m) => n + tkEst(m.content), 0);
+  openCtxView('预览本次实际发送', body, `${len} 字 · 约 ${tk} tokens`);
 }
 $('#ccPreview').addEventListener('click', previewPayload);
 $('#btnCtxCopy').addEventListener('click', () => {
@@ -1531,8 +1589,52 @@ $$('input[name=fxpos]').forEach(r => r.addEventListener('change', e => {
   cfg.fixed.posAt = e.target.value; saveCfg(); renderFinal();
   toast(cfg.fixed.posAt === 'pre' ? '固定词拼在最前' : '固定词拼在最后');
 }));
-$('#setComfyBase').addEventListener('input', e => { servedBase = ''; cfg.comfy.base = e.target.value.trim(); saveCfg(); });
-$('#setComfyBase').addEventListener('change', e => { servedBase = ''; cfg.comfy.base = e.target.value.trim(); saveCfg(); comfyPing(); });
+function applyComfyBaseInput(raw) {
+  const v = String(raw || '').trim();
+  if (comfyIsRemote(v)) {
+    cfg.comfy.mode = 'cloud';
+    cfg.comfy.cloudBase = v;
+    cfg.comfy.base = v;
+    $$('#cfxSrvMode button').forEach(b => b.classList.toggle('on', b.dataset.cmode === 'cloud'));
+  } else if (comfyMode() === 'cloud') {
+    cfg.comfy.cloudBase = v;
+    cfg.comfy.base = v;
+  } else {
+    cfg.comfy.localBase = v || DEF.comfy.localBase;
+    cfg.comfy.base = cfg.comfy.localBase;
+  }
+}
+$$('#cfxSrvMode button').forEach(b => b.addEventListener('click', async () => {
+  const m = b.dataset.cmode === 'cloud' ? 'cloud' : 'local';
+  if (cfg.comfy.mode === m) return;
+  cfg.comfy.mode = m;
+  cfg.comfy.base = m === 'cloud'
+    ? String(cfg.comfy.cloudBase || '').trim()
+    : String(cfg.comfy.localBase || DEF.comfy.localBase).trim();
+  enumCache.clear();
+  comfy.ckptInfo = {};
+  saveCfg();
+  syncComfySrv();
+  const el = $('#comfyTestMsg');
+  if (m === 'cloud' && !cfg.comfy.base) {
+    if (el) { el.textContent = ''; el.style.color = ''; }
+    comfy.ok = false; setComfyStatus('ComfyUI 未连接', 'bad');
+    const inp = $('#setComfyBase'); if (inp) inp.focus();
+    return;
+  }
+  if (el) { el.textContent = '测试中…'; el.style.color = ''; }
+  const ok = await comfyPing(true);
+  if (el) { el.textContent = ok ? '已连接' : '未连接'; el.style.color = ok ? 'var(--ok)' : 'var(--bad)'; }
+  if (ok) loadComfyMeta();
+}));
+$('#setComfyBase').addEventListener('input', e => { applyComfyBaseInput(e.target.value); saveCfg(); });
+$('#setComfyBase').addEventListener('change', async e => {
+  applyComfyBaseInput(e.target.value);
+  enumCache.clear();
+  comfy.ckptInfo = {};
+  saveCfg();
+  if (cfg.comfy.base && await comfyPing()) loadComfyMeta();
+});
 $('#setWorkflow').addEventListener('input', e => { cfg.comfy.workflow = e.target.value; saveCfg(); });
 $('#setNsfw').addEventListener('change', e => { cfg.nsfw = e.target.checked; saveCfg(); renderTplNav(); renderTplList(); });
 $('#setTheme').addEventListener('change', e => { cfg.theme = e.target.value; applyTheme(); saveCfg(); });
@@ -1611,8 +1713,10 @@ $('#wfFile').addEventListener('change', async e => {
   }
 });
 $('#btnAiTest').addEventListener('click', async () => {
+  const btn = $('#btnAiTest');
   const el = $('#aiTestMsg');
   const t0 = Date.now();
+  btn.disabled = true;
   el.textContent = '测试中…';
   el.style.color = '';
   try {
@@ -1621,6 +1725,10 @@ $('#btnAiTest').addEventListener('click', async () => {
     el.textContent = `连接正常：${got}（${((Date.now() - t0) / 1000).toFixed(1)}s）`;
     el.style.color = 'var(--ok)';
   } catch (e) { el.textContent = String((e && e.message) || e); el.style.color = 'var(--bad)'; }
+  finally {
+    btn.disabled = false;
+    if (!aiBusy && typeof aiLiveReset === 'function') aiLiveReset();
+  }
 });
 /* 「model was not found」十次有九次不是名字写错，是通道/区域/账号权限不对 */
 function aiTestHint(msg) {
@@ -1649,7 +1757,15 @@ function aiTestHint(msg) {
 }
 $('#btnComfyPing').addEventListener('click', async () => {
   const el = $('#comfyTestMsg');
+  enumCache.clear();
+  comfy.ckptInfo = {};
+  if (!comfyUrl()) {
+    el.textContent = '请先填地址';
+    el.style.color = 'var(--bad)';
+    return;
+  }
   el.textContent = '测试中…';
+  el.style.color = '';
   const ok = await comfyPing(true);
   el.textContent = ok ? '已连接' : '连不上（检查 CORS 启动参数）';
   el.style.color = ok ? 'var(--ok)' : 'var(--bad)';
@@ -1657,26 +1773,61 @@ $('#btnComfyPing').addEventListener('click', async () => {
 });
 $('#btnResetAll').addEventListener('click', () => {
   if (!confirm('清空所有本地设置与当前提示词？')) return;
+  wbResetting = true;
+  saveCfx.cancel();
+  saveCfg.cancel();
+  saveWork.cancel();
   ['cfg', 'work'].forEach(k => store.del(k));
   location.reload();
 });
 $('#btnExport').addEventListener('click', () => {
-  const data = { cfg, work: { pos: ST.pos, neg: ST.neg, texts: ST.texts } };
+  try { saveCfx.flush(); } catch (e) { }
+  const data = { cfg, work: { pos: ST.pos, neg: ST.neg, texts: ST.texts, caption: ST.caption } };
   const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
   const a = document.createElement('a');
   a.href = URL.createObjectURL(blob);
   a.download = 'wb_v2_config.json';
   a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 4000);
 });
 $('#btnImport').addEventListener('click', () => $('#fileImport').click());
 $('#fileImport').addEventListener('change', async e => {
   const f = e.target.files[0];
+  e.target.value = '';
   if (!f) return;
   try {
     const d = JSON.parse(await f.text());
-    if (d.cfg) { cfg = merge(DEF, d.cfg); saveCfg(); }
-    if (d.work) { ST.pos = d.work.pos || []; ST.neg = d.work.neg || []; ST.texts = d.work.texts || []; }
+    if (!d || typeof d !== 'object' || (!d.cfg && !d.work)) {
+      toast('这个文件不是工作台完整配置');
+      return;
+    }
+    if (d.cfg && typeof d.cfg === 'object') {
+      const next = merge(DEF, d.cfg);
+      Object.keys(cfg).forEach(k => delete cfg[k]);
+      Object.assign(cfg, next);
+      const rp = (d.cfg && d.cfg.params) || {};
+      if (rp.rw === undefined || rp.rh === undefined || rp.rbase === undefined) {
+        applySizeWH(cfg.params.w || 720, cfg.params.h || 1280, false);
+      } else {
+        syncSizeUI();
+      }
+      saveCfg();
+      applyTheme();
+      $('#steps').value = cfg.params.steps; $('#cfg').value = cfg.params.cfg; $('#batch').value = cfg.params.batch;
+      refreshSeedUI();
+      renderCharLock();
+      renderLoraList();
+      applyMidSplit(cfg.midSplit);
+    }
+    if (d.work && typeof d.work === 'object') {
+      ST.pos = Array.isArray(d.work.pos) ? d.work.pos : [];
+      ST.neg = Array.isArray(d.work.neg) ? d.work.neg : [];
+      ST.texts = Array.isArray(d.work.texts) ? d.work.texts : [];
+      if (d.work.caption !== undefined) ST.caption = String(d.work.caption || '');
+      saveWork();
+    }
     syncSetForm(); renderChips(); renderFinal();
+    if (typeof renderMoss === 'function') renderMoss();
     toast('已导入');
   } catch (err) { toast(String((err && err.message) || err)); }
 });

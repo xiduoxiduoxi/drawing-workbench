@@ -153,31 +153,38 @@ $('#btnRndFeatClear').addEventListener('click', () => {
 $('#btnRndFill').addEventListener('click', () => rndFill(0));
 $('#btnRndGo').addEventListener('click', rndGo);
 
-$('#size').addEventListener('change', e => {
-  const v = e.target.value;
-  cfg.params.size = v;
-  $('#whBox').classList.toggle('hidden', !!v);
-  if (v) {
-    const [w, h] = v.split('x').map(Number);
-    cfg.params.w = w; cfg.params.h = h; $('#w').value = w; $('#h').value = h;
-  }
-  saveCfg();
+const sizePresetsEl = $('#sizePresets');
+if (sizePresetsEl) sizePresetsEl.addEventListener('click', e => {
+  const b = e.target.closest('[data-sp]');
+  if (!b) return;
+  const p = SIZE_PRESETS.find(x => x.key === b.dataset.sp);
+  if (p) applySizeRatio(p.rw, p.rh, p.base);
+});
+[['ratioW', 'rw'], ['ratioH', 'rh'], ['ratioBase', 'rbase']].forEach(([id, key]) => {
+  const el = $('#' + id);
+  if (!el) return;
+  el.addEventListener('input', e => {
+    const v = parseFloat(e.target.value);
+    if (!isFinite(v) || v <= 0) return;
+    cfg.params[key] = v;
+    syncSizeUI();
+    saveCfg();
+  });
+  el.addEventListener('change', e => {
+    const v = Math.max(1, Math.round(parseFloat(e.target.value) || cfg.params[key] || 1));
+    cfg.params[key] = v;
+    e.target.value = v;
+    syncSizeUI();
+    saveCfg();
+  });
 });
 ['steps', 'cfg', 'batch'].forEach(k => {
   const sync = e => { cfg.params[k] = +e.target.value; saveCfg(); };
   ['input', 'change'].forEach(ev => $('#' + k).addEventListener(ev, sync));
 });
-['w', 'h'].forEach(k => {
-  const sync = e => { cfg.params[k] = +e.target.value; saveCfg(); };
-  ['input', 'change'].forEach(ev => $('#' + k).addEventListener(ev, sync));
-});
-$('#ckpt').addEventListener('change', async e => {
-  cfg.comfy.sel = e.target.value;
-  saveCfg();
-  const m = selMode();
-  if (m.mode === 'unet') await loadComfyMeta();
-  else await applyModelSel();      /* CKPT：体检 + 定 CLIP/VAE + 刷新现况 */
-});
+$('#ckpt').addEventListener('change', e => onModelPick(e.target.value));
+const clipSel = $('#clip');
+if (clipSel) clipSel.addEventListener('change', e => onClipPick(e.target.value));
 $('#btnModels').addEventListener('click', async () => {
   toast('读取模型列表…');
   const ok = await loadComfyMeta();
@@ -266,7 +273,6 @@ $('#btnBoth').addEventListener('click', async () => {
   if (!composeShot().trim()) { toast('提示词是空的，这轮没出图'); return; }
   generateImage();
 });
-$('#btnOpenSet').addEventListener('click', () => { syncSetForm(); showDrawer('#drawerSet'); });
 
 /* 风格倾向 */
 const STYLES = [
@@ -331,9 +337,7 @@ function init() {
   applyTheme();
   fillReqTpl();    // 需求框预填默认骨架（空的时候才填）
   // 参数回填
-  $('#size').value = cfg.params.size;
-  $('#whBox').classList.toggle('hidden', !!cfg.params.size);
-  $('#w').value = cfg.params.w; $('#h').value = cfg.params.h;
+  syncSizeUI();
   $('#steps').value = cfg.params.steps; $('#cfg').value = cfg.params.cfg; $('#batch').value = cfg.params.batch;
   refreshSeedUI();
   renderStyle();
@@ -369,7 +373,7 @@ window.WB = { cfg, ST, TAGS, TPLS, CHARS, searchTags, addPos, addNeg, renderChip
   ctxPrefaceText, ctxPrefaceOn, ctxPrefaceSet, ctxPrefaceEdited, ctxAssistantMessages,
   escMixWords, GEMINI_SAFETY_BASIC, GEMINI_SAFETY_VERTEX, GEMINI_MAX_OUT,
   fillSrc, fillSlice, fillChars, aiFill,
-  comfyDiagnose, comfyPing, loadComfyMeta, adoptServedBase, comfyUrl, saveCfg, flushSave,
+  comfyDiagnose, comfyPing, loadComfyMeta, adoptServedBase, comfyUrl, comfyRawUrl, comfyMode, comfyIsRemote, comfyIsLocal, syncComfySrv, enumCache, saveCfg, flushSave,
   preflightWorkflow, applyPlaceholders, enumSpecOf, fmtIssues,
   charLockList, autoSaveImages, svcPost, renderImages, renderCharLock, generateImage, composeShot, composeNeg,
   toggleCharLock, charInsertList, charBodyTags, charFill, charLockHas,
@@ -419,6 +423,8 @@ window.WB = { cfg, ST, TAGS, TPLS, CHARS, searchTags, addPos, addNeg, renderChip
   mossCapBad, mossNegList,
   /* CKPT 兼容（Anima 那批 ckpt 其实只是纯 DiT 权重，要补挂 CLIP/VAE） */
   selMode, ckptSplit, ckptInfo, ckptProbe, resolveClipVae, usageText, applyModelSel,
+  renderModelSelects, renderClipSelects, onModelPick, onClipPick,
+  SIZE_PRESETS, sizeToRatio, sizeSnapRatio, syncSizeUI, applySizeRatio, applySizeWH, applySizeRatioFromWH, currentSize,
   injectWorkflow, cfxSyncModelNode, cfxPatchCkptClipVae, wfModelTip,
   /* 反截断与输入混淆 */
   aiAnti, syncAiAnti, aiPresetStash, aiPresetApply, aiPresetList, aiPresetsInit, aiPresetCur,
@@ -437,7 +443,7 @@ window.WB = { cfg, ST, TAGS, TPLS, CHARS, searchTags, addPos, addNeg, renderChip
   /* Gemini 接入方式（快速模式 / 完整版本）：回归脚本要拿这几个验端点与凭据解析 */
   aiAuth, aiKindFix, geminiSaUrl, geminiSaCreds, geminiProject, geminiRegion, gsaToken, syncAiSa,
   /* 图片反推（回归脚本要验：读图 → 多模态 user 消息 → 同一套 chatWithTools） */
-  revOpen, revGo, revLoadSrc, revLoadFile, revUserText, revJsonOf, revShowJson, revClear,
+  revOpen, revGo, revLoadSrc, revLoadFile, revUserText, revJsonOf, revShowJson, revClear, revApplySize,
   revImg: () => revImg, revOut: () => revOutJson,
   /* 正文里的工具调用回收（robin 反代那种「把 finish 写进正文」的返回） */
   pickTextCall,

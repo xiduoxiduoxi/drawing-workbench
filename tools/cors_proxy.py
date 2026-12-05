@@ -3,6 +3,7 @@
 #   浏览器打开 http://127.0.0.1:8199/ 即为工作台本体
 #   页面里的 /comfy/* 请求由本进程转发到 http://127.0.0.1:8188/*
 from collections import OrderedDict
+import base64
 import email.utils
 import http.server
 import io
@@ -23,6 +24,7 @@ import webbrowser
 UP = 'http://127.0.0.1:8188'
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 PREFIX = '/comfy'
+COMFY_R = '/comfy_r/'
 
 # 外部接口直通（通用）：/relay/* 把请求转给「X-Relay-Target」头里给的地址，
 # 前端把界面里填的接口地址原样贴进来，所以换中转站 / 自建网关都不用改这里。
@@ -51,8 +53,49 @@ def relay_target_ok(url):
         return False
     return not _PRIVATE_HOST.match(h)
 
-# 显式禁用系统代理：否则设了 HTTP_PROXY 的机器上，连本机 8188 也会被绕出去
+# 本机直连禁用系统代理（避免 HTTP_PROXY 劫持 127.0.0.1:8188）；远端云 ComfyUI 走系统代理
 _opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+_remote_opener = urllib.request.build_opener()
+
+
+def _is_local_url(url):
+    try:
+        h = (urllib.parse.urlsplit(url).hostname or '').lower()
+    except Exception:
+        return True
+    return h in ('127.0.0.1', 'localhost', '::1') or h.startswith('127.')
+
+
+def _opener_for(url):
+    return _opener if _is_local_url(url) else _remote_opener
+
+
+def _decode_comfy_r(raw_path):
+    """解码 /comfy_r/<b64url_target>/<rest> → (target_base, rest_path)。"""
+    if not raw_path.startswith(COMFY_R):
+        return None, None
+    tail = raw_path[len(COMFY_R):]
+    sep = -1
+    for ch in ('/', '?'):
+        i = tail.find(ch)
+        if i >= 0 and (sep < 0 or i < sep):
+            sep = i
+    if sep < 0:
+        tok, rest = tail, '/'
+    else:
+        tok, rest = tail[:sep], tail[sep:]
+        if rest.startswith('?'):
+            rest = '/' + rest
+    if not tok:
+        return None, None
+    try:
+        pad = '=' * (-len(tok) % 4)
+        target = base64.urlsafe_b64decode((tok + pad).encode('ascii')).decode('utf-8').strip().rstrip('/')
+    except Exception:
+        return None, None
+    if not relay_target_ok(target):
+        return None, None
+    return target, rest
 
 # 「这个文件里有没有文本编码器/VAE」只看张量名前缀就够了。
 # Anima 那批 ckpt 只有 model./net. 开头的 685 个张量 → 两个都 False。
@@ -228,30 +271,60 @@ class H(http.server.BaseHTTPRequestHandler):
         return True
 
     # ---------------------------------------------------------------- 反代
-    def _proxy(self, method):
-        raw = self.path
-        path = raw[len(PREFIX):] if raw.startswith(PREFIX) else raw
+    def _proxy_to(self, method, target_base, path):
         if not path.startswith('/'):
             path = '/' + path
         length = int(self.headers.get('Content-Length') or 0)
         body = self.rfile.read(length) if length else None
-        req = urllib.request.Request(UP + path, data=body, method=method)
-        ct = self.headers.get('Content-Type')
-        if ct:
-            req.add_header('Content-Type', ct)
-        try:
-            with _opener.open(req, timeout=180) as r:
-                data = r.read()
-                self._send(r.status, r.headers.get('Content-Type', 'application/octet-stream'), data)
-        except urllib.error.HTTPError as e:
+        req = urllib.request.Request(target_base + path, data=body, method=method)
+        for h in ('Content-Type', 'Accept'):
+            v = self.headers.get(h)
+            if v:
+                req.add_header(h, v)
+        remote = not _is_local_url(target_base)
+        if remote:
+            req.add_header('User-Agent', RELAY_UA)
+            req.add_header('ngrok-skip-browser-warning', '1')
+        # 远端隧道偶发 WinError 10054 / 连接重置：幂等 GET/HEAD 自动重试一次，POST 不重发以免重复排队
+        attempts = 2 if (remote and method in ('GET', 'HEAD')) else 1
+        last_err = None
+        for i in range(attempts):
             try:
-                data = e.read()
-            except Exception:
-                data = b''
-            self._send(e.code, 'application/json', data)
-        except Exception as e:
-            msg = ('upstream 8188 连不上：%s（ComfyUI 没启动？）' % e).encode('utf-8')
-            self._send(502, 'text/plain; charset=utf-8', msg)
+                with _opener_for(target_base).open(req, timeout=180) as r:
+                    data = r.read()
+                    self._send(r.status, r.headers.get('Content-Type', 'application/octet-stream'), data)
+                return
+            except urllib.error.HTTPError as e:
+                try:
+                    data = e.read()
+                except Exception:
+                    data = b''
+                self._send(e.code, e.headers.get('Content-Type') or 'application/json', data)
+                return
+            except Exception as e:
+                last_err = e
+                if i + 1 < attempts:
+                    time.sleep(0.4)
+                    continue
+        msg = ('%s: %s' % (target_base, last_err)).encode('utf-8')
+        self._send(502, 'text/plain; charset=utf-8', msg)
+
+    def _proxy(self, method):
+        raw = self.path
+        path = raw[len(PREFIX):] if raw.startswith(PREFIX) else raw
+        self._proxy_to(method, UP, path)
+
+    def _proxy_remote(self, method):
+        if not self._relay_origin_ok():
+            self._send(403, 'application/json',
+                       json.dumps({'error': 'comfy_remote_origin_blocked'}).encode('utf-8'))
+            return
+        target, rest = _decode_comfy_r(self.path)
+        if not target:
+            self._send(400, 'application/json',
+                       json.dumps({'error': 'comfy_remote_target_invalid'}).encode('utf-8'))
+            return
+        self._proxy_to(method, target, rest)
 
     def do_OPTIONS(self):
         self._send(204, 'text/plain', b'')
@@ -382,6 +455,20 @@ class H(http.server.BaseHTTPRequestHandler):
         except OSError as e:
             self._reply({'ok': False, 'error': '建目录失败：%s' % e}, 200)
             return
+        src_up = UP
+        raw_base = str(j.get('base') or '').strip().rstrip('/')
+        if raw_base:
+            try:
+                bu = urllib.parse.urlsplit(raw_base)
+                my_port = self.server.server_address[1]
+                b_port = bu.port or (443 if bu.scheme == 'https' else 80)
+                is_self_proxy = (_is_local_url(raw_base) and b_port == my_port
+                                 and (bu.path.rstrip('/') == PREFIX or bu.path.startswith(COMFY_R)))
+                if not is_self_proxy and (_is_local_url(raw_base) or relay_target_ok(raw_base)):
+                    if bu.scheme in ('http', 'https') and bu.hostname:
+                        src_up = raw_base
+            except Exception:
+                pass
         saved, errs = [], []
         for f in (j.get('files') or [])[:16]:
             fn = os.path.basename(str(f.get('filename') or ''))
@@ -392,8 +479,22 @@ class H(http.server.BaseHTTPRequestHandler):
                                         'subfolder': str(f.get('subfolder') or ''),
                                         'type': str(f.get('type') or 'output')})
             try:
-                with _opener.open(UP + '/view?' + q, timeout=90) as r:
-                    data = r.read()
+                req = urllib.request.Request(src_up + '/view?' + q)
+                remote_src = not _is_local_url(src_up)
+                if remote_src:
+                    req.add_header('User-Agent', RELAY_UA)
+                    req.add_header('ngrok-skip-browser-warning', '1')
+                data = None
+                for attempt in range(2 if remote_src else 1):
+                    try:
+                        with _opener_for(src_up).open(req, timeout=90) as r:
+                            data = r.read()
+                        break
+                    except Exception:
+                        if attempt == 0 and remote_src:
+                            time.sleep(0.4)
+                            continue
+                        raise
                 dst = os.path.join(d, fn)
                 base, e2 = os.path.splitext(fn)
                 i = 1
@@ -621,13 +722,16 @@ class H(http.server.BaseHTTPRequestHandler):
 
     def do_GET(self):
         if self.path == '/__wb_ping':
-            self._send(200, 'application/json', json.dumps({'wb': 1, 'up': UP}).encode())
+            self._send(200, 'application/json', json.dumps({'wb': 1, 'up': UP, 'comfy_r': 1}).encode())
             return
         if self.path.startswith('/__wb_ckptinfo'):
             self._ckptinfo()
             return
         if self.path.startswith('/__wb_img'):
             self._wb_img()
+            return
+        if self.path.startswith(COMFY_R):
+            self._proxy_remote('GET')
             return
         if self.path.startswith(PREFIX):
             self._proxy('GET')
@@ -639,7 +743,9 @@ class H(http.server.BaseHTTPRequestHandler):
             self._send(404, 'text/plain; charset=utf-8', b'not found')
 
     def do_HEAD(self):
-        if self.path.startswith(PREFIX):
+        if self.path.startswith(COMFY_R):
+            self._proxy_remote('HEAD')
+        elif self.path.startswith(PREFIX):
             self._proxy('HEAD')
         elif self.path.startswith(RELAY):
             self._relay('HEAD')
@@ -661,6 +767,9 @@ class H(http.server.BaseHTTPRequestHandler):
             return
         if self.path == '/__wb_st_vertex':
             self._st_vertex()
+            return
+        if self.path.startswith(COMFY_R):
+            self._proxy_remote('POST')
             return
         if self.path.startswith(RELAY):
             self._relay('POST')

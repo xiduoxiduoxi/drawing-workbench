@@ -17,7 +17,7 @@
 * **预设管理**：接口预设、上下文预设、生图预设各存一份，一键切换，可导入导出。
 * **直接出图**：页面同源反代到本机 ComfyUI，提交工作流、轮询进度、读回成品。
 * **历史回填**：按会话或按磁盘目录浏览成品，一键回填提示词与参数。
-* **零构建**：改完 ``app.js`` 硬刷新即生效，不需要编译或安装依赖。
+* **零构建**：改完 ``js/*.js`` / ``index.html`` / ``app.css`` 硬刷新即生效，不需要编译或安装依赖。
 
 
 快速开始
@@ -44,12 +44,14 @@
 
 ::
 
-    index.html  app.js  app.css     唯一真身：界面 / 逻辑 / 样式
+    index.html  app.css             主界面与样式
+    js/                             前端逻辑（15 个零构建原生 JS 模块，按 index.html 顺序加载）
     启动工作台.bat                   启动入口（静态托管 + 反代 + 自动开浏览器）
     data/                           自动生成的词库（tags / templates / presets / characters …）
     tools/build_*.py                词库数据管线：改词库改这里，不要手改 data/*.js
     tools/zhsrc  tools/mosssrc      词库源数据（角色、版权、中文 tag 映射）
-    tools/cors_proxy.py             本地服务
+    tools/cors_proxy.py             本地服务（静态托管 ETag 304 + ComfyUI/外部接口反代 + SSE 流式透传）
+    configs/                        Colab 云端 ComfyUI 配置与工作台 LoRA 生图预设（可直接导入）
     使用说明.txt                     操作说明与常见问题
 
 
