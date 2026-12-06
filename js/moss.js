@@ -278,10 +278,14 @@ function mossDraft(lang) {
   const en = (lang || mossLang()) === 'en';
   const split = mossLockSplit();
   let chars = split.chars.slice(0, 4);
-  if (!chars.length) chars = [{ name: 'a girl', zh: '女孩', en: 'a girl', hair: '', eyes: '', outfit: '', body: '', chest: '', ha: [], ea: [], oa: [] }];
   const pool = mossPool(chars, split.extras);
   const limit = a => a.slice(0, MOSS_LIMIT);
   const look = limit(pool[0]), cloth = limit(pool[1]), act = limit(pool[2]), prop = limit(pool[3]), scene = limit(pool[4]);
+  const hasPool = !!(look.length || cloth.length || act.length || prop.length || scene.length);
+  /* 英文模式无锁定角色且无已选标签时返回空串，避免硬塞 1girl / anime style, soft lighting 污染人数、性别与光影 */
+  if (en && !chars.length && !hasPool) return '';
+  const hasChars = chars.length > 0;
+  if (!chars.length) chars = [{ name: 'subject', zh: '女孩', en: 'subject', hair: '', eyes: '', outfit: '', body: '', chest: '', ha: [], ea: [], oa: [] }];
 
   /* 已选标签里已有这一类，就不再拿角色库的默认外观去顶（用户写的优先，抄它的规矩） */
   const lookZh = look.map(p => p.zh);
@@ -298,23 +302,17 @@ function mossDraft(lang) {
   const zhOf = p => p.zh || p.tag;   /* 锚点 tag 库里没有中文名时直接保留英文原文，别留空 */
   const enOf = p => mossKey(p.tag);
 
-  const style = en ? 'anime style, soft lighting' : mossStyle();
+  const style = mossStyle();
   const n = chars.length;
   const sceneZh = scene.map(zhOf), sceneEn = scene.map(enOf);
-  let head;
+  const lines = [];
   if (en) {
-    head = (n === 1 ? '1girl: ' : n + 'girls: ') + chars.map(c => mossKey(c.en)).join(', ') + '. '
-      + (sceneEn.length ? sceneEn.join(', ') + ', ' : '') + style + '.';
-  } else {
-    const who = n === 1 ? '一个女孩' : n === 2 ? '两个女孩' : n === 3 ? '三个女孩' : '女孩们';
-    head = who + '：' + chars.map(c => c.zh || c.name).join('、') + '。'
-      + (sceneZh.length ? sceneZh.join('，') + '，' : '') + style + '。';
-  }
-
-  const lines = [head, ''];
-  chars.forEach((c, i) => {
-    const segs = [];
-    if (en) {
+    /* 英文底稿只陈述已锁定事实（角色/外观/服装/动作/道具/场景），不硬写 1girl/2girls 与 soft lighting */
+    if (hasChars) {
+      lines.push((n === 1 ? 'Character: ' : 'Characters: ') + chars.map(c => mossKey(c.en)).join(', ') + '.', '');
+    }
+    chars.forEach((c, i) => {
+      const segs = [];
       const lk = [];
       if (!hasHair) lk.push.apply(lk, c.ha);
       if (!hasEyes) lk.push.apply(lk, c.ea);
@@ -327,26 +325,34 @@ function mossDraft(lang) {
       const a2 = share(act, i).map(enOf), p3 = share(prop, i).map(enOf);
       if (a2.length) segs.push(a2.join(', '));
       if (p3.length) segs.push('with ' + p3.join(', '));
-      lines.push(mossKey(c.en) + ': ' + (segs.join('; ') || 'a girl') + '.');
-    } else {
-      const lk = [];
-      if (!hasHair && c.hair) lk.push(c.hair);
-      if (!hasEyes && c.eyes) lk.push(c.eyes);
-      lk.push.apply(lk, share(look, i).map(zhOf));
-      if (lk.length) segs.push(lk.join('，'));
-      const cl = [];
-      if (!hasOutfit && c.outfit) cl.push(c.outfit);
-      cl.push.apply(cl, share(cloth, i).map(zhOf));
-      if (cl.length) segs.push('穿着' + cl.join('、'));
-      const a2 = share(act, i).map(zhOf), p3 = share(prop, i).map(zhOf);
-      if (a2.length) segs.push('正在' + a2.join('、'));
-      if (p3.length) segs.push('身边放着' + p3.join('、'));
-      lines.push((c.zh || c.name) + '：' + (segs.join('；') || '一个女孩') + '。');
-    }
-    lines.push('');
+      if (hasChars) lines.push(mossKey(c.en) + ': ' + (segs.join('; ') || 'locked character') + '.', '');
+      else if (segs.length) lines.push('Locked elements: ' + segs.join('; ') + '.', '');
+    });
+    if (scene.length) lines.push('Scene: ' + sceneEn.join(', ') + '.');
+    return lines.join('\n').trim();
+  }
+  const who = n === 1 ? '一个女孩' : n === 2 ? '两个女孩' : n === 3 ? '三个女孩' : '女孩们';
+  const head = who + '：' + chars.map(c => c.zh || c.name).join('、') + '。'
+    + (sceneZh.length ? sceneZh.join('，') + '，' : '') + style + '。';
+  lines.push(head, '');
+  chars.forEach((c, i) => {
+    const segs = [];
+    const lk = [];
+    if (!hasHair && c.hair) lk.push(c.hair);
+    if (!hasEyes && c.eyes) lk.push(c.eyes);
+    lk.push.apply(lk, share(look, i).map(zhOf));
+    if (lk.length) segs.push(lk.join('，'));
+    const cl = [];
+    if (!hasOutfit && c.outfit) cl.push(c.outfit);
+    cl.push.apply(cl, share(cloth, i).map(zhOf));
+    if (cl.length) segs.push('穿着' + cl.join('、'));
+    const a2 = share(act, i).map(zhOf), p3 = share(prop, i).map(zhOf);
+    if (a2.length) segs.push('正在' + a2.join('、'));
+    if (p3.length) segs.push('身边放着' + p3.join('、'));
+    lines.push((c.zh || c.name) + '：' + (segs.join('；') || '一个女孩') + '。', '');
   });
   if (scene.length) {
-    lines.push(en ? 'Scene: ' + sceneEn.join(', ') + '.' : '场景：' + sceneZh.join('，') + '。');
+    lines.push('场景：' + sceneZh.join('，') + '。');
   }
   return lines.join('\n').trim();
 }
@@ -445,7 +451,26 @@ function mossNeg(level) {
    这些键会原样进正文 —— 负向词混进正向提示词，正文里还平白多出 "reply"、"size" 两个字段。
    正文顶层只该有 summary / shot / items，多出来的一律剥掉再回写成单行 JSON。
    解析不了的不动，交给 mossJsonOf 去报结构错。 */
-const MOSS_CAP_TOP = ['summary', 'shot', 'items'];
+const MOSS_CAP_TOP = ['summary', 'shot', 'items', 'bbox_coord_space', 'bbox_format'];
+function mossHasBbox(o) {
+  return !!(o && Array.isArray(o.items) && o.items.some(it =>
+    it && Array.isArray(it.bbox) && it.bbox.length === 4 && it.bbox.every(v => Number.isFinite(+v))
+    && +it.bbox[0] < +it.bbox[2] && +it.bbox[1] < +it.bbox[3]
+  ));
+}
+/* 对齐 MOSS-Image 官方 Layout 格式：含合法 bbox 时顶层带 abs_centralized / yxyx 声明，无 bbox 时不保留多余坐标系键 */
+function mossSyncBboxMeta(o) {
+  if (!o || typeof o !== 'object' || Array.isArray(o)) return false;
+  let changed = false;
+  if (mossHasBbox(o)) {
+    if (o.bbox_coord_space !== 'abs_centralized') { o.bbox_coord_space = 'abs_centralized'; changed = true; }
+    if (o.bbox_format !== 'yxyx') { o.bbox_format = 'yxyx'; changed = true; }
+  } else {
+    if ('bbox_coord_space' in o) { delete o.bbox_coord_space; changed = true; }
+    if ('bbox_format' in o) { delete o.bbox_format; changed = true; }
+  }
+  return changed;
+}
 function mossTopClean(cap) {
   const t = String(cap == null ? '' : cap).trim();
   if (t.charAt(0) !== '{') return cap;
@@ -453,8 +478,9 @@ function mossTopClean(cap) {
   try { o = JSON.parse(t); } catch (e) { return cap; }
   if (!o || typeof o !== 'object' || Array.isArray(o)) return cap;
   const extra = Object.keys(o).filter(k => MOSS_CAP_TOP.indexOf(k) < 0);
-  if (!extra.length) return cap;
   extra.forEach(k => { delete o[k]; });
+  const bbChanged = (o.summary && Array.isArray(o.items)) ? mossSyncBboxMeta(o) : false;
+  if (!extra.length && !bbChanged) return cap;
   return JSON.stringify(o);
 }
 /* 从 finish 的 data 里取正文；模型偶尔仍按 tag 流习惯填 positive，兜一下 */
@@ -620,6 +646,7 @@ function mossCapNorm(o) {
       else if (miss.length) fix.push('shot 缺 ' + miss.join('/') + '，其余留着');
     }
   }
+  mossSyncBboxMeta(o);
   return fix;
 }
 /* 结构彻底救不回来：把 JSON 文本里成句的字符串抽出来当正文（短串、URL、标签名会被滤掉） */
@@ -652,8 +679,9 @@ function mossCapFix(cap) {
   const good = mossJsonOf(seg);
   const stray = (good.is && good.ok) ? Object.keys(good.obj).filter(k => MOSS_CAP_TOP.indexOf(k) < 0) : [];
   if (good.is && good.ok && !good.fixed && !stray.length) {
-    /* 本来就合规：只在剥过围栏 / 前缀时回写成干净单行，其它一个字不动 */
-    const clean = (!notes.length) ? t : JSON.stringify(good.obj);
+    const bbSynced = mossSyncBboxMeta(good.obj);
+    /* 本来就合规：只在剥过围栏 / 前缀或补齐 bbox 坐标系声明时回写成干净单行，其它一个字不动 */
+    const clean = (!notes.length && !bbSynced) ? t : JSON.stringify(good.obj);
     return { cap: clean, note: notes.join('；'), ok: true };
   }
   /* jsonRepair 能「剪尾巴 + 补闭合」装出来的成功（good.fixed）也算修过：
@@ -686,6 +714,7 @@ function mossSendText(cap) {
   if (!t) return '';
   const j = mossJsonOf(t);
   if (!j.ok) return t;
+  mossSyncBboxMeta(j.obj);
   return JSON.stringify(j.obj);
 }
 /* 交稿体检：空 / 语言不对 / 照抄底稿，三种都该打回重交

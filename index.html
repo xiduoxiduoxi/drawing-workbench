@@ -26,6 +26,7 @@
       <button data-view="cfx">ComfyUI 生图配置</button>
     </nav>
     <div class="topbar-right">
+      <button class="top-entry" id="btnComicView" data-view="comic">连续漫画</button>
       <span class="wrap-comfy">
         <button class="status" id="comfyStatus" title="点一下：手动连接 / 诊断"><span class="dot"></span><span>ComfyUI 未连接</span></button>
         <div class="comfy-pop" id="comfyPop">
@@ -58,10 +59,13 @@
           <button class="btn mini" id="btnCharLib" title="打开角色库，挑一个角色的 tag">角色库</button>
           <button class="btn mini" id="btnCharClear" title="清空锁定词">×</button>
         </div>
-        <div class="row" style="margin-top:8px">
-          <input type="text" id="follow" placeholder="继续改：换成俯视 / 加上雨伞 / 更冷一点…"
-                 title="基于当前结果微调，并同步记录到需求">
-          <button class="btn mini" id="btnFollow" title="基于当前结果微调">追问</button>
+        <div class="follow-box">
+          <textarea id="follow" rows="2" placeholder="追问微调：换成俯视 / 加上雨伞 / 改成夜景…（Enter 发送，Shift+Enter 换行）"
+                    title="基于当前结果局部微调（Enter 发送，Shift+Enter 换行）"></textarea>
+          <div class="row follow-acts">
+            <button class="btn mini" id="btnFollow" title="基于当前结果微调">追问</button>
+            <button class="btn mini" id="btnFollowBoth" title="追问改词完成后自动出图">追问 + 出图</button>
+          </div>
         </div>
         <div class="msg info hidden" id="leftMsg" style="margin-top:8px"></div>
       </div>
@@ -125,10 +129,6 @@
           <button class="btn ghost" id="btnBoth" style="flex:1;min-width:0;font-size:12px;padding:6px">选词 + 出图</button>
           <select id="aiPresetQuick" style="flex:0 0 auto;max-width:142px;font-size:11px;padding:0 6px"
                   title="切换 AI 选词用的接口预设（设置 → AI 选词接口 里可新增/改名/删除）"></select>
-        </div>
-        <div class="row" style="margin-top:6px">
-          <button class="btn ghost wide" id="btnRndOpen" style="font-size:12px;padding:6px"
-                  title="随机角色（分男女）× 随机模板，一次拼 N 条提示词并排队出图">🎲 随机组合出图</button>
         </div>
         <div class="ai-usage" id="usage" style="font-size:10.5px;color:var(--faint);margin-top:7px;text-align:center"></div>
       </div>
@@ -241,6 +241,69 @@
       </div>
 
       <div class="msg info" id="aiNote">AI 的说明会显示在这里</div>
+    </section>
+  </main>
+
+  <!-- ============ 连续漫画工作区 ============ -->
+  <main class="cm-main hidden" id="mainComic">
+    <section class="cm-left">
+      <div class="sec">
+        <div class="sec-head">
+          <b>剧情大纲</b>
+        </div>
+        <textarea id="cmOutline" rows="6" placeholder="写故事背景与剧情走向；也可写一句想法点「AI 帮写大纲」"></textarea>
+        <input type="text" id="cmStyle" style="margin-top:8px" placeholder="统一画风 / 场景（选填，例：japanese cel anime, warm sunset）">
+        <div class="cm-ol-acts">
+          <button class="btn mini" id="btnCmAiOutline">AI 帮写大纲</button>
+          <span class="sp"></span>
+          <div class="cm-split-ctl">
+            <input type="number" id="cmCount" min="1" max="30" value="6" title="拆分张数">
+            <button class="btn mini primary" id="btnCmAiStory">AI 拆分镜</button>
+          </div>
+        </div>
+      </div>
+
+      <div class="sec cm-char-sec">
+        <div class="sec-head">
+          <b>出场人物</b>
+          <span class="hint" id="cmCharN"></span>
+          <span class="sp"></span>
+          <button class="btn-link" id="btnCmCharAdd">＋ 添加</button>
+          <button class="btn-link" id="btnCmCharLib">角色库</button>
+          <button class="btn-link" id="btnCmAiChars">AI 帮写</button>
+        </div>
+        <div class="cm-chars" id="cmChars"></div>
+      </div>
+
+      <div class="sec cm-run-sec">
+        <div class="cm-route">
+          <label>接口 <select id="cmApi"></select></label>
+          <label>破甲 <select id="cmEng"></select></label>
+        </div>
+        <button class="btn go cm-run-btn" id="btnCmRun">开始生成</button>
+        <div class="msg info hidden" id="cmMsg" style="margin-top:8px"></div>
+      </div>
+    </section>
+
+    <section class="cm-right">
+      <div class="cm-bar">
+        <b>分镜</b>
+        <span class="cm-stat" id="cmStat"></span>
+        <span class="sp"></span>
+        <button class="btn mini" id="btnCmAddPanel">＋ 加一格</button>
+        <button class="btn mini" id="btnCmAiNext">＋ AI 续写</button>
+        <div class="cc-menuwrap">
+          <button class="btn mini" id="btnCmMore" title="更多操作">⋯</button>
+          <div class="cc-menu" id="cmMenu" style="left:auto;right:0">
+            <button id="btnCmRead">连看全篇</button>
+            <button id="btnCmPromptsOnly">仅依次写词</button>
+            <button id="btnCmImgsOnly">仅补齐出图</button>
+            <button id="btnCmExport">导出 Markdown</button>
+            <button id="btnCmClearPanels" class="danger">清空分镜</button>
+          </div>
+        </div>
+      </div>
+      <div class="cm-panels" id="cmPanels"></div>
     </section>
   </main>
 
@@ -561,6 +624,66 @@
     </div>
     <div class="drawer-main">
 
+      <!-- ---------- 创世回廊 v8 专属 ---------- -->
+      <div id="engGenesisSec" style="display:none">
+        <h3 style="font-size:13px;margin:4px 0 8px">创世回廊 v8 <span style="font-weight:400;color:var(--faint);font-size:11.5px">— 多轮对话自构造 · 四阶段工具链 · 流式防截断</span></h3>
+        <div class="set-row"><div class="lab"><b>多轮自构造与分阶段工具链</b><small>以星杯棋室序幕 + 四阶段只读工具往返重建请求，将规则与需求装进 tool 返回</small></div>
+          <div class="ctl"><label class="switch"><input type="checkbox" id="engGenCorridor" checked> 开启</label></div></div>
+        <div class="set-row"><div class="lab"><b>工具调用锁定策略</b><small>防止模型误调只读工具或用散文拒答；渠道报 400 时切到 auto</small></div>
+          <div class="ctl">
+            <select id="engGenToolChoice" style="width:100%">
+              <option value="named">指定输出工具（推荐 · 物理防误调读取工具）</option>
+              <option value="required">强制工具模式（required · 兼容部分反代渠道）</option>
+              <option value="auto">自动工具模式（auto · 渠道报 400 时开启）</option>
+            </select>
+          </div></div>
+        <div class="set-row"><div class="lab"><b>隐式压制思考</b><small>按模型分档关思考（neon/hydrogen/carbon/4 系发 0 预算或 none，2.5-pro/3 系发 low，argon/lite 不发）</small></div>
+          <div class="ctl"><label class="switch"><input type="checkbox" id="engGenNoThink" checked> 开启</label></div></div>
+        <div class="set-row"><div class="lab"><b>半截 JSON 抢救</b><small>参数被掐断、补闭合也救不回来时，用正则从半截原文里抢字段</small></div>
+          <div class="ctl"><label class="switch"><input type="checkbox" id="engGenPartial" checked> 开启</label></div></div>
+        <div class="set-row"><div class="lab"><b>文本插入</b><small>头部填充 / 占位符替换</small></div>
+          <div class="ctl">
+            <div class="row" style="flex-wrap:wrap;gap:12px">
+              <label class="switch"><input type="checkbox" id="setAiFillSysOn"> 头部填充</label>
+              <span class="hint" id="setAiFillSysStat" style="font-size:11px;color:var(--faint)"></span>
+              <span class="sp" style="margin-left:auto"></span>
+              <button class="btn mini" id="setAiFillSysEdit">编辑</button>
+            </div>
+            <div class="cc-fill-edit" id="setAiFillSysBox" hidden>
+              <textarea id="setAiFillSysText" rows="7" spellcheck="false" placeholder="留空则使用默认文本"></textarea>
+              <div class="row" style="flex-wrap:wrap;gap:8px;align-items:center">
+                <span class="hint">随机截取</span>
+                <input type="number" id="setAiFillSysChars" min="0" max="60000" step="100" style="width:96px">
+                <span class="hint">字 · 0＝整段</span>
+                <span class="sp" style="margin-left:auto"></span>
+                <button class="btn mini" id="setAiFillSysLoad" title="读一个 txt / md，整篇灌进上面这个框（小说正文最好）">读入文本</button>
+                <input type="file" id="setAiFillSysFile" accept=".txt,.md,.json,text/plain" hidden>
+                <button class="btn mini" id="setAiFillSysReset">恢复默认</button>
+                <button class="btn mini" id="setAiFillSysClose">收起</button>
+              </div>
+            </div>
+
+            <div class="row" style="flex-wrap:wrap;gap:12px;margin-top:2px">
+              <label class="switch"><input type="checkbox" id="setAiFillUsrOn"> {{LATEST_USER_INPUT}}</label>
+              <span class="hint" id="setAiFillUsrStat" style="font-size:11px;color:var(--faint)"></span>
+              <span class="sp" style="margin-left:auto"></span>
+              <button class="btn mini" id="setAiFillUsrEdit">编辑</button>
+            </div>
+            <div class="cc-fill-edit" id="setAiFillUsrBox" hidden>
+              <textarea id="setAiFillUsrText" rows="7" spellcheck="false" placeholder="留空则使用默认文本"></textarea>
+              <div class="row" style="flex-wrap:wrap;gap:8px;align-items:center">
+                <span class="hint">随机截取</span>
+                <input type="number" id="setAiFillUsrChars" min="0" max="60000" step="100" style="width:96px">
+                <span class="hint">字 · 0＝整段</span>
+                <span class="sp" style="margin-left:auto"></span>
+                <button class="btn mini" id="setAiFillUsrReset">恢复默认</button>
+                <button class="btn mini" id="setAiFillUsrClose">收起</button>
+              </div>
+            </div>
+            <span class="hint" id="setAiFillNote" style="font-size:11px;color:var(--faint)"></span>
+          </div></div>
+      </div>
+
       <!-- ---------- 小猫之神专属 ---------- -->
       <div id="engMeowSec" style="display:none">
         <h3 style="font-size:13px;margin:4px 0 8px">小猫之神引擎 <span style="font-weight:400;color:var(--faint);font-size:11.5px">— 请求整个重建：强制工具通道 + 规则装进 tool 返回 + 拒答否决尾</span></h3>
@@ -589,76 +712,7 @@
           <div class="ctl"><label class="switch"><input type="checkbox" id="engMeowPartial" checked> 开启</label></div></div>
         <div class="set-row"><div class="lab"><b>交稿轨迹重放</b><small>已有结果时，把上一版交稿重放成一次 finish 工具往返，模型看到的是「我一直在调工具」</small></div>
           <div class="ctl"><label class="switch"><input type="checkbox" id="engMeowReplay" checked> 开启</label></div></div>
-        <h3 style="font-size:13px;margin:18px 0 8px">通用 <span style="font-weight:400;color:var(--faint);font-size:11.5px">— 下面几项两套引擎都生效，各存一份</span></h3>
       </div>
-
-      <div class="set-row"><div class="lab"><b>反截断</b><small>交稿被掐断时自动救回，跟着这套引擎走</small></div>
-        <div class="ctl">
-          <div class="row" style="flex-wrap:wrap;gap:10px">
-            <label class="switch"><input type="checkbox" id="setAiAntiOn"> 开启</label>
-            <span class="cc-badge" id="setAiAntiBadge">关闭</span>
-          </div>
-          <div class="row" id="setAiAntiSub" style="flex-wrap:wrap;gap:12px">
-            <label class="switch"><input type="checkbox" id="setAiAntiRepair" checked> 修复被截断的 JSON</label>
-            <label class="switch"><input type="checkbox" id="setAiAntiResume" checked> 断了自动续写（最多 2 次）</label>
-            <label class="switch"><input type="checkbox" id="setAiAntiHint" checked> 提示词加固</label>
-          </div>
-          <span class="hint" id="setAiAntiNote" style="font-size:11px;color:var(--faint)"></span>
-        </div></div>
-      <div class="set-row"><div class="lab"><b>输入混淆</b><small>换个写法发出；每套预设各存一份</small></div>
-        <div class="ctl">
-          <div class="row" style="flex-wrap:wrap;gap:10px">
-            <select id="setAiMixMode" style="flex:1;min-width:230px">
-              <option value="off">关闭</option>
-              <option value="esc">Unicode 转义（原文变 \uXXXX，语义不变）</option>
-              <option value="hex">十六进制编码（模型要自己解码）</option>
-              <option value="image">转图片（需视觉模型）</option>
-            </select>
-            <span class="cc-badge" id="setAiMixBadge">关闭</span>
-          </div>
-          <span class="hint" id="setAiMixHint" style="font-size:11px;color:var(--faint)"></span>
-        </div></div>
-      <div class="set-row"><div class="lab"><b>文本插入</b><small>头部填充 / 占位符替换；每套预设各存一份</small></div>
-        <div class="ctl">
-          <div class="row" style="flex-wrap:wrap;gap:12px">
-            <label class="switch"><input type="checkbox" id="setAiFillSysOn"> 头部填充</label>
-            <span class="hint" id="setAiFillSysStat" style="font-size:11px;color:var(--faint)"></span>
-            <span class="sp" style="margin-left:auto"></span>
-            <button class="btn mini" id="setAiFillSysEdit">编辑</button>
-          </div>
-          <div class="cc-fill-edit" id="setAiFillSysBox" hidden>
-            <textarea id="setAiFillSysText" rows="7" spellcheck="false" placeholder="留空则使用默认文本"></textarea>
-            <div class="row" style="flex-wrap:wrap;gap:8px;align-items:center">
-              <span class="hint">随机截取</span>
-              <input type="number" id="setAiFillSysChars" min="0" max="60000" step="100" style="width:96px">
-              <span class="hint">字 · 0＝整段</span>
-              <span class="sp" style="margin-left:auto"></span>
-              <button class="btn mini" id="setAiFillSysLoad" title="读一个 txt / md，整篇灌进上面这个框（小说正文最好）">读入文本</button>
-              <input type="file" id="setAiFillSysFile" accept=".txt,.md,.json,text/plain" hidden>
-              <button class="btn mini" id="setAiFillSysReset">恢复默认</button>
-              <button class="btn mini" id="setAiFillSysClose">收起</button>
-            </div>
-          </div>
-
-          <div class="row" style="flex-wrap:wrap;gap:12px;margin-top:2px">
-            <label class="switch"><input type="checkbox" id="setAiFillUsrOn"> {{LATEST_USER_INPUT}}</label>
-            <span class="hint" id="setAiFillUsrStat" style="font-size:11px;color:var(--faint)"></span>
-            <span class="sp" style="margin-left:auto"></span>
-            <button class="btn mini" id="setAiFillUsrEdit">编辑</button>
-          </div>
-          <div class="cc-fill-edit" id="setAiFillUsrBox" hidden>
-            <textarea id="setAiFillUsrText" rows="7" spellcheck="false" placeholder="留空则使用默认文本"></textarea>
-            <div class="row" style="flex-wrap:wrap;gap:8px;align-items:center">
-              <span class="hint">随机截取</span>
-              <input type="number" id="setAiFillUsrChars" min="0" max="60000" step="100" style="width:96px">
-              <span class="hint">字 · 0＝整段</span>
-              <span class="sp" style="margin-left:auto"></span>
-              <button class="btn mini" id="setAiFillUsrReset">恢复默认</button>
-              <button class="btn mini" id="setAiFillUsrClose">收起</button>
-            </div>
-          </div>
-          <span class="hint" id="setAiFillNote" style="font-size:11px;color:var(--faint)"></span>
-        </div></div>
     </div>
   </div>
 </div>
@@ -928,70 +982,6 @@
   </div>
 </div>
 
-<!-- ============ 抽屉：随机组合 ============ -->
-<div class="drawer" id="drawerRnd">
-  <div class="drawer-card" style="width:min(1020px,96vw)">
-    <div class="drawer-head">
-      <b>随机组合出图</b>
-      <span class="hint" id="rndStat" style="font-size:11px;color:var(--faint)">随机角色 × 随机模板</span>
-      <span class="sp"></span>
-      <button class="btn mini" data-close>关闭</button>
-    </div>
-    <div class="drawer-tools">
-      <span class="hint" style="font-size:11.5px;color:var(--muted);flex:none">张数</span>
-      <input type="number" id="rndN" min="1" max="24" style="width:70px;flex:none">
-      <div class="tabs sm" id="rndGender" title="随机角色的性别范围">
-        <button data-g="female">只女</button>
-        <button data-g="male">只男</button>
-        <button data-g="mix" class="on">男女混搭</button>
-      </div>
-      <select id="rndPop" style="flex:0 1 150px;min-width:120px"
-              title="角色取样范围：角色库按 danbooru 热度排序，越靠前越热门（全站 36,488 个）">
-        <option value="500">热门前 500</option>
-        <option value="2000">热门前 2000</option>
-        <option value="8000">热门前 8000</option>
-        <option value="0">全部 36k</option>
-      </select>
-      <label class="switch" title="自动排除「男角色配全女模板」这类性别冲突"><input type="checkbox" id="rndMatch" checked> 模板匹配性别</label>
-      <label class="switch" title="排除 2girls / threesome / group sex 这类多人模板"><input type="checkbox" id="rndSingle"> 仅单人模板</label>
-      <label class="switch" title="角色只带发型/瞳色/耳朵/角/尾巴/体型，服装道具交给模板"><input type="checkbox" id="rndLook" checked> 只取外观</label>
-      <span class="sp" style="margin-left:auto"></span>
-      <button class="btn mini" id="btnRndLockClear" disabled title="把当前列表里所有「🔒」都解开；当前组合不变，下次摇号才全换">解除锁定</button>
-      <button class="btn mini" id="btnRndRoll" title="重新随机一组组合（🔒 锁住的那一半不会变）">🎲 摇一组</button>
-    </div>
-    <div class="drawer-tools feat-bar">
-      <span class="hint" style="font-size:11.5px;color:var(--muted);flex:none">特征</span>
-      <div class="feat-iwrap">
-        <input type="text" id="rndFeatInput" placeholder="红发 / 贫乳 / 眼镜 / fate / 原神 …（tag 或作品名，中英都行）"
-               autocomplete="off" spellcheck="false"
-               title="筛选角色：既认角色标签（红发 / 贫乳 / 眼镜…），也认作品出处（fate / 原神 / 东方…）。↑↓ 选，Enter 加">
-      </div>
-      <div class="tabs sm" id="rndFeatMode" title="多个条件之间：全部满足＝同时具备；任一满足＝有其中一个就行">
-        <button data-m="all" class="on">全部满足</button>
-        <button data-m="any">任一满足</button>
-      </div>
-      <span class="hint" id="rndFeatCount" style="font-size:11px;color:var(--faint);flex:none"></span>
-      <button class="btn mini" id="btnRndFeatClear" disabled title="清空所有筛选条件">清空</button>
-    </div>
-    <div class="feat-chips">
-      <div class="feat-row" id="rndFeatQuick"></div>
-      <div class="feat-row" id="rndFeatPicked"></div>
-    </div>
-    <div class="feat-sug" id="rndFeatSug"></div>
-    <div class="drawer-body">
-      <div class="drawer-main" id="rndList"></div>
-    </div>
-    <div class="cc-foot">
-      <div class="cc-row">
-        <span class="hint" id="rndFoot" style="font-size:11px;color:var(--faint)"></span>
-        <span class="sp" style="margin-left:auto"></span>
-        <button class="btn mini" id="btnRndFill" title="把第 1 组的标签写进右栏（正向标签），方便手改后再出">填回第 1 组</button>
-        <button class="btn go" id="btnRndGo">开始出图</button>
-      </div>
-    </div>
-  </div>
-</div>
-
 <div class="lightbox" id="lightbox">
   <button class="lb-nav prev" id="lbPrev" title="上一张（←）">‹</button>
   <button class="lb-nav next" id="lbNext" title="下一张（→）">›</button>
@@ -1031,7 +1021,7 @@
 <script src="js/presets-ctx.js"></script>
 <script src="js/presets-ai.js"></script>
 <script src="js/presets-cfx.js"></script>
-<script src="js/random.js"></script>
+<script src="js/comic.js"></script>
 <script src="js/init.js"></script>
 </body>
 </html>

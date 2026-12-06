@@ -596,6 +596,23 @@ function syncAiAnti() {
    cfg.ai.anti / mix / fill / meow 仍然是实时真相（所有调用点读它们），
    切引擎预设＝灌快照，改字段＝回写当前引擎预设。 */
 const ENG_KIND_NAME = { genesis: '创世回廊', meow: '小猫之神' };
+const GENESIS_TOOL_CHOICES = ['named', 'required', 'auto'];
+const GENESIS_DEF = {
+  corridor: true,       /* 多轮对话自构造（星杯棋室序幕）+ 四阶段只读工具链 */
+  toolChoice: 'named',  /* named（指定输出工具）| required | auto */
+  noThink: true,        /* v8 三级模型分档隐式压制思考 */
+  partial: true         /* 截断时正则抢救半截 JSON 字段 */
+};
+function genesisNorm(src) {
+  const g = (src && typeof src === 'object') ? src : {};
+  const tc = String(g.toolChoice || '').trim();
+  return {
+    corridor: g.corridor !== false,
+    toolChoice: GENESIS_TOOL_CHOICES.includes(tc) ? tc : GENESIS_DEF.toolChoice,
+    noThink: g.noThink !== false,
+    partial: g.partial !== false
+  };
+}
 const MEOW_DEF = {
   force: true,      /* tool_choice: required / Gemini functionCallingConfig.mode='ANY' */
   ctxTool: true,    /* 系统提示词装进伪造的 context 工具结果，真 system 只剩一句 */
@@ -631,7 +648,8 @@ function engNorm(p) {
     anti: aiAntiNorm(x.anti),
     mix: aiMixNorm(x.mix),
     fill: aiFillNorm(x.fill),
-    meow: meowNorm(x.meow)
+    meow: meowNorm(x.meow),
+    genesis: genesisNorm(x.genesis)
   };
 }
 function engPresetList() {
@@ -642,11 +660,19 @@ function engPresetCur() {
   return engPresetList().find(p => p && p.name === cfg.eng.current) || null;
 }
 function engCurName() { return cfg.eng.current || '创世回廊'; }
-/* 当前引擎是不是小猫之神（决定请求要不要重建） */
+/* 当前引擎是不是小猫之神 / 创世回廊（决定请求要不要重建） */
 function engMeowOn() {
   if (revOv && revOv.engine) return revOv.engine === 'meow';
   const p = engPresetCur();
   return !!p && p.engine === 'meow';
+}
+function engGenesisOn() {
+  if (revOv && revOv.engine) return revOv.engine === 'genesis';
+  const p = engPresetCur();
+  return !p || p.engine !== 'meow';
+}
+function engGenesisCorridorOn() {
+  return engGenesisOn() && genesisNorm(aiCfg().genesis).corridor;
 }
 function engPresetsInit() {
   const list = engPresetList();
@@ -655,7 +681,7 @@ function engPresetsInit() {
     /* 创世回廊直接吃当前这套现值：老配置一个字都不丢，切过去就是原来的行为 */
     list.push(engNorm({
       name: '创世回廊', engine: 'genesis',
-      anti: cfg.ai.anti, mix: cfg.ai.mix, fill: cfg.ai.fill
+      anti: cfg.ai.anti, mix: cfg.ai.mix, fill: cfg.ai.fill, genesis: GENESIS_DEF
     }));
     list.push(engNorm({
       name: '小猫之神', engine: 'meow',
@@ -679,6 +705,14 @@ function engPresetsInit() {
     const mm = cfg.ai.meow, nn = meowNorm(mm);
     for (const k of Object.keys(nn)) if (mm[k] !== nn[k]) { mm[k] = nn[k]; dirty = true; }
   }
+  if (!cfg.ai.genesis || typeof cfg.ai.genesis !== 'object') {
+    const cur = engPresetCur();
+    cfg.ai.genesis = genesisNorm(cur && cur.genesis ? cur.genesis : null);
+    dirty = true;
+  } else {
+    const gg = cfg.ai.genesis, ng = genesisNorm(gg);
+    for (const k of Object.keys(ng)) if (gg[k] !== ng[k]) { gg[k] = ng[k]; dirty = true; }
+  }
   if (dirty) { try { saveCfg(); } catch (e) { } }
   return list;
 }
@@ -690,6 +724,7 @@ function engStash() {
   p.mix = aiMixNorm(cfg.ai.mix);
   p.fill = aiFillNorm(cfg.ai.fill);
   p.meow = meowNorm(cfg.ai.meow);
+  p.genesis = genesisNorm(cfg.ai.genesis);
 }
 function engApply(name, quiet) {
   const p = engPresetList().find(x => x && x.name === name);
@@ -700,6 +735,7 @@ function engApply(name, quiet) {
   cfg.ai.mix = n.mix;
   cfg.ai.fill = n.fill;
   cfg.ai.meow = n.meow;
+  cfg.ai.genesis = n.genesis;
   saveCfg();
   renderEngPresets();
   engSyncUi();
@@ -744,8 +780,24 @@ function engSyncMeow() {
   if (v1 && document.activeElement !== v1) v1.value = m.veto1;
   if (v2 && document.activeElement !== v2) v2.value = m.veto2;
 }
+function engSyncGenesis() {
+  const g = genesisNorm(cfg.ai.genesis);
+  const on = !engMeowOn();
+  const sec = $('#engGenesisSec');
+  if (sec) sec.style.display = on ? '' : 'none';
+  [['engGenCorridor', 'corridor'], ['engGenNoThink', 'noThink'], ['engGenPartial', 'partial']].forEach(([id, k]) => {
+    const el = $('#' + id);
+    if (el) el.checked = !!g[k];
+  });
+  const tc = $('#engGenToolChoice');
+  if (tc) {
+    tc.value = g.toolChoice;
+    tc.disabled = !g.corridor;
+  }
+}
 function engSyncUi() {
   renderEngPresets();
+  engSyncGenesis();
   engSyncMeow();
   syncAiAnti();
   syncAiSec();
@@ -776,6 +828,21 @@ function engTouch() {
   });
   document.addEventListener('click', e => {
     if (menu && !e.target.closest('#engMenuBtn,#engMenu')) menu.classList.remove('on');
+  });
+  [['engGenCorridor', 'corridor'], ['engGenNoThink', 'noThink'], ['engGenPartial', 'partial']].forEach(([id, k]) => {
+    const el = $('#' + id);
+    if (!el) return;
+    el.addEventListener('change', e => {
+      if (!cfg.ai.genesis || typeof cfg.ai.genesis !== 'object') cfg.ai.genesis = genesisNorm(null);
+      cfg.ai.genesis[k] = !!e.target.checked;
+      engTouch();
+    });
+  });
+  const gtc = $('#engGenToolChoice');
+  if (gtc) gtc.addEventListener('change', e => {
+    if (!cfg.ai.genesis || typeof cfg.ai.genesis !== 'object') cfg.ai.genesis = genesisNorm(null);
+    cfg.ai.genesis.toolChoice = GENESIS_TOOL_CHOICES.includes(e.target.value) ? e.target.value : GENESIS_DEF.toolChoice;
+    engTouch();
   });
   [['engMeowForce', 'force'], ['engMeowCtx', 'ctxTool'], ['engMeowNoThink', 'noThink'],
     ['engMeowVeto', 'veto'], ['engMeowPartial', 'partial'], ['engMeowReplay', 'replay']].forEach(([id, k]) => {
@@ -814,7 +881,7 @@ function engTouch() {
 })();
 function engPack(p) {
   const n = engNorm(p);
-  return { name: n.name, engine: n.engine, anti: n.anti, mix: n.mix, fill: n.fill, meow: n.meow };
+  return { name: n.name, engine: n.engine, anti: n.anti, mix: n.mix, fill: n.fill, meow: n.meow, genesis: n.genesis };
 }
 function engExport() {
   const cur = engPresetCur();

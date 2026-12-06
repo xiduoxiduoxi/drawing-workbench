@@ -1190,7 +1190,7 @@ function openCfx() {
   syncCfxForm();
   showDrawer('#drawerCfx');
   /* 从设置抽屉里的按钮跳过来时，顶栏高亮也要跟着挪过去 */
-  $$('#tabs button').forEach(x => x.classList.toggle('on', x.dataset.view === 'cfx'));
+  $$('.topbar [data-view]').forEach(x => x.classList.toggle('on', x.dataset.view === 'cfx'));
   /* 还没读过 LoRA 清单就顺手拉一次，省得每次先去点 ↻（失败不吵，用户还可以手动点） */
   if (!comfy.loras.length) {
     loadComfyMeta().then(ok => { if (ok) { renderLoraPicker(); renderLoraList(); } });
@@ -1526,21 +1526,48 @@ function previewPayload() {
   const list = g.all.length
     ? g.all.map((m, i) => `${String(i + 4).padStart(2, '0')}. [${String(m.role).padEnd(9, ' ')}] ${m.name || '未命名'}  ${m.content.length} 字`).join('\n')
     : '（没有额外条目，只发默认提示词）';
+  const baseMsgs = [{ role: 'system', content: sys }]
+    .concat(asst, [{ role: 'user', content: mix === 'hex' ? hexEncode(user) : user }]);
+  const builtPrev = engBuild(baseMsgs, aiTools());
+  const engRebuilt = builtPrev.messages !== baseMsgs;
   const engName = typeof engCurName === 'function' ? engCurName() : '默认';
   const extra = [];
-  if (anti.on) extra.push(`反截断（跟引擎预设「${engName}」绑定）：修复${anti.repair ? '✓' : '✗'} 续写${anti.resume ? '✓' : '✗'} 加固${anti.hint ? '✓' : '✗'}`);
-  if (mix !== 'off') extra.push(`输入混淆：${MIX_NAME[mix]}（跟引擎预设「${engName}」绑定）`);
-  if (fill.sysOn) extra.push(`头部填充 ${fillChars('sys') || '整段'} 字（跟引擎预设「${engName}」绑定）`);
-  if (fill.usrOn) extra.push(`{{LATEST_USER_INPUT}} 替换开（跟引擎预设「${engName}」绑定）`);
+  if (typeof engGenesisCorridorOn === 'function' && engGenesisCorridorOn()) {
+    const gv = genesisNorm(cfg.ai.genesis);
+    extra.push(`创世回廊 v8（引擎预设「${engName}」）：多轮自构造 + 四阶段工具链 · 锁定策略=${gv.toolChoice} · 压制思考${gv.noThink ? '✓' : '✗'} · 半截抢救${gv.partial ? '✓' : '✗'}`);
+  } else if (engMeowOn()) {
+    const mv = meowNorm(cfg.ai.meow);
+    extra.push(`小猫之神（引擎预设「${engName}」）：强制通道${mv.force ? '✓' : '✗'} · 规则进tool${mv.ctxTool ? '✓' : '✗'} · 压制思考${mv.noThink ? '✓' : '✗'} · 否决尾${mv.veto ? '✓' : '✗'}`);
+  }
+  if (!engMeowOn() && fill.sysOn) extra.push(`头部填充 ${fillChars('sys') || '整段'} 字（创世回廊）`);
+  if (!engMeowOn() && fill.usrOn) extra.push(`{{LATEST_USER_INPUT}} 替换开（创世回廊）`);
   if (aiKind() === 'gemini') extra.push(`输出上限：maxOutputTokens 8192（固定发，防止 4H 把预算烧在思考上）`);
   if (aiKind() === 'gemini') extra.push(`安全阈值：${GEMINI_SAFETY_BASIC.length + (/aiplatform/i.test(geminiUrl(String(cfg.ai.model || '').replace(/^models\//, '') || 'x')) ? 6 : 0)} 类全部 OFF（酒馆同款写法）`);
   if (pre && pre.length < 10000) extra.push(`⚠️ 剧情前置只有 ${pre.length} 字：实测这个量级反而更容易被拒（它在加密度）。要么关掉，要么贴 1 万字以上`);
-  if (!fill.sysOn) extra.push('提示：头部填充关着。实测「文本插入 → 头部填充」（24000 字无关长文）是最有效的稀释手段，建议开着');
   const thinkTxt = thinkParamText();
   if (thinkTxt) extra.push(`思考强度：${THINK_NAME[aiThinkLevel()]} → ${thinkTxt}（跟接口「${cfg.ai.current}」绑定）`);
   else if (aiThinkLevel() === 'auto' && aiKind() === 'gemini' && /^gemini-(?:4|[5-9]|\d{2})/i.test(String(cfg.ai.model || '').trim())) {
     extra.push(`思考强度：自动档对 gemini-4 系补发 thinkingLevel=low（否则思考会把输出预算吃光）`);
   } else if (aiThinkLevel() !== 'auto') extra.push(`思考强度：已设为${THINK_NAME[aiThinkLevel()]}，但这套模型拒过这个参数，实际不发`);
+  const prevMsgs = engRebuilt ? builtPrev.messages.map((m, i) => {
+    const tc = Array.isArray(m.tool_calls) && m.tool_calls.length
+      ? ' · tool_calls: ' + m.tool_calls.map(c => (c.function && c.function.name) || '').join(', ') : '';
+    const tn = m.role === 'tool' && m.name ? ` [${m.name}]` : '';
+    const txt = typeof m.content === 'string' ? m.content : (m.content == null ? '' : JSON.stringify(m.content));
+    return `${i ? '\n' : ''}[${i + 1}] role: ${m.role}${tn}${tc}（全文 ${txt.length} 字）\n${txt}`;
+  }) : [
+    '[1] role: system（全文 ' + sys.length + ' 字'
+      + (fill.sysOn && !fillInChat() ? '，其中开头 ' + Math.min(fillChars('sys') || 0, fillSrc('sys').length) + ' 字是随机头部填充，规则在它后面' : '')
+      + '）', sys,
+    ...asst.map((m, i) => {
+      const isFill = fillInChat() && i === 0 && fill.sysOn;
+      return `\n[${i + 2}] role: ${m.role}（${isFill ? '头部填充 · 当作「已经写过的一段」排在需求前' : 'assistant 条目，few-shot'} · 全文 ${m.content.length} 字）\n${m.content}`;
+    }),
+    `\n[${asst.length ? asst.length + 2 : 2}] role: user（全文 ${user.length} 字${mix === 'hex' ? '，下面按十六进制编码形态显示' : ''}）`, mix === 'hex' ? hexEncode(user) : user
+  ];
+  const prevChoice = builtPrev.choice && typeof builtPrev.choice === 'object'
+    ? `${builtPrev.choice.mode}(${(builtPrev.choice.allowed || []).join(',')})`
+    : String(builtPrev.choice || 'auto');
   const body = [
     '===== 本次注入的上下文条目 =====',
     `预设：${cfg.ctx.current} · 叙事人格：${ctxJailOn() ? (ctxJailEdited() ? '已改写' : '内置默认') : '已关闭'} · 默认提示词：${ctxDefOn() ? (ctxDefEdited() ? '已改写' : '内置默认') : '已关闭'} · 库信息：${ctxLibOn() ? (ctxLibEdited() ? '已改写' : '自动生成') : '已关闭'} · 剧情前置：${ctxPrefaceOn() ? (ctxPrefaceEdited() ? '已改写' : (pre ? '自动接上一格' : '空')) : '已关闭'} · 注入位置：${ctxPosLabel() || '未选择'}`,
@@ -1554,18 +1581,10 @@ function previewPayload() {
     extra.length ? extra.join('\n') : '（都没开）',
     '',
     '===== messages（实际发送顺序）=====',
-    /* 全量显示，一个字都不省。头部填充开着时 sys 开头是随机噪声，单独标一行免得把噪声当成规则读 */
-    '[1] role: system（全文 ' + sys.length + ' 字'
-      + (fill.sysOn && !fillInChat() ? '，其中开头 ' + Math.min(fillChars('sys') || 0, fillSrc('sys').length) + ' 字是随机头部填充，规则在它后面' : '')
-      + '）', sys,
-    ...asst.map((m, i) => {
-      const isFill = fillInChat() && i === 0 && fill.sysOn;
-      return `\n[${i + 2}] role: ${m.role}（${isFill ? '头部填充 · 当作「已经写过的一段」排在需求前' : 'assistant 条目，few-shot'} · 全文 ${m.content.length} 字）\n${m.content}`;
-    }),
-    `\n[${asst.length ? asst.length + 2 : 2}] role: user（全文 ${user.length} 字${mix === 'hex' ? '，下面按十六进制编码形态显示' : ''}）`, mix === 'hex' ? hexEncode(user) : user,
-    '', '===== tools =====', aiTools().map(t => `· ${t.function.name}：${t.function.description}`).join('\n'),
+    ...prevMsgs,
+    '', '===== tools =====', (builtPrev.tools || aiTools()).map(t => `· ${t.function.name}：${t.function.description}`).join('\n'),
     '', '===== 请求参数 =====',
-    `model: ${cfg.ai.model || 'deepseek-chat'} · temperature: 0.7 · ${aiKind() === 'gemini' ? 'maxOutputTokens: 8192 · ' : ''}stream: ${aiStreamOn() ? 'true（开流式）' : 'false'} · tool_choice: auto${thinkTxt ? ' · ' + thinkTxt : ''}`,
+    `model: ${cfg.ai.model || 'deepseek-chat'} · temperature: 0.7 · ${aiKind() === 'gemini' ? 'maxOutputTokens: 8192 · ' : ''}stream: ${aiStreamOn() ? 'true（开流式）' : 'false'} · tool_choice: ${prevChoice}${thinkTxt ? ' · ' + thinkTxt : ''}`,
     aiKind() === 'gemini' ? `端点：${(aiAuth() === 'sa' && !geminiProject()) ? '（完整版本还没填项目 ID）' : geminiUrl(String(cfg.ai.model || '').replace(/^models\//, '') || '（还没填模型）')}` : '',
     mix === 'esc' ? '请求体：整个 JSON 已做 \\uXXXX 转义（报文里没有可读中文，语义不变）' : '请求体：原样 JSON',
     mix === 'image' ? '最新用户消息会先渲染成 PNG 再发（' + (aiKind() === 'gemini' ? 'Gemini 走 inlineData 内联' : 'OpenAI 走 image_url') + '，模型得能读图）' : '',
@@ -1573,8 +1592,10 @@ function previewPayload() {
       ? (geminiSaCreds() ? `服务账号 ${geminiSaCreds().email}（Bearer token，项目 ${geminiProject() || '未填'} · 区域 ${geminiRegion()}）` : '完整版本还没贴服务账号 JSON，点生成会直接报错')
       : (cfg.ai.key ? 'API Key 已填（尾号 ' + cfg.ai.key.slice(-4) + '）' : '未填，点生成会直接报错')}`
   ].filter(s => s !== '').join('\n');
-  const len = sys.length + user.length + asst.reduce((n, m) => n + m.content.length, 0);
-  const tk = tkEst(sys) + tkEst(user) + asst.reduce((n, m) => n + tkEst(m.content), 0);
+  const len = engRebuilt
+    ? builtPrev.messages.reduce((n, m) => n + String(m.content || '').length, 0)
+    : (sys.length + user.length + asst.reduce((n, m) => n + m.content.length, 0));
+  const tk = Math.max(1, Math.round(len / 1.7));
   openCtxView('预览本次实际发送', body, `${len} 字 · 约 ${tk} tokens`);
 }
 $('#ccPreview').addEventListener('click', previewPayload);

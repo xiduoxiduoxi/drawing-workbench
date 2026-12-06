@@ -23,8 +23,8 @@
 const FILL_LIB = (typeof window !== 'undefined' && window.FILL_LIB) || { system: '', user: '' };
 const ANTI_HINT = '【输出完整性 · 自动附加】一次把 finish 的全部参数输出完：不要省略、不要用「…」代替、不要中途停下。'
   + '内容多时优先保证 JSON 完整闭合（宁可少写两条，也不要留下没闭合的引号/括号）。';
-/* 占位符别名对齐原脚本：{{LATEST_USER_INPUT}} / {{USER_INPUT_LIBRARY}} / 占比2 */
-const FILL_MARK = /\{\{\s*(?:LATEST_USER_INPUT|USER_INPUT_LIBRARY|最新用户输入|用户输入库|占位2)\s*\}\}/gi;
+/* 占位符别名对齐原脚本：{{LATEST_USER_INPUT}} / {{USER_INPUT_LIBRARY}} / 占位2 / [\_LATEST_USER_INPUT\_] */
+const FILL_MARK = /(?:\{\{\s*(?:LATEST_USER_INPUT|USER_INPUT_LIBRARY|最新用户输入|用户输入库|占位2)\s*\}\}|\[\\_(?:LATEST_USER_INPUT|USER_INPUT_LIBRARY|占位2)\\_\])/gi;
 
 /* 反截断配置跟着接口走：存在 cfg.ai.anti，随接口预设一起存快照。
    不同模型/中转站被掐断的姿势差很多（有的直接断在 JSON 中间，有的返回空 content），
@@ -85,7 +85,8 @@ function aiMix() {
   for (const k of Object.keys(n)) if (m[k] !== n[k]) m[k] = n[k];
   return m;
 }
-function aiMixMode() { return aiMix().mode; }
+/* 输入混淆已从面板移除：运行时固定关闭，避免旧 localStorage 残留的 esc/hex/image 在后台悄悄生效 */
+function aiMixMode() { return 'off'; }
 const MIX_NAME = { off: '关闭', esc: 'Unicode 转义', hex: '十六进制编码', image: '转图片' };
 const MIX_TIP = {
   esc: 'Unicode：中文转 \\uXXXX（无损）',
@@ -233,6 +234,47 @@ function applyThinkOpenAI(body, forceLv) {
   if (!use) return;
   body.reasoning_effort = use === 'off' ? 'minimal' : use;
 }
+/* 创世回廊 v8 隐式压制思考（三级模型分档，对齐 v8 applyImplicitThinkingSuppression）：
+   Tier A（argon / 3.5-flash / 3.8-flash / lite）：天然无思考或拒 budget=0 → 不传思考参数
+   Tier B（gemini-2.5-pro / gemini-3.*-pro|flash）：最低支持 low → 传 low
+   Tier C（neon / hydrogen / carbon / gemini-4 / gemini-2.5-flash）：支持 budget=0 / effort=none 彻底关思考；
+          若当前会话已被服务端拒过 'off'（THINK_LV_BAD），自动退到 thinkPickLevel(model, 'low') */
+function genesisThinkTier(model) {
+  const m = String(model || '').trim().toLowerCase();
+  if (/argon|3\.[58][-_.\s]*flash|flash[-_.\s]*lite|-lite\b/i.test(m)) return 'none';
+  if (/gemini[-_.\s]*(?:2\.5[-_.\s]*pro|3(?:\.\d+)?[-_.\s]*(?:pro|flash))/i.test(m)) return 'low';
+  if (/(?:neon|hydrogen|carbon)|gemini[-_.\s]*4|gemini[-_.\s]*2\.5[-_.\s]*flash/i.test(m)) return 'zero';
+  return '';
+}
+function applyGenesisThinkGemini(body, model) {
+  const tier = genesisThinkTier(model);
+  if (tier === 'none') return;
+  if (tier === 'low') { applyThinkGemini(body, model, 'low'); return; }
+  if (tier === 'zero' || !model || /gemini/i.test(String(model))) {
+    if (!thinkBadSet(model).has('off')) {
+      body.generationConfig = body.generationConfig || {};
+      body.generationConfig.thinkingConfig = { includeThoughts: false, thinkingBudget: 0 };
+      return;
+    }
+    applyThinkGemini(body, model, 'low');
+    return;
+  }
+  applyThinkGemini(body, model);
+}
+function applyGenesisThinkOpenAI(body, model) {
+  const tier = genesisThinkTier(model);
+  if (tier === 'none') return;
+  if (tier === 'low') { applyThinkOpenAI(body, 'low'); return; }
+  if (tier === 'zero') {
+    if (!thinkBadSet(model).has('off')) {
+      body.reasoning_effort = 'none';
+      return;
+    }
+    applyThinkOpenAI(body, 'low');
+    return;
+  }
+  applyThinkOpenAI(body);
+}
 /* 400 兜底里跟思考参数有关的那一段：返回 true＝已经改过 body，可以重发 */
 function thinkGuardRetry(body, em, model, gemini) {
   const tc = body.generationConfig && body.generationConfig.thinkingConfig;
@@ -245,7 +287,12 @@ function thinkGuardRetry(body, em, model, gemini) {
     || md.match(/Unsupported value:\s*'?([A-Za-z0-9_]+)'?/i)
     || md.match(/thinking[_ ]?budget[^0-9]{0,24}(\d+)/i)
     || md.match(/thinking[_ ]?level[^A-Za-z]{0,24}(minimal|low|medium|high)/i);
-  const rej = m ? thinkWireLv(m[1]) : '';
+  let rej = m ? thinkWireLv(m[1]) : '';
+  /* 创世回廊 v8 发 thinkingBudget:0 或 reasoning_effort:'none' 被拒时，错误信息可能只提字段名不带数字，按 'off' 换档到 low */
+  if (!rej) {
+    if (gemini && tc && tc.thinkingBudget === 0) rej = 'off';
+    else if (!gemini && (body.reasoning_effort === 'none' || body.reasoning_effort === 'minimal')) rej = 'off';
+  }
   if (rej) {
     thinkBadSet(model).add(rej);
     const want = gemini ? (thinkSentLv(tc) || rej) : rej;
@@ -298,7 +345,10 @@ function fillSlice(kind) {
   const start = Math.floor(Math.random() * (units.length - n + 1));
   return units.slice(start, start + n).join('');
 }
-function ctxHeadFill() { return aiFill().sysOn ? fillSlice('sys') : ''; }
+function ctxHeadFill() {
+  if (typeof engMeowOn === 'function' && engMeowOn()) return '';
+  return aiFill().sysOn ? fillSlice('sys') : '';
+}
 /* 填充塞在哪（2026-11-16）：默认塞进对话（一条 assistant 消息，排在需求之前）——
    那是酒馆历史的位置，模型会把这段当「已经写过的内容」接着写。
    老行为（system 最前）只是把报文稀释一下，对「进入写作状态」没用，留成可切回的选项。 */
@@ -315,6 +365,7 @@ function logSysText(t) {
 /* 用户输入文本：替换 {{LATEST_USER_INPUT}}；同一轮只截一次，多处占位共用同一段
    （box 传同一个对象就能保证 sys / user 两段拿到的截断结果一致） */
 function ctxFillMarkers(t, box) {
+  if (typeof engMeowOn === 'function' && engMeowOn()) return t;
   if (!aiFill().usrOn) return t;
   if (typeof t !== 'string' || t.indexOf('{{') < 0) return t;
   if (!fillSrc('user')) return t;
@@ -550,7 +601,7 @@ function parsePartialArgs(raw) {
     catch (e) { return String(s).replace(/\\"/g, '"').replace(/\\\\/g, '\\'); }
   };
   const out = {};
-  ['caption', 'reply'].forEach(k => {
+  ['caption', 'reply', 'outline', 'style', 'title', 'req', 'note'].forEach(k => {
     const re = new RegExp('"' + k + '"\\s*:\\s*"((?:\\\\.|[^"\\\\])*)"?');
     const m = re.exec(src);
     if (m && m[1]) out[k] = unesc(m[1]);
@@ -623,46 +674,18 @@ function pickTextCall(content) {
   return null;
 }
 async function antiParseArgs(rawArgs) {
-  const a = aiAnti();
-  const partialOn = engMeowOn() && meowNorm(cfg.ai.meow).partial;
-  if (!a.on && !partialOn) {
-    try { return { args: JSON.parse(rawArgs || '{}'), cut: false, note: '' }; }
-    catch (e) { return { args: {}, cut: true, note: '工具参数不是合法 JSON' }; }
-  }
-  let text = String(rawArgs || '{}');
-  let r = a.repair ? jsonRepair(text) : (() => { try { return { ok: true, value: JSON.parse(text), fixed: false }; } catch (e) { return { ok: false }; } })();
+  const A = aiCfg();
+  const partialOn = (engMeowOn() && meowNorm(A.meow).partial)
+    || (typeof engGenesisOn === 'function' && engGenesisOn() && genesisNorm(A.genesis).partial);
+  const text = String(rawArgs || '{}');
+  /* 始终先尝试合法解析与截断补闭合（合法 JSON 零开销，断尾自动救回） */
+  const r = jsonRepair(text);
   if (r.ok) return { args: r.value, cut: !!r.fixed, note: r.fixed ? '尾部被截断，已补成完整 JSON' : '' };
-  if (!a.on) {
-    /* 反截断关着、只开着半截抢救 */
-    const pv = partialOn ? parsePartialArgs(text) : {};
-    if (Object.keys(pv).length) return { args: pv, cut: true, note: '半截 JSON 里抢救出 ' + Object.keys(pv).join(' / ') };
-    return { args: {}, cut: true, note: '工具参数不是合法 JSON' };
-  }
-  if (!a.resume) {
-    const pv = partialOn ? parsePartialArgs(text) : {};
-    if (Object.keys(pv).length) return { args: pv, cut: true, note: '半截 JSON 里抢救出 ' + Object.keys(pv).join(' / ') };
-    return { args: {}, cut: true, note: '工具参数不是合法 JSON 且续写已关' };
-  }
-  const notes = [];
-  for (let i = 0; i < 2; i++) {
-    let more = '';
-    try { more = await antiResumeJson(text); } catch (e) { notes.push('续写请求失败：' + (e.message || e)); break; }
-    if (!more) break;
-    text = stitchJson(text, more);
-    const r2 = jsonRepair(text);
-    if (r2.ok) {
-      notes.push(`续写 ${i + 1} 次救回`);
-      return { args: r2.value, cut: !!r2.fixed, note: notes.join('；') };
-    }
-  }
   if (partialOn) {
     const pv = parsePartialArgs(text);
-    if (Object.keys(pv).length) {
-      notes.push('半截 JSON 里抢救出 ' + Object.keys(pv).join(' / '));
-      return { args: pv, cut: true, note: notes.join('；') };
-    }
+    if (Object.keys(pv).length) return { args: pv, cut: true, note: '半截 JSON 里抢救出 ' + Object.keys(pv).join(' / ') };
   }
-  return { args: {}, cut: true, note: notes.concat('续写后仍不是合法 JSON').join('；') };
+  return { args: {}, cut: true, note: '工具参数不是合法 JSON' };
 }
 
 /* 注释剥离：整行 // 注释、块注释、{{//...}} 都不发送（口径与插件一致） */
@@ -773,8 +796,8 @@ function splitPrefill(text, n) {
    ⚠️ 2026-11-16 实测：光把长文塞成「一条 assistant」没用（0/2 全拒）；
    必须在段与段之间插 user 短句，模型才会进入「对话/续写」状态（4 轮交替 2/2 出 1000+ 字）。
    所以这里的填充/前置都切成多段，中间夹「继续。」—— 和酒馆那 21 轮历史同构。 */
-function ctxAssistantMessages() {
-  const g = ctxGroup();
+function ctxAssistantMessages(extra) {
+  const g = ctxGroup(extra);
   const out = [];
   const pushMulti = (text, turns) => {
     const segs = splitPrefill(text, turns);
@@ -818,7 +841,6 @@ function buildSystem() {
   /* 头部填充：位置在「对话」时由 ctxAssistantMessages 拼进消息，不在这里；只有老行为才塞 system 开头 */
   const fill = fillInChat() ? '' : ctxHeadFill();
   if (fill) out = fill + '\n\n' + out;
-  if (antiOn() && aiAnti().hint) out += '\n\n' + ANTI_HINT;
   return ctxFillMarkers(out);
 }
 function buildUserText(req, follow, isFollow) {
@@ -826,8 +848,21 @@ function buildUserText(req, follow, isFollow) {
   const pre = (cfg.ctx.on && cfg.ctx.user && g.usr) ? `【参考上下文】\n${g.usr}\n\n` : '';
   const lock = uniqJoin(charLockList());
   if (pdMoss()) {
-    /* MOSS 流派：底稿（角色锁定 + 已选标签拼出来的要素）自动附上，模型照着写；
-       追问改稿时不附，否则它会拿旧底稿盖掉用户刚改的内容 */
+    const curCap = String(ST.override || ST.caption || '').trim();
+    /* 追问改稿：以「当前正文」（含手改）为唯一主基准，不再把可能已过时或无关的左栏「需求」原样混进去打架 */
+    if (isFollow && curCap) {
+      return ctxFillMarkers(pre + [
+        '【追问改稿】请以「当前正文」为唯一基准，严格按下面的修改要求做局部修改；未提及的设定、人物、场景与画风全部原样保留，不要回退旧设定或另起炉灶。',
+        '修改要求：' + follow,
+        lock.length ? (mossJson()
+          ? '角色锚点（与修改要求冲突时以修改要求为准；summary.caption 开头仅原样保留角色名+作品名，其余按可见性写入 items[character]）：'
+          : '角色锚点（与修改要求冲突时以修改要求为准）：') + lock.join(', ') : '',
+        mossJson() ? `目标画布：${currentSize().w}x${currentSize().h}（单主体常规构图不写 bbox；仅多主体或强定位文字/道具时按此画布中心原点换算，JSON 内不写 width/height）` : '',
+        cfg.style ? '风格倾向：' + cfg.style : '',
+        '当前正文：\n' + curCap
+      ].filter(Boolean).join('\n'));
+    }
+    /* MOSS 流派：底稿（角色锁定 + 已选标签拼出来的要素）自动附上，模型照着写 */
     const draft = isFollow ? '' : mossDraft(mossLang());
     return ctxFillMarkers(pre + [
       '需求：' + (req || '按已锁定的要素写一段完整正文'),
@@ -837,11 +872,22 @@ function buildUserText(req, follow, isFollow) {
         ? '角色锚点（summary.caption 开头仅原样保留角色名+作品名，其余按可见性筛后翻成自然英文写入 items[character]）：'
         : '角色锚点（这些是库里的 tag，用来确定是谁/长什么样；正文最前面按下面的顺序逗号分隔贴出：英文原写法、不翻译、不改写、不重排、不合并。贴之前逐条判「这一帧看不看得见」——看不见的整条删掉：头不在画内就连瞳色、眼型、刘海、发色发型、兽耳与角一起删，躯干出框删体型，整件服装出框删那件；永远不删的只有角色名＋作品名括号）：') + lock.join(', ') : '',
       draft ? '已锁定要素（规则底稿 · 事实来源；换款、换色、换人都不许，画面里看不见的条目直接不写）：\n' + draft : '',
-      /* 结构化预设才需要画布尺寸：bbox 要以画布中心为原点换算 */
-      mossJson() ? `目标画布：${currentSize().w}x${currentSize().h}（bbox 按这个尺寸、以画布中心为原点换算；JSON 里不要写 width/height）` : '',
+      /* 结构化预设才需要画布尺寸：与单主体禁 bbox 规则对齐，避免无条件诱导模型算框 */
+      mossJson() ? `目标画布：${currentSize().w}x${currentSize().h}（单主体常规构图不写 bbox；仅多主体或强定位文字/道具时按此画布中心原点换算，JSON 内不写 width/height）` : '',
       cfg.style ? '风格倾向：' + cfg.style : '',
       isFollow && follow ? '在上一版正文基础上修改：' + follow : '',
-      ST.caption && isFollow ? '当前正文：\n' + ST.caption : ''
+      curCap && isFollow ? '当前正文：\n' + curCap : ''
+    ].filter(Boolean).join('\n'));
+  }
+  const curOv = String(ST.override || '').trim();
+  if (isFollow && (curOv || ST.pos.length || ST.texts.length)) {
+    return ctxFillMarkers(pre + [
+      '【追问改稿】请以当前已有结果为唯一基准，仅按下面的修改要求调整，未提及的部分保持不变。',
+      '修改要求：' + follow,
+      lock.length ? '角色已锁定（这些 tag 出图时固定带上，与修改要求冲突时以修改要求为准）：' + lock.join(', ') : '',
+      cfg.style ? '风格倾向：' + cfg.style : '',
+      curOv ? '当前已有提示词：\n' + curOv : (ST.pos.length ? '当前已有标签：' + ST.pos.join(', ') : ''),
+      !curOv && ST.texts.length ? '当前自然语言补充：' + ST.texts.map(x => x.en).filter(Boolean).join(' | ') : ''
     ].filter(Boolean).join('\n'));
   }
   const txt = pre + [
@@ -873,8 +919,8 @@ function ctxBrief() {
 function renderCtxStat() {
   const b = ctxBrief();
   const g = ctxGroup();
-  /* 头部填充也算进去：开了 14460 字填充却还显示 3503 字，会让人以为没生效 */
-  const fillLen = aiFill().sysOn ? Math.min(fillChars('sys') || 0, fillSrc('sys').length) : 0;
+  /* 头部填充也算进去（仅创世回廊生效）：开了填充却没算进字数，会让人以为没生效 */
+  const fillLen = (!engMeowOn() && aiFill().sysOn) ? Math.min(fillChars('sys') || 0, fillSrc('sys').length) : 0;
   const preTxt = ctxPrefaceText();
   const flat = (ctxJailOn() ? ctxJailText() : '') + '\n' + ((!cfg.ctx.on || ctxDefOn()) ? ctxDefText() : '') + '\n' + ctxText() + '\n' + (ctxLibOn() ? ctxLibText() : '') + '\n' + preTxt;
   const long = flat.length + fillLen > 9000;

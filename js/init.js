@@ -60,99 +60,6 @@ $('#btnCharLib').addEventListener('click', () => {
 });
 
 
-/* 随机组合：打开即摇一组；改任何条件都立刻重摇，看到的就是要出的 */
-$('#btnRndOpen').addEventListener('click', () => {
-  syncRndForm();
-  if (RND.list.length) renderRnd(); else rndRoll();
-  showDrawer('#drawerRnd');
-});
-$('#btnRndRoll').addEventListener('click', () => { if (genBusy) { toast('正在出图中，摇出来的新组合下一轮再用'); } rndRoll(); });
-$('#rndGender').addEventListener('click', e => {
-  const b = e.target.closest('button[data-g]');
-  if (!b) return;
-  cfg.rnd.gender = b.dataset.g;
-  saveCfg(); syncRndForm(); rndRoll();
-});
-$('#rndN').addEventListener('input', e => {
-  cfg.rnd.n = Math.max(1, Math.min(24, Math.round(+e.target.value || 1)));
-  saveCfg();
-});
-$('#rndN').addEventListener('change', () => { syncRndForm(); rndRoll(); });
-$('#rndPop').addEventListener('change', e => { cfg.rnd.pop = +e.target.value || 0; saveCfg(); rndRoll(); });
-['rndMatch', 'rndSingle', 'rndLook'].forEach(id => {
-  $('#' + id).addEventListener('change', e => {
-    if (id === 'rndMatch') cfg.rnd.match = e.target.checked;
-    if (id === 'rndSingle') cfg.rnd.single = e.target.checked;
-    if (id === 'rndLook') cfg.rnd.look = e.target.checked;
-    saveCfg(); rndRoll();
-  });
-});
-$('#rndList').addEventListener('click', e => {
-  const lk = e.target.closest('[data-rnd-lock]');
-  if (lk) { rndLock(+lk.dataset.i, lk.dataset.rndLock); return; }
-  const b = e.target.closest('[data-rnd-fill]');
-  if (b) rndFill(+b.dataset.rndFill);
-});
-$('#btnRndLockClear').addEventListener('click', () => {
-  let k = 0;
-  RND.list.forEach(c => { if (c.lockChar || c.lockTpl) k++; c.lockChar = false; c.lockTpl = false; });
-  renderRnd();
-  if (k) toast(`已解除 ${k} 行的锁定（当前组合不变）`, 2600);
-});
-
-/* 特征筛选：输入补全 + 常用 chip + 全部/任一 */
-$('#rndFeatInput').addEventListener('input', () => { featSugAt = 0; renderFeatSug(); });
-$('#rndFeatInput').addEventListener('focus', () => renderFeatSug());
-$('#rndFeatInput').addEventListener('blur', () => setTimeout(hideFeatSug, 140));
-$('#rndFeatInput').addEventListener('keydown', e => {
-  const items = $$('#rndFeatSug .fi');
-  if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
-    if (!items.length) return;
-    e.preventDefault();
-    featSugAt = (featSugAt + (e.key === 'ArrowDown' ? 1 : -1) + items.length) % items.length;
-    items.forEach((el, i) => el.classList.toggle('cur', i === featSugAt));
-    items[featSugAt].scrollIntoView({ block: 'nearest' });
-    return;
-  }
-  if (e.key === 'Enter') {
-    e.preventDefault();
-    const cur = $('#rndFeatSug .fi.cur') || items[0];
-    if (cur) featAdd(cur.dataset.featAdd);
-    else if (e.target.value.trim()) featAdd(e.target.value);
-    return;
-  }
-  if (e.key === 'Escape') hideFeatSug();
-});
-/* mousedown 而不是 click：input 的 blur 会把下拉先收掉，click 就落空了 */
-$('#rndFeatSug').addEventListener('mousedown', e => {
-  const it = e.target.closest('[data-feat-add]');
-  if (!it) return;
-  e.preventDefault();
-  featAdd(it.dataset.featAdd);
-});
-$('#rndFeatQuick').addEventListener('click', e => {
-  const b = e.target.closest('[data-feat-toggle]');
-  if (b) featToggle(b.dataset.featToggle);
-});
-$('#rndFeatPicked').addEventListener('click', e => {
-  const b = e.target.closest('[data-feat-del]');
-  if (b) featDel(b.dataset.featDel);
-});
-$('#rndFeatMode').addEventListener('click', e => {
-  const b = e.target.closest('button[data-m]');
-  if (!b) return;
-  cfg.rnd.featMode = b.dataset.m;
-  saveCfg(); renderFeat(); rndRoll();
-});
-$('#btnRndFeatClear').addEventListener('click', () => {
-  if (!featTags().length) return;
-  cfg.rnd.feat = [];
-  saveCfg(); renderFeat(); rndRoll();
-  toast('已清空特征筛选', 2000);
-});
-$('#btnRndFill').addEventListener('click', () => rndFill(0));
-$('#btnRndGo').addEventListener('click', rndGo);
-
 const sizePresetsEl = $('#sizePresets');
 if (sizePresetsEl) sizePresetsEl.addEventListener('click', e => {
   const b = e.target.closest('[data-sp]');
@@ -252,14 +159,30 @@ $('#btnSyncPrompt').addEventListener('click', () => {
 /* 选词中这颗按钮就是中断键（跟「出图 / ■ 中断」同一套语义）：忙的时候点它＝立刻掐掉这一轮 */
 $('#btnGenPrompt').addEventListener('click', () => { if (aiBusy) { aiStopNow(); return; } genPrompt(false); });
 $('#btnFollow').addEventListener('click', () => genPrompt(true));
-$('#follow').addEventListener('keydown', e => { if (e.key === 'Enter') genPrompt(true); });
+const btnFollowBothEl = $('#btnFollowBoth');
+if (btnFollowBothEl) btnFollowBothEl.addEventListener('click', async () => {
+  if (genBusy) { toast('正在出图中：先等这轮跑完，或点「■ 中断」'); return; }
+  if (aiBusy)  { toast('正在生成提示词，等这轮跑完再点'); return; }
+  await genPrompt(true);
+  if (!lastPromptOk) return;
+  if (genBusy) { toast('出图已在跑，这轮不重复提交'); return; }
+  if (!composeShot().trim()) { toast('提示词是空的，这轮没出图'); return; }
+  generateImage();
+});
+$('#follow').addEventListener('keydown', e => {
+  if (e.key === 'Enter' && !e.shiftKey && !e.isComposing && e.keyCode !== 229) {
+    e.preventDefault();
+    genPrompt(true);
+  }
+});
 /* 出图/中断同一颗按钮：出图中点它就是中断；Esc 也能中断（灯箱、抽屉开着时不抢键） */
 $('#btnGenImage').addEventListener('click', () => { if (genBusy) abortGen(); else generateImage(); });
 document.addEventListener('keydown', e => {
-  if (e.key !== 'Escape' || !genBusy) return;
+  if (e.key !== 'Escape') return;
   if ($('#lightbox').classList.contains('on')) return;
   if (document.querySelector('.drawer.on')) return;
-  abortGen();
+  if (typeof cmPipeBusy !== 'undefined' && cmPipeBusy) { cmStopAll(); return; }
+  if (genBusy) abortGen();
 });
 /* 选词 + 出图：只认「这一轮真的交稿了」，不再看 ST.pos.length。
    MOSS 流派正文在 ST.caption（ST.pos 会被清成 []），旧判断必然跳过出图；
@@ -346,6 +269,7 @@ function init() {
   renderLoraList();
   renderTplNav();
   renderCharLock();
+  if (typeof comicOnOpen === 'function') comicOnOpen();
   setHistMode(histMode, true);   // 记住上次的历史视图；磁盘扫描等本地服务地址确定后再做
   renderLogN();    // 顶栏「日志」上的条数
   renderReqHisN(); // 「需求 · 历史」上的条数
@@ -400,7 +324,6 @@ window.WB = { cfg, ST, TAGS, TPLS, CHARS, searchTags, addPos, addNeg, renderChip
   get comfy() { return comfy; },
   get history() { return wbHistory; },
   get logs() { return LOGS; },
-  RND, rndRoll, rndLock, charPoolOf, featTags, featAdd, featToggle, renderFeat,
   cfxList, cfxCur, cfxApply, cfxStash, cfxBrief, cfxPresetsInit, cfxParseImport, cfxMenuAction, cfxMovePreset,
   cfxLoraRepair, cfxWfLoras, cfxLoraMerge, CFX_DEF_LORAS, defWorkflow, renderLoraList,
   renderLoraPicker, loraAddByName, loraCands, loraW0, loraDir, loraBase,
@@ -428,9 +351,11 @@ window.WB = { cfg, ST, TAGS, TPLS, CHARS, searchTags, addPos, addNeg, renderChip
   injectWorkflow, cfxSyncModelNode, cfxPatchCkptClipVae, wfModelTip,
   /* 反截断与输入混淆 */
   aiAnti, syncAiAnti, aiPresetStash, aiPresetApply, aiPresetList, aiPresetsInit, aiPresetCur,
-  /* 破甲 / 防截断：引擎预设（创世回廊 / 小猫之神） */
-  engPresetsInit, engPresetList, engPresetCur, engApply, engStash, engBuild, engCurName, engMeowOn,
-  engSyncUi, engSyncMeow, parsePartialArgs, ENG_KIND_NAME, MEOW_DEF,
+  /* 破甲 / 防截断：引擎预设（创世回廊 v8 / 小猫之神） */
+  engPresetsInit, engPresetList, engPresetCur, engApply, engStash, engBuild, engBuildGenesis, engCurName, engMeowOn,
+  engGenesisOn, engGenesisCorridorOn, engSyncUi, engSyncMeow, engSyncGenesis, parsePartialArgs,
+  ENG_KIND_NAME, MEOW_DEF, GENESIS_DEF, genesisNorm, CORRIDOR_READ_TOOLS,
+  genesisThinkTier, applyGenesisThinkGemini, applyGenesisThinkOpenAI,
   aiMix, aiMixMode, antiOn, ctxHeadFill, ctxFillMarkers,
   hexEncode, escBodyText, aiBody, jsonRepair, jsonClose, stitchJson, antiParseArgs, camouflageHistory,
   aiAntiNorm, aiFillNorm, logSysText, ctxCurPreset,
@@ -449,4 +374,10 @@ window.WB = { cfg, ST, TAGS, TPLS, CHARS, searchTags, addPos, addNeg, renderChip
   pickTextCall,
   /* 4C：模型速选的通道体检（Carbon 无免费档 / 赠金不覆盖 AI Studio / 4 系只在 global·us·eu） */
   syncAiModelWarn, applyAiKindUi,
-  syncAiFields, aiPresetPack, aiTestHint };
+  syncAiFields, aiPresetPack, aiTestHint,
+  /* 连续漫画 */
+  COMIC, setMainView, comicOnOpen, openCharPicker,
+  cmAddChar, cmAddPanel, cmRunPipeline, cmStopAll, cmGenPromptOne, cmGenImageOne,
+  cmBuildPromptUser, cmHelperSystem, cmHelperUser, cmOverrideOf, cmRenderAiOpts,
+  cmNegForPrompt, cmOpenLightbox, cmExportMd, saveComic,
+  comfyRunOne, comfyAbortCurrent };

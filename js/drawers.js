@@ -358,7 +358,7 @@ function charBodyTags(c, must, cap, keepAll) {
   const n = cap || 12;
   if (!must || !must.length) return pool.slice(0, n);
   const hit = [], rest = [];
-  pool.forEach(t => (must.indexOf(featKey(t)) >= 0 ? hit : rest).push(t));
+  pool.forEach(t => (must.indexOf(uniqKey(t)) >= 0 ? hit : rest).push(t));
   return hit.concat(rest).slice(0, Math.max(n, hit.length));
 }
 /* 点一次卡片到底要填什么 */
@@ -492,12 +492,19 @@ function toggleCharLock(c) {
   toast(msg + (list.length ? '' : ' · 锁定框已空'));
   return cfg.charLock;
 }
+/* 外部模块（如连续漫画）借用角色库抽屉时挂一个回调；抽屉关闭时自动清掉 */
+let charPickCb = null;
+function openCharPicker(cb) {
+  charPickCb = typeof cb === 'function' ? cb : null;
+  renderCharNav(); renderCharGrid(); showDrawer('#drawerChar');
+}
 $('#charGrid').addEventListener('click', e => {
   if (e.target.closest('[data-more]')) { charLimit += 120; renderCharGrid(); return; }
   const d = e.target.closest('[data-char]');
   if (!d) return;
   const c = (window.__charList || [])[+d.dataset.char];
   if (!c) return;
+  if (charPickCb) { charPickCb(c); return; }
   if (charMode() === 'pos') {
     const list = charInsertList(c);
     let added = 0;
@@ -518,11 +525,28 @@ $('#charGrid').addEventListener('click', e => {
 /* ---------------------------------------------------------------- 8. 抽屉控制 */
 /* 「查看 / 预览」是全屏第二层：记住从哪个面板进来的，关掉后回到原面板 */
 let ctxViewBack = '';
+let mainView = 'work';     /* 当前主视图：work（工作台）| comic（连续漫画） */
+function syncMainTabs() {
+  $$('.topbar [data-view]').forEach(x => x.classList.toggle('on', x.dataset.view === mainView));
+}
+function setMainView(v) {
+  mainView = v === 'comic' ? 'comic' : 'work';
+  const w = $('#mainWork'), cm = $('#mainComic');
+  if (w) w.classList.toggle('hidden', mainView !== 'work');
+  if (cm) cm.classList.toggle('hidden', mainView !== 'comic');
+  syncMainTabs();
+  if (mainView === 'comic' && typeof comicOnOpen === 'function') comicOnOpen();
+}
 function showDrawer(sel) {
   $$('.drawer').forEach(d => d.classList.remove('on'));
   $(sel).classList.add('on');
 }
-function hideDrawers() { $$('.drawer').forEach(d => d.classList.remove('on')); }
+function hideDrawers() {
+  $$('.drawer').forEach(d => d.classList.remove('on'));
+  charPickCb = null;
+  syncMainTabs();
+  if (mainView === 'comic' && typeof cmRenderAiOpts === 'function') cmRenderAiOpts();
+}
 /* 遮罩「按下」和「关闭」按钮两条路共用的关闭动作 */
 function closeDrawer(d) {
   hideDrawers();
@@ -558,17 +582,19 @@ $('#tabs').addEventListener('click', e => {
   const b = e.target.closest('button[data-view]');
   if (!b) return;
   const v = b.dataset.view;
-  $$('#tabs button').forEach(x => x.classList.toggle('on', x === b));
-  if (v === 'work') { hideDrawers(); return; }
+  if (v === 'work' || v === 'comic') { hideDrawers(); setMainView(v); return; }
+  $$('.topbar [data-view]').forEach(x => x.classList.toggle('on', x === b));
   if (v === 'rev') { revOpen(); return; }
   if (v === 'lib') openLib('add');
   if (v === 'tpl') { $('#tplNsfw').checked = !!cfg.nsfw; renderTplNav(); renderTplList(); showDrawer('#drawerTpl'); }
-  if (v === 'char') { renderCharNav(); renderCharGrid(); showDrawer('#drawerChar'); }
+  if (v === 'char') { charPickCb = null; renderCharNav(); renderCharGrid(); showDrawer('#drawerChar'); }
   if (v === 'log') { renderLog(); showDrawer('#drawerLog'); }
   if (v === 'set') { syncSetForm(); showDrawer('#drawerSet'); }
   if (v === 'ctx') { openCc(); }
   if (v === 'cfx') { openCfx(); }
 });
+const btnComicViewEl = $('#btnComicView');
+if (btnComicViewEl) btnComicViewEl.addEventListener('click', () => { hideDrawers(); setMainView('comic'); });
 
 /* ---------------------------------------------------------------- 9. 选词操作 */
 function addPos(en) {

@@ -130,7 +130,11 @@ const DEF = {
     /* 小猫之神引擎参数（只在引擎预设 engine='meow' 时生效）：
        请求会被整个重建 —— 强制工具通道 / 规则装进 tool 返回 / 拒答否决尾 / 半截抢救 / 交稿轨迹重放。
        实时真相在这里，快照在引擎预设的 meow 字段。 */
-    meow: null
+    meow: null,
+    /* 创世回廊 v8 引擎参数（只在引擎预设 engine='genesis' 时生效）：
+       多轮对话自构造（星杯棋室·唯一神特图）+ 四阶段只读工具链 + 工具锁定策略 + 隐式压制思考 + 半截抢救。
+       实时真相在这里，快照在引擎预设的 genesis 字段。 */
+    genesis: null
   },
   /* eng：破甲 / 防截断的「引擎预设」，和 ai.presets / cfx.presets 一个套路：
      整套一起换（反截断 / 输入混淆 / 文本插入 / 小猫之神请求结构）。
@@ -166,12 +170,6 @@ const DEF = {
   charMode: 'lock',   /* 角色库点卡片的默认去向：lock=写锁定框（出图必带） / pos=加正向标签 */
   charFill: 'full',   /* 角色库填入内容：trig=仅 trigger / full=trigger + tag */
   charFilter: true,   /* full 模式下只取外观（滤掉服装/道具/武器），去掉就是连衣服一起填 */
-  /* rnd：随机组合出图（随机角色库 × 随机模板库，一次排 N 张）。
-     gender＝female 只女 / male 只男 / mix 男女混搭；
-     pop＝角色取样范围（角色库按 danbooru 热度排序，取前 N 个，0＝全部）；
-     match＝模板与角色性别匹配；single＝只选单人模板；look＝角色只取外观 tag；
-     feat＝特征筛选 tag（红发/贫乳/眼镜…，男女池通用），featMode＝all 全部满足 / any 任一满足 */
-  rnd: { n: 4, gender: 'mix', pop: 2000, match: true, single: false, look: true, feat: [], featMode: 'all' },
   midSplit: 0.5,      /* 中栏「出图 / 本次历史」的上下占比，0.2~0.8 */
   /* moss：底稿引擎（MOSS 流派用）。lang＝底稿语言 zh/en（同一份数据换字段）；
      style＝首句的风格串（中文档用，英文档固定 anime style, soft lighting）；
@@ -273,7 +271,8 @@ let cfg = merge(DEF, store.get('cfg', {}));
 const ST = {
   pos: [], neg: [], texts: [], notes: '', reply: '',
   caption: '',        /* MOSS 流派的正文（自然语言 / Layout JSON）；tag 流派不用它 */
-  mode: 'shot', override: '', prevShot: '', handEdited: false, usage: ''
+  mode: 'shot', override: '', prevShot: '', handEdited: false, usage: '',
+  reqLinked: false    /* 当前右栏正文是否来自左栏「需求」生成（反推 / 回填 / 刷新恢复后为 false） */
 };
 (function loadWork() {
   const w = store.get('work', null);

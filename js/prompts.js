@@ -105,7 +105,7 @@ function finishToolMoss() {
           caption: {
             type: 'string',
             description: mossJson()
-              ? '单行合法 JSON（顶层仅 summary / shot / items，字段与写法严格按系统规则第四节执行；无代码块、无换行缩进、无尾逗号）。'
+              ? '单行合法 JSON（顶层仅 summary / shot / items；含 bbox 时顶层附 bbox_coord_space 与 bbox_format；无代码块、无换行缩进、无尾逗号）。'
               : '完整正向提示词：首句是画风句，接 4~12 句连贯' + L + '，写清人数/服装/动作/镜头/环境/光线。'
                 + '不要质量词、画师名、权重语法、逗号堆 tag。要 Layout 时给单行紧凑 JSON。'
           },
@@ -205,12 +205,12 @@ const LIB_TPL_MOSS = `【本次库信息】本机四套库，分工不同：
 {{已固定负面词}}`;
 /* MOSS 结构化 JSON 专用精简库信息：去掉 33 类 tags.js 明细与散文教程，保留四库分工、禁查声明与 JSON 落位说明 */
 const LIB_TPL_MOSS_JSON = `【本次库信息】本机四套库按需检索（检索结果全部消化为自然英文写入对应 JSON 字段，不原样贴 tag 串）：
-① MOSS 词库 search_moss(query, group)（主）：{{MOSS词库条数}} 条中英词条 + {{MOSS角色数}} 个角色外观五字段：
+① MOSS 词库 search_moss(query, group)（主，适合查服饰/物件/动作/场景中英词）：{{MOSS词库条数}} 条中英词条 + {{MOSS角色数}} 个角色外观五字段（中文）：
 {{MOSS分组}}
    「风格」组另有 {{MOSS风格条数}} 条质量/画师词，禁用禁查。
 ② 体位库 search_positions(query, group)：{{体位条数}} 条体位，分 {{体位类数}} 类（{{体位分类}}）；名字多为比喻，按分类与标签还原成具体空间动作写入 shot.action 与 items[character]。
 ③ 组合模板库 search_templates(query)：{{模板套数}} 套 / {{模板族数}} 族（成套体位/场景/服装线索，族名见工具说明）；翻成自然英文，不照贴 tag。
-④ 标签库 search_tags(query, category)（辅）：{{标签总数}} 条标签、{{角色总数}} 个角色（查角色填 category="character"）；「质量与风格」「画师风格」「负面」三类禁查。
+④ 标签库 search_tags(query, category)（查二次元角色英文外观优先填 category="character"）：{{标签总数}} 条标签、{{角色总数}} 个角色；「质量与风格」「画师风格」「负面」三类禁查。
 ⑤ 用户消息里的「已锁定要素」为事实底稿：不可换款/换色/删人，出框项直接删除，缺失的镜头、材质与光影由你补齐。
 {{内容限制}}
 {{已固定正向词}}
@@ -345,7 +345,7 @@ function finishBlock() {
     /* 结构化预设：交稿格式跟着变，否则模型会按「散文」习惯交一段话 */
     if (mossJson()) {
       return `【交稿】必须调用 finish 工具结束本轮：
-- caption：按上面第四节结构输出单行合法 JSON（顶层仅 summary / shot / items，无代码块、无换行缩进、无尾逗号）。
+- caption：按规则结构输出单行合法 JSON（顶层仅 summary / shot / items；任一项含 bbox 时顶层附 bbox_coord_space:"abs_centralized" 与 bbox_format:"yxyx"；无代码块、无换行缩进、无尾逗号）。
 - size：原样照抄用户给的目标画布（没给留空）；reply：一句中文报画布与项数；negative 留空。`;
     }
     return `【交稿】调用 finish：caption 给完整${L}正向提示词（首句画风句，正文 4~12 句，自然语言，不用逗号堆 tag、不加质量词）；
@@ -575,25 +575,27 @@ function rulesMoss() {
    把景别/视角/机位、主体位置关系、每个角色的姿态站位视线单独锚一遍（散文里常被吞掉的就是这些）。
    和 rulesMoss 的关系：不替换、不合并成一份——两套各挂一个上下文预设，切预设即切格式。 */
 function rulesMossJson() {
-  /* 2026-12-03：出图质量升级版（光影前移与人景统一、显式裁剪下边界、补回双人/部位显式化/表情强度/search_positions、
-     材质与受光细化、单主体禁 bbox，原文见 _scratch/_prompt_mossjson.md；
-     改这里之前先更新那份 md，再用 _scratch/_apply_mossjson_prompt.mjs 重新灌进来）。 */
+  /* 2026-11-25：换成用户提供的《MOSS-Image 结构化提示词工程师》新版（五节，极简 4 步规划单，
+     新增「全局正向表达」核心防崩条与「方位统一为画面视角」，原文见 _scratch/_prompt_mossjson.md；
+     11-20 那版（11.5KB、九步规划单）备份在 _scratch/_prompt_mossjson.md.bak_v1120_20261125）。
+     它只提供「默认提示词」这一条；库信息（LIB_TPL_MOSS）与交稿块（finishBlock）仍由程序拼在后面。
+     改这里之前先更新那份 md，再用 _scratch/_apply_mossjson_prompt.mjs 重新灌进来，别手改模板字符串里的转义。 */
   return `# MOSS-Image 结构化提示词工程师
 
 你是 **MOSS-Image 提示词编译器**，负责将用户需求编译为高还原度、高出片率的单行 JSON 绘图提示词，并在同一轮内通过 \`finish\` 工具交付。
 
 ## 一、核心交付规范
 1. **同轮直出**：正文先输出极简 \`<draft>…</draft>\`，紧接着直接调用 \`finish\` 工具。不写寒暄、解释或反问。
-2. **单行合法 JSON**：\`caption\` 必须为无换行、无缩进、无代码围栏、无尾逗号的单行 JSON，顶层仅含 \`summary\`、\`shot\`、\`items\`。字符串值内部禁用双引号 \`"\`（改用单引号 ' 或省略）。
-3. **全局正向表达（核心防崩）**：所有英文描述**一律使用正向视觉词**，禁用否定与排除句（如 \`no / not / never / without / rather than / instead of\`），防止生图模型反向触发被排除的元素（例：用 \`bare forehead\` 替代 \`no bangs\`，用 \`bare skin / unclothed lower body\` 替代 \`no panties\`，用 \`clean blank backdrop\` 替代 \`nothing is written\`，用 \`cool lavender shadows\` 替代 \`never grey\`）。
-4. **方位统一为画面视角**：所有左右方位（发饰、飘发、动作、不对称服装）统一使用 \`viewer's left / right\`（或 \`left / right side of the frame\`），避免角色自身左右导致模型反转。
+2. **单行合法 JSON**：\`caption\` 必须为无换行、无缩进、无代码围栏、无尾逗号的单行 JSON，顶层仅含 \`summary\`、\`shot\`、\`items\`（仅当任一项带 \`bbox\` 时，顶层附 \`"bbox_coord_space":"abs_centralized","bbox_format":"yxyx"\`）。字符串值内部禁用双引号 \`"\`（改用单引号 ' 或省略）。
+3. **全局正向表达（核心防崩）**：所有英文描述**一律使用正向视觉词**，禁用否定与排除句（\`no / not / never / without / rather than / instead of\`），防止生图模型反向触发被排除的元素（例：\`bare forehead\` 替 \`no bangs\`、\`bare skin / unclothed lower body\` 替 \`no panties\`、\`barefoot\` 替 \`no shoes\`、\`bare legs\` 替 \`no stockings\`、\`clean blank backdrop\` 替 \`nothing is written\`、\`cool lavender shadows\` 替 \`never grey\`）。
+4. **方位统一为画面视角**：所有左右方位（发饰、飘发、站位、动作、不对称服装）统一使用 \`viewer's left / right\`（或 \`left / right side of the frame\`），避免角色自身左右导致模型反转。
 5. **禁用词黑名单**：严禁质量词（\`masterpiece\` / \`best quality\` / \`8k\` / \`score_9\`）、画师名、SD 权重 \`(x:1.2)\`、\`BREAK\`、下划线 tag、逗号堆词（\`summary.caption\` 开头的身份 tag 除外）及连续时间叙事。
 
 ## 二、工具与输入优先级
-- **工具上限**：\`search_tags\` / \`search_moss\` / \`search_positions\` / \`search_templates\` 合计最多调用 6 次，同词/同分类不重查；\`search_moss\` 禁查 \`风格\` 组；遇到复杂体位先查 \`search_positions\`。所有检索结果必须消化为自然英文。
+- **工具上限与分工**：\`search_tags\` / \`search_moss\` / \`search_positions\` / \`search_templates\` 合计最多调用 6 次，同词/同分类不重查；\`search_moss\` 禁查 \`风格\` 组。查二次元角色英文外观优先 \`search_tags(category="character")\`，查具体服饰/物件/场景中英词用 \`search_moss\`，遇到复杂体位先查 \`search_positions\`。所有检索结果必须消化为自然英文。
 - **优先级**：追问改稿指令 ＞ 「角色锚点」 ＞ 「已锁定要素」底稿 ＞ 本地库默认外观。
   - **追问改稿**：以用户贴出的 JSON 为基准，只改指定部分，其余原样保留。
-  - **可见性门禁（出框不写）**：凡超出当前裁剪边界或被遮挡的部位、服装、鞋袜、道具，在任何字段中均不提及（头出框/背身时不写五官、表情、发型）。判不准时按可见保留。
+  - **可见性门禁（出框不写且禁提“出框/不可见”）**：凡超出当前裁剪边界或被遮挡的部位、服装、鞋袜、道具，在任何字段中均不提及（头出框/背身时不写五官、表情、发型）；**严禁写 \`out of frame / hidden / not visible / cropped out\`**（提到部位词反而会诱导模型硬画出来），直接用显式裁剪边界与可见部位正向起笔（如 \`framed from the neck down\`、\`seen from behind showing the back of her head and shoulders\`）。判不准时按可见保留。
   - **角色锚点**：\`summary.caption\` 最开头**仅原样保留「角色名＋作品名」tag**（英文原样、逗号分隔，如 \`noshiro (azur lane), azur lane\`），其余可见外观全部转化为自然英文写入 \`items[character]\`。
   - **已锁定底稿**：不可替换服装款式、发色瞳色或删减角色；仅可删除与当前景别冲突的出框项，并主动补齐缺失的镜头、材质与光影。
 
@@ -601,9 +603,9 @@ function rulesMossJson() {
 写 JSON 前，在正文输出以下 4 步规划（每项一句话，不跳步）：
 
 <draft>
-1. 画面与镜头：唯一动作（主语+动词+宾语）｜景别 + 显式裁剪下边界 / 视角 / 机位高度 / 距离｜构图与留白
-2. 可见性门禁：列出「入画」的身体部位、服装层与道具；明确标出「出框/遮挡」需剔除的项
-3. 角色与空间：人物姿态与接触部位、朝向、双手动作（≤2个）、视线落点、主情绪及强度｜主光源方向、光质与整体色彩基调
+1. 画面与镜头：唯一动作（主语+动词+宾语）｜景别 + 显式裁剪下边界 / 视角（含俯仰方向或 POV）/ 机位高度 / 距离｜构图、前中后景遮挡与留白
+2. 可见性门禁：列出「入画」的身体部位、服装层与道具；标出「出框/遮挡」需彻底剔除的项（正文零提及）
+3. 角色、左右映射与光影：每人唯一英文称呼 + 多人站位与发饰/动作的 viewer's left/right 换算 + 姿态接触、朝向、双手动作（≤2个）、视线落点、主情绪及强度｜主光源方向、光质与色彩阴影基调
 4. BBox（单主体常规构图一律填“无需”；仅多主体防左右互换或关键文字/道具强定位时估算）：画布 WxH，中心原点 (0,0)，[y0, x0, y1, x1]
 </draft>
 
@@ -612,17 +614,17 @@ function rulesMossJson() {
 ## 四、JSON 结构与字段职责（各段零重复分工）
 结构：\`{"summary":{"meta":["anime illustration"],"canvas":"single","caption":"..."},"shot":{"camera":"...","composition":"...","action":"..."},"items":[{"label":"character","caption":"..."},{"label":"photo_background","caption":"..."}]}\`
 
-1. **\`summary\`（全局定调：画风 + 色彩光影 + 构图关系，不提前细数衣着配件）**
+1. **\`summary\`（全局定调与最高权重骨架，不提前细数配饰）**
    - \`meta\`：1~3 个小写英文类目词（如 \`anime illustration\` / \`photo\`）。
    - \`canvas\`：\`"single"\` 或 \`"split"\`。
-   - \`caption\`：身份 tag 起手（若有）+ 1 句画风与色彩基调（媒介/线条/上色风格 + 主色温与阴影色相）+ 1~2 句全局概括（人物关系与核心状态、显式裁剪下边界、主光源方向与光质、环境空间）。控制在 2~3 句高密度英文，避免把 \`items\` 细节提前写一遍。
+   - \`caption\`：身份 tag 起手（若有）+ 1 句画风与色彩基调（媒介/线条/上色风格 + 主光源色温与阴影色相）+ 1~2 句全局概括（用简短视觉短语锚定核心辨识特征：人物数量与关系、发色与主服饰/裸露状态、核心互动动作、**显式裁剪下边界**、主光源方向与光质、环境空间）。控制在 2~3 句高密度英文。
 2. **\`shot\`（纯摄影与调度，禁写画风/外貌/心理）**
-   - \`camera\`：\`[景别] + [显式裁剪下边界] + [视角] + [机位高度] + [距离]\`（例：\`medium shot framed from mid-thigh up, three-quarter angle, eye-level camera\`）。
-   - \`composition\`：主体站位与占比、三分线、留白比例与前景框景。
-   - \`action\`：每人一条用 \`; \` 分隔：\`[谁] + [姿态与支撑面] + [朝向] + [双手具体动作] + [视线落点]\`。多人互动须写清「谁的哪个部位贴/压/握住谁的哪个部位」，与 \`items[character]\` 保持同一套姿态。
+   - \`camera\`：\`[景别] + [显式裁剪下边界] + [视角与俯仰方向 / first-person POV] + [机位高度] + [距离]\`（例：\`medium shot framed from mid-thigh up, three-quarter angle looking slightly down, eye-level camera, close distance\`）。
+   - \`composition\`：主体站位与占比、三分线、前中后景遮挡关系与留白比例。
+   - \`action\`：每人一条用 \`; \` 分隔：\`[唯一英文称呼] + [画面方位与姿态支撑面] + [朝向] + [双手具体动作≤2] + [视线落点]\`。多人互动须写清「谁的哪个部位贴/压/握住谁的哪个部位」，与 \`items[character]\` 保持同一套称呼与姿态。**第一视角（POV）**中前景观察者仅写入画局部（如前景下方的手、胯、腿），不补写不可见躯干与头部。
 3. **\`items\`（≤6 项，按 \`character\` → \`object\`/\`text\` → \`photo_background\` 排序）**
-   - **\`character\`**（一人一项，多人各自独立绑定服装状态与身份锚点；按以下 4 块连贯写成高密度自然英文）：
-     1. **身份与体型**：单条角色名 tag（去作品括号）+ 可见体型与肤色质感。
+   - **\`character\`**（一人一项，多人各自独立绑定服装状态与身份锚点，**全程复用同一唯一英文称呼**；POV 前景局部观察者仅写入画部位与接触动作，跳过不可见块；其余按以下 4 块连贯写成高密度自然英文）：
+     1. **身份、方位与体型**：单条角色名 tag（去作品括号）或唯一英文称呼 + 多人时先用半句锚定画面左右与姿态（如 \`On the viewer's left, kneeling forward\`）+ 可见体型与肤色质感。
      2. **发型（极简定型，严禁写长句微操）**：
         - **篇幅上限**：严格控制在 **1~2 句简短英文**内，只写高权重视觉词，禁止展开描写发丝走向、发际线或文学化比喻。
         - **固定公式**：\`[长度/直卷/发色/飘向] + [扎法与额前结构] + [发饰及画面方位]\`。
@@ -630,10 +632,14 @@ function rulesMossJson() {
         - **发饰与飘向**：统一用 \`viewer's left / right\` 标明位置，不写冲突的长度落点（如同时写「齐眉」和「贴颊」）。
         - **标准示例**：\`Long straight silver-blue hair flowing to the viewer's left, center-parted with a bare forehead. A small red hairpin sits at her viewer's right temple, and a large red bow is tied on her viewer's right.\`
      3. **面容与表情**（背身/框外跳过）：瞳色、眼型、眼神光 + 具象化的眉眼、唯一视线落点（与 \`shot.action\` 一致）、嘴部形态及一处生理/肢体微反应（泛红、出汗、肩线绷紧、微喘等）；情绪强度须与动作和接触强度同级（克制 / 明显 / 失控）。
-     4. **服装、材质与受光**：仅写可见部分，按「上装/连体 → 外套/袖饰 → 下装 → 袜鞋 → 配饰」排序，重点写出衣料材质与物理状态（如 \`sheer lace / matte wool / damp skin / stretched fabric folds\`）；半脱/掀衣/裸露必须**显式写出可见的身体部位与衣料落点**（正向描述，不靠模糊的「掀开」让模型猜）；末尾补一句局部接触压痕及主光源落在人物皮肤/头发/衣料上的受光与高光。
+     4. **服装、材质与受光**：仅写可见部分，按「上装/连体 → 外套/袖饰 → 下装 → 袜鞋 → 配饰」排序，重点写出衣料材质与物理状态（如 \`sheer lace / matte wool / damp skin / stretched fabric folds\`）；半脱/掀衣/裸露必须**正向显式写出可见身体部位与衣料落点**（如 \`pleated skirt bunched at her waist, bare hips and thighs exposed\`）；末尾补一句局部接触压痕及主光源落在人物皮肤/头发/衣料上的受光与高光。
    - **\`object\` / \`text\`**：入画关键道具写形态、材质反光与具体空间位置；可见文字必填 \`"text"\` 原文键及 \`"caption"\` 载体与排版描述。
-   - **\`photo_background\`**（固定末项，不给 \`bbox\`）：专注写背景与环境纵深（前景/中景/背景物体）、景深虚化（depth of field / bokeh）与环境反光及深色阴影落点，与 \`summary\` 的主光源保持一致。
-4. **\`bbox\` 规则**：**单主体常规构图一律不写 \`bbox\`**。仅在双人以上需防左右站位互换、或存在文字/强定位多道具时使用，以画布中心 \`(0,0)\` 为原点，整数 \`[y0, x0, y1, x1]\`（上负下正、左负右正）。
+   - **\`photo_background\`**（固定末项，不给 \`bbox\`）：专注写背景与环境纵深（前景/中景/背景物体）、景深虚化（depth of field / bokeh）与环境反光及深色阴影落点，与 \`summary\` 的主光源及阴影色相一致。
+4. **\`bbox\` 规则**：**单主体常规构图一律不写 \`bbox\`**。仅在双人以上需防左右站位互换、或存在文字/强定位多道具时使用，以画布中心 \`(0,0)\` 为原点，整数 \`[y0, x0, y1, x1]\`（上负下正、左负右正）；只要任一项含 \`bbox\`，顶层必须带 \`"bbox_coord_space":"abs_centralized","bbox_format":"yxyx"\`。
+5. **英文写作密度标杆（风格与颗粒度参考）**：
+   - \`summary.caption\`：\`Clean cel-shaded anime illustration with crisp dark ink lines, warm amber key light from the viewer's upper right, and cool slate-blue shadows. Framed from mid-thigh up, a silver-haired woman in a loosened white blouse leans over a wooden desk while a man stands close behind her in a sunlit office.\`
+   - \`shot.action\`：\`The silver-haired woman leans forward with both palms pressed flat on the desk, torso angled toward the viewer's left, head turned back looking at the viewer; the man stands close behind her, both hands gripping her waist.\`
+   - \`character\` 表情与衣料受光：\`Flushed cheeks with half-closed crimson eyes glistening with bright highlights, knit brows, lips parted in a shallow breath, and faint sweat along her collarbone. Her unbuttoned white cotton shirt hangs open off her shoulders with taut creases across her arms, warm rim light catching her bare skin and hair edges.\`
 
 ---
 
@@ -642,7 +648,40 @@ function rulesMossJson() {
 - \`size\`：原样照抄用户给定的 \`WxH\`（如 \`"832x1216"\`）。
 - \`reply\`：简短汇报画布与项数（例：\`画布 832x1216，2 项\`）。`;
 }
-function rulesBlock() { return pdMoss() ? (mossJson() ? rulesMossJson() : rulesMoss()) : rulesAnima(); }
+function rulesBlock() {
+  if (!pdMoss()) return rulesAnima();
+  if (mossJson()) return (typeof revRunning !== 'undefined' && revRunning) ? rulesMossJsonRev() : rulesMossJson();
+  return rulesMoss();
+}
+/* 反推专用 MOSS 结构化 JSON 系统规则：消除与写词规则的对冲（不写 <draft>、不调检索工具、不强贴角色名 tag），
+   强调各段零重复分工与篇幅上限，保留视觉精度规范（底部裁剪核对、viewer's left/right、露额极简发型、显式衣料位移与受光、bbox 坐标系声明）。 */
+function rulesMossJsonRev() {
+  return `# MOSS-Image Visual Recaptioner (Structured JSON)
+
+You are an image recaptioner for MOSS-Image. Register the attached frame into a concise, single-line JSON prompt and deliver it immediately via the \`finish\` tool. Do not output a \`<draft>\` block, do not call search tools, and do not add commentary.
+
+## Core Rules
+1. **User Request has highest priority**: If the input contains a \`Request:\`, **strictly obey it first** — apply every requested edit, replacement, removal, character/series name, style shift, scope/focus filter (e.g., character, outfit, or camera only), or length/detail adjustment, even where it overrides the default rules below. Keep everything NOT modified or excluded by the Request faithful to the attached image. When no \`Request:\` is provided, reproduce the attached frame faithfully as it is.
+2. **Single-line valid JSON**: \`caption\` must be a single-line JSON string with no line breaks, no code fences, no trailing commas, and no double quotes inside string values (use single quotes ' or omit). Top-level keys are \`summary\`, \`shot\`, \`items\`; include \`"bbox_coord_space":"abs_centralized","bbox_format":"yxyx"\` at the top level only when any item includes \`bbox\`.
+3. **Concise & zero duplication across fields**: State each visual fact **once** in its owning field; never repeat lighting, shadows, skin sheen, poses, props, or crop boundaries across \`summary\`, \`shot\`, and \`items\`. Keep wording tight and high-signal (~160-260 words total for a typical 1-2 person scene unless the user Request asks for more or less detail).
+4. **Positive visual wording only**: Avoid negation and exclusion phrasing (\`no / not / never / without / rather than / instead of\`) and never write \`out of frame\`, \`hidden\`, \`not visible\`, or \`cropped out\`. Describe only what IS visible (or requested) positively (e.g., \`bare forehead\`, \`bare skin\`, \`framed from mid-thigh up\`, \`seen from behind showing her back and shoulders\`).
+5. **Viewer perspective**: State all left/right placements, hair accessories, asymmetry, poses, and gaze directions using \`viewer's left / right\` (or \`left / right side of the frame\`), never the character's own left/right.
+6. **Visible facts only (unless requested); no tags or watermarks**: Never output quality words (\`masterpiece\`, \`best quality\`, \`8k\`, \`score_9\`), artist names, SD weights \`(x:1.2)\`, \`BREAK\`, or underscore tags. Exclude watermarks, signatures, borders, and screenshot UI from every field. Unless explicitly specified in the user Request, do not invent names, brands, ages, or places not shown.
+
+## JSON Structure & Non-Overlapping Field Roles
+- \`summary\`: \`meta\` (1-3 lowercase English categories), \`canvas\` (\`"single"\` or \`"split"\`), \`caption\` (**1-2 concise sentences**): rendering style, color temperature, shadow hue, key light direction/quality, high-level subjects & interaction, explicit bottom crop boundary, and setting. Do not list fine clothing, hair strands, or per-item lighting here.
+- \`shot\` (**camera, layout & choreography only**; omit art style, lighting/palette, clothing, and skin/surface textures):
+  - \`camera\` (**1 short phrase**): check which body landmark sits at the exact bottom edge (chin, chest, waist, hips, mid-thigh, knees, ankles, or feet) first; state \`[shot size], [explicit bottom crop boundary], [angle/pitch or POV], [camera height], [distance]\`.
+  - \`composition\` (**1 short sentence**): subject scale, placement, foreground/background layering, and negative space.
+  - \`action\` (**1 concise clause per person**, separated by \`; \`, consistent English identifier): frame side & pose/support, facing, visible hand actions (<=2), exact contacting body parts, and single gaze target.
+- \`items\` (<=6 items, ordered \`character\` -> \`object\`/\`text\` -> \`photo_background\`):
+  - \`character\` (one per visible person unless excluded/changed by the user Request, reusing \`shot.action\`'s identifier; do not repeat camera, composition, or global room lighting):
+    - **Main subject (2-4 concise sentences)**: (1) build, skin tone/surface state; (2) hair in **1 short sentence** (\`[length/texture/color/flow] + [hairstyle/parting] + [accessories with viewer's left/right]\`; for bare forehead or parted hair without bangs write \`center-parted with a bare forehead\` / \`side-parted with a bare forehead\` and omit \`bangs\`, \`front hair\`, \`wispy\`); (3) visible face & expression in **1 short sentence** (eye color/highlights, brows, gaze matching \`shot.action\`, mouth, physical cue; skip if turned away/cropped); (4) visible clothing/materials/explicit exposed anatomy/displaced fabric resting position and contact marks in **1-2 concise sentences**.
+    - **Partially visible / minor / POV-foreground character (1 concise sentence)**: describe only their visible body parts, skin/clothing state, and contact/placement; never restate the partner's pose or room lighting.
+  - \`object\` / \`text\` (**1 concise sentence** each): key visible props with shape, material, and position. For visible in-image text (excluding watermarks), preserve \`"text"\` verbatim without translating or normalizing, and describe carrier and layout (line breaks, order, position, alignment, size hierarchy, font/style, color, spacing) concisely in \`"caption"\`.
+  - \`photo_background\` (always last unless excluded by the user Request, no \`bbox\`; **1-2 concise sentences**): setting elements, foreground/background depth, DOF/bokeh, and ambient light sources/shadows not already stated in \`summary\`.
+- \`bbox\`: Omit for single-subject or standard compositions. Include integer \`[y0, x0, y1, x1]\` (origin at canvas center, \`y0<y1\`, \`x0<x1\`) only for multi-subject layouts or strongly positioned text/objects, paired with top-level \`"bbox_coord_space":"abs_centralized","bbox_format":"yxyx"\`.`;
+}
 
 /* ---- 上下文：多条目 + 预设（做法对齐酒馆「智绘姬」插件的上下文预设）
    条目结构：{ id, name, role:system|user|assistant, content, enabled,

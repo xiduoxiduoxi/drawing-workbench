@@ -365,7 +365,9 @@ function backfillMeta(m) {
   if (!m) return false;
   /* 两个流派各存一份：MOSS 的正文就是整段，tag 流才走手改覆盖 */
   ST.caption = String(m.pos || '');
-  if (!pdMoss()) ST.override = m.pos || '';
+  ST.override = pdMoss() ? '' : (m.pos || '');
+  ST.handEdited = false;
+  ST.reqLinked = false;
   ST.neg = splitTags(m.neg || '').filter(x => splitTags(cfg.fixed.neg).indexOf(x) < 0);
   if (m.seed) cfg.seed = m.seed;
   if (m.steps) { cfg.params.steps = m.steps; $('#steps').value = m.steps; }
@@ -944,7 +946,8 @@ function logAiRun(o) {
       : String(o.errMsg).slice(0, 70),
     dur: o.took,
     meta: [
-      { k: '模型', v: cfg.ai.model || '-' },
+      { k: '模型', v: (typeof aiCfg === 'function' ? aiCfg().model : cfg.ai.model) || '-' },
+      { k: '破甲', v: (typeof engMeowOn === 'function' && engMeowOn()) ? '小猫之神' : ((typeof engGenesisCorridorOn === 'function' && engGenesisCorridorOn()) ? '创世回廊' : '常规') },
       { k: '轮数', v: String(o.rounds || 1) },
       { k: 'token', v: ST.usage || '-' },
       { k: '上下文', v: ctxActive() ? `${ctxDefOn() ? ctxPosLabel() : '无默认提示词'} / ${ctxText().length} 字` : '关' }

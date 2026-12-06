@@ -308,23 +308,40 @@ let aiBusy = false;
 let lastPromptOk = false;
 async function genPrompt(isFollow) {
   lastPromptOk = false;
-  if (aiBusy) return;
+  if (aiBusy) {
+    toast('提示词正在生成中，先等这轮跑完或点「中断」');
+    return;
+  }
   const req = $('#req').value.trim();
   const follow = $('#follow').value.trim();
-  /* MOSS 流派只要有角色锁定或已选标签，底稿就能自己拼，需求可以留空 */
-  const canDraft = pdMoss() && !isFollow && !!(charLockList().length || ST.pos.length);
-  if (!req && !(isFollow && follow) && !canDraft) {
-    toast('先写需求，或锁定角色 / 选几个标签，让底稿有东西可拼');
-    $('#req').focus(); return;
+  if (isFollow) {
+    if (!follow) {
+      toast('先输入要修改的内容');
+      $('#follow').focus(); return;
+    }
+    const hasCur = pdMoss()
+      ? !!String(ST.override || ST.caption || '').trim()
+      : !!(String(ST.override || '').trim() || ST.pos.length || ST.texts.length);
+    if (!hasCur) {
+      toast('还没有当前提示词，先点「生成提示词」');
+      return;
+    }
+  } else {
+    /* MOSS 流派只要有角色锁定或已选标签，底稿就能自己拼，需求可以留空 */
+    const canDraft = pdMoss() && !!(charLockList().length || ST.pos.length);
+    if (!req && !canDraft) {
+      toast('先写需求，或锁定角色 / 选几个标签，让底稿有东西可拼');
+      $('#req').focus(); return;
+    }
+    if (ST.override) {
+      ST.prevShot = composeShot();
+      if (!confirm('右边有手改过的提示词，重新生成会覆盖它。继续？')) return;
+    }
   }
-  if (ST.override && !isFollow) {
-    ST.prevShot = composeShot();
-    if (!confirm('右边有手改过的提示词，重新生成会覆盖它。继续？')) return;
-  }
-  /* 这一轮的「需求」原样记下来：追问成功后要按它算出新需求（合并【修改】），
+  /* 这一轮的「需求」原样记下来：追问成功后若当前正文与左栏需求关联，则按它算出新需求（合并【修改】），
      失败 / 中断则一个字都不动 —— 只有真的交了稿才算数 */
   const reqBefore = req;
-  const reqNext = (isFollow && follow) ? mergeFollowIntoReq(req, follow) : req;
+  const reqNext = (isFollow && follow && ST.reqLinked) ? mergeFollowIntoReq(req, follow) : req;
   reqUndo = null;
   aiBusy = true;
   /* 这一轮选词的工牌：中断、自动重试、过程显示都挂在它上面（定义见 AI_TIMEOUT_MS 下面那段） */
@@ -333,8 +350,12 @@ async function genPrompt(isFollow) {
   aiLiveReset();          /* 上一轮的流式残留不能带进这一轮 */
   const tStart = Date.now();
   const btn = $('#btnGenPrompt');
+  const btnF = $('#btnFollow'), btnFB = $('#btnFollowBoth');
   const old = btn.textContent;
   const oldTitle = btn.title;
+  const oldF = btnF ? btnF.textContent : '';
+  if (btnF) { btnF.disabled = true; if (isFollow) btnF.textContent = '追问中…'; }
+  if (btnFB) btnFB.disabled = true;
   /* 忙的时候这颗按钮不置灰：它就是「中断」键（出图那颗也这么处理）。
      两行字：上一行「在干什么 · 第几轮」，下一行「这一口还剩多久 · ✕ 中断」；
      左栏 #leftMsg 记明细——已等多久、发了几口、自动重试几次、为什么卡着。 */
@@ -367,7 +388,9 @@ async function genPrompt(isFollow) {
     : '';
   try {
     const userText = buildUserText(req, follow, isFollow);
-    let res = await chatWithTools([{ role: 'user', content: userText }], req);
+    const runLabel = isFollow ? ('追问：' + follow) : req;
+    const chatOpt = isFollow ? { noReplay: true } : undefined;
+    let res = await chatWithTools([{ role: 'user', content: userText }], runLabel, chatOpt);
 
     if (pdMoss()) {
       const rawOf = s => String(s || '').replace(/\s+/g, ' ').trim().slice(0, 120);
@@ -396,8 +419,8 @@ async function genPrompt(isFollow) {
             : rawOf(c);
         return s ? '：' + esc(s) : '';
       };
-      /* 空稿 / 语言不对 / 照抄底稿 → 重写一次；追问改稿以用户的话为准，不重试 */
-      if (bad && !isFollow) {
+      /* 空稿 / 语言不对 / 结构缺件 / 照抄底稿 → 重写一次（追问时 draftIn 为空，不会误判照抄底稿） */
+      if (bad) {
         const L = mossLang() === 'en' ? '英文' : '中文';
         aiSay('重写一遍', esc(bad));
         let again = null, againErr = '';
@@ -406,7 +429,7 @@ async function genPrompt(isFollow) {
             + '\n\n【上一次交稿不合格：' + bad + '】重交一次：'
             + (mossJson()
               ? '只交单行合法 JSON（summary.caption 与各 item 的 caption 用' + L + '句子，items 照规矩写；shot 的 camera / composition / action 三个键必须齐全），整段 JSON 放进 finish 的 caption 参数里、caption 不得留空；不要代码块、不要解释、不要缩进换行。'
-              : '只交完整的' + L + '连贯段落，不得把底稿原样贴回，不得写成清单。') }], req);
+              : '只交完整的' + L + '连贯段落，不得把底稿原样贴回，不得写成清单。') }], runLabel, chatOpt);
         } catch (err) {
           if ((err && err.name === 'UserAbort') || aiKilled()) { setLeftMsg('已中断 · 已等 ' + mmss((Date.now() - tStart) / 1000), 'info'); return; }
           againErr = String((err && err.message) || err || '未知错误');
@@ -430,15 +453,21 @@ async function genPrompt(isFollow) {
       if (!ST.neg.length) ST.neg = uniqJoin((dm.negative || []).map(x => normTag(x)));
       const sized = applyAiSize(dm.size) ? ` · 画布 ${currentSize().w}×${currentSize().h}` : '';
       const cutM = dm.__cut ? ` · 反截断：${dm.__cut}` : '';
-      /* 追问成功：把这句话并进「需求」（需求 = 当前结果对应的描述），再留一条历史 */
-      applyReqFollow(reqBefore, reqNext, isFollow ? follow : '');
+      /* 追问成功且当前正文与左栏需求关联：把这句话并进「需求」，再留一条历史 */
+      if (isFollow) {
+        if (ST.reqLinked) applyReqFollow(reqBefore, reqNext, follow);
+      } else {
+        ST.reqLinked = true;
+      }
       reqHisAdd({
-        kind: isFollow ? 'follow' : 'new', req: $('#req').value.trim(), prev: reqBefore,
+        kind: isFollow ? 'follow' : 'new',
+        req: (!isFollow || ST.reqLinked) ? $('#req').value.trim() : '',
+        prev: (isFollow && ST.reqLinked) ? reqBefore : '',
         follow: isFollow ? follow : '', out: `已写 ${cap.length} 字正文`, res: cap,
         lock: cfg.charLock, dialect: 'moss'
       });
       setLeftMsg(`完成：${cap.length} 字正文 · ${ST.neg.length} 负向${sized}${cutM}${capNote ? ' · ' + esc(capNote) : ''}${reqNoteHtml()}`, 'ok');
-      $('#follow').value = '';
+      if (isFollow) $('#follow').value = '';
       renderMoss(); renderChips(); renderFinal(); saveWork();
       lastPromptOk = true;
       toast('写词完成');
@@ -455,17 +484,23 @@ async function genPrompt(isFollow) {
     ST.neg = uniqJoin((d.negative || []).map(x => normTag(x)));
     ST.texts = (d.text_prompts || []).map(x => ({ en: String(x.en || '').replace(/[,，]/g, ' ').trim(), zh: String(x.zh || '') })).filter(x => x.en);
     ST.reply = String(d.reply || '');
-    ST.override = ''; ST.handEdited = false;
-    /* 追问成功：把这句话并进「需求」（需求 = 当前结果对应的描述），再留一条历史 */
-    applyReqFollow(reqBefore, reqNext, isFollow ? follow : '');
+    ST.override = ''; ST.handEdited = false; ST.reqLinked = false;
+    /* 追问成功且当前正文与左栏需求关联：把这句话并进「需求」，再留一条历史 */
+    if (isFollow) {
+      if (ST.reqLinked) applyReqFollow(reqBefore, reqNext, follow);
+    } else {
+      ST.reqLinked = true;
+    }
     reqHisAdd({
-      kind: isFollow ? 'follow' : 'new', req: $('#req').value.trim(), prev: reqBefore,
+      kind: isFollow ? 'follow' : 'new',
+      req: (!isFollow || ST.reqLinked) ? $('#req').value.trim() : '',
+      prev: (isFollow && ST.reqLinked) ? reqBefore : '',
       follow: isFollow ? follow : '',
       out: `已选 ${ST.pos.length} 个正向 · ${ST.neg.length} 个负面`,
       res: ST.pos.join(', '), lock: cfg.charLock, dialect: 'anima'
     });
     setLeftMsg(`完成：${ST.pos.length} 正向 · ${ST.neg.length} 负面 · ${ST.texts.length} 补充${cut}${reqNoteHtml()}`, 'ok');
-    $('#follow').value = '';
+    if (isFollow) $('#follow').value = '';
     renderChips(); renderFinal();
     lastPromptOk = true;
     toast('选词完成');
@@ -487,6 +522,8 @@ async function genPrompt(isFollow) {
     /* 必须删属性而不是置空串：data-abort="" 照样命中 CSS 的 [data-abort]，字会一直小一号 */
     btn.removeAttribute('data-abort');
     btn.disabled = false; btn.textContent = old; btn.title = oldTitle;
+    if (btnF) { btnF.disabled = false; btnF.textContent = oldF; }
+    if (btnFB) btnFB.disabled = false;
   }
 }
 
@@ -561,48 +598,57 @@ function revLoadFile(file) {
    先 schema 后 Rules 的顺序、caption 的三条（只写可见信息 / 可见文字原样 / 排版七项）、
    「水印不进正文」全部保留；官方的 watermark / borders 两栏工作台没有对应字段，
    合并成一句「不算画面内容」。输出容器仍换成本地 finish（三流派各交各的字段）。 */
+/* 目标生图画布：提前用 sizeSnapRatio 折算，让多主体反推时的 bbox 坐标系与实际生图画布 1:1 对齐 */
+function revTargetSize() {
+  if (!(revImg.w > 0 && revImg.h > 0)) return { w: 0, h: 0 };
+  const r = sizeSnapRatio(revImg.w, revImg.h);
+  return { w: r.w, h: r.h };
+}
 function revUserText(q) {
   const ask = String(q || '').trim();
   const o = [];
   o.push('You are an image recaptioner. The attached image is the frame to register.');
-  o.push('Return the prompt that reproduces this frame as it is, not a different picture drawn from the request.');
-  if (ask) o.push('Request: ' + ask);
+  if (ask) {
+    o.push('HIGHEST PRIORITY — Follow the user Request below strictly: apply any requested edits, substitutions, removals, character names, style changes, focus/scope limits, or detail/length preferences, overriding default rules where they conflict. Keep everything NOT modified or excluded by the Request faithful to the attached image.');
+    o.push('Request: ' + ask);
+  } else {
+    o.push('Return the prompt that faithfully reproduces this frame as it is.');
+  }
   if (pdMoss()) {
     if (mossJson()) {
+      const ts = revTargetSize();
+      const targetDim = (ts.w && ts.h) ? (ts.w + 'x' + ts.h) : (revImg.w + 'x' + revImg.h);
       o.push('');
-      o.push('Return exactly one finish tool call. Its caption field is a single-line JSON object:');
-      o.push('{"summary":{"meta":["anime illustration"],"canvas":"single","caption":"art style, color palette, key light, and overall scene"},'
-        + '"shot":{"camera":"shot size + explicit crop boundary + angle + camera height","composition":"subject scale and placement",'
-        + '"action":"per character: pose / facing / both hands / gaze, separated by ;"},'
-        + '"items":[{"label":"character","caption":"description"},{"label":"photo_background","caption":"depth and background"}]}');
-      o.push('label is one of character / object / text / photo_background. Every person in frame gets a character item;'
+      o.push('Return exactly one finish tool call. Its caption field is a concise single-line JSON object (no field duplication, ~160-260 words total unless the Request specifies otherwise):');
+      o.push('{"summary":{"meta":["anime illustration"],"canvas":"single","caption":"1-2 sentences: style, palette/shadow hue, key light, core subjects/state, explicit bottom crop, setting"},'
+        + '"shot":{"camera":"1 short phrase: shot size, explicit bottom crop, angle/pitch, height, distance","composition":"1 short sentence: scale, placement, layering, negative space",'
+        + '"action":"1 concise clause per person (; separated): frame side, pose/support, facing, visible hands, exact contact, gaze"},'
+        + '"items":[{"label":"character","caption":"main subject 2-4 concise sentences (build/skin, 1-sentence hair, visible expression, visible clothing/exposed anatomy/fabric landing); partially visible character 1 concise sentence"},{"label":"photo_background","caption":"1-2 concise sentences: setting depth, DOF/bokeh, ambient light/shadows"}]}');
+      o.push('label is one of character / object / text / photo_background. Every visible person gets a character item (unless excluded by the Request) using the same identifier as shot.action;'
         + ' use a text item only for words that are part of the picture.');
-      o.push('Omit bbox for single-subject or standard compositions. Include bbox ([y0,x0,y1,x1] with canvas center as origin, computed on the attached '
-        + revImg.w + 'x' + revImg.h + ' frame) only for multi-subject layouts or strongly positioned text/objects; when any bbox is written, put the same canvas in finish\'s size field.');
+      o.push('Omit bbox for single-subject or standard compositions. Include bbox ([y0,x0,y1,x1] with canvas center as origin, computed on the target '
+        + targetDim + ' canvas matching the attached ' + revImg.w + 'x' + revImg.h
+        + ' aspect ratio) only for multi-subject layouts or strongly positioned text/objects; when any bbox is written, also include top-level "bbox_coord_space":"abs_centralized","bbox_format":"yxyx" and put "'
+        + targetDim + '" in finish\'s size field.');
     } else {
       o.push('');
       o.push('Return exactly one finish tool call. Its caption field is the positive prompt:'
-        + ' one continuous paragraph of English prose that opens with the artistic style.');
+        + ' one continuous paragraph of concise English prose that opens with the artistic style.');
     }
     o.push('');
     o.push('Rules:');
-    o.push('- Describe the composition, key subjects, actions, setting, colors, lighting, and artistic style in detail.'
-      + ' Specify the rendering style (e.g., cel-shaded anime, painterly, watercolor, or photograph), overall color temperature, key light direction, and how light falls on skin, hair, and fabric.'
-      + ' Include only information visible in the image.');
-    o.push('- Use positive visual wording throughout; avoid negative or exclusion phrasing (no, not, never, without, rather than) that can trigger unwanted elements during image generation.');
-    o.push('- Describe text layout as much as possible: line breaks, ordering, relative position, alignment,'
-      + ' size hierarchy, font/style, color, spacing, and how text blocks are arranged.');
-    o.push('- Preserve visible text exactly, excluding watermarks. Do not translate, paraphrase, romanize,'
-      + ' or normalize image text.');
-    o.push('- State the exact framing crop boundary (e.g., framed from mid-thigh up, cropped at the waist, or full body with shoes visible),'
-      + ' subject scale, and the relative position of people and objects in words.');
-    o.push('- Anything hidden, covered, cropped out, or outside the frame is not written and not filled in.'
-      + ' Do not infer names, brands, ages, or places that the image does not show.');
-    o.push('- Watermarks, signatures, borders, and screenshot UI are not image content: keep them out of every field'
-      + ' and do not turn them into tags. Visible outer margins may take one short closing clause.');
-    o.push('- Write the detailed description only; do not also produce a one-paragraph and a one-sentence summary.');
-    o.push('- Do not output a <draft> planning block and do not call local search tools; describe only what is directly visible in the image and call finish immediately.');
-    o.push('- Do not explain, do not comment on this task, and do not wrap the result in a code block.');
+    o.push('- Keep it concise and non-redundant: state each visual fact once in its owning field; never repeat lighting, shadows, skin sheen, poses, or crop boundaries across fields (unless the Request asks for extra detail).');
+    o.push('- Use positive visual wording only (avoid no, not, never, without, rather than, instead of; never write "out of frame", "hidden", "not visible", or "cropped out").'
+      + ' Check which body landmark touches the exact bottom edge before naming the shot size.');
+    o.push('- Use viewer\'s left / viewer\'s right for all left/right placements, accessories, asymmetry, poses, and gaze.');
+    o.push('- Keep hair to 1 short sentence; for a bare forehead or parted hair without bangs write "center-parted with a bare forehead" or "side-parted with a bare forehead" and omit "bangs", "front hair", and "wispy".');
+    o.push('- For lifted/partially removed clothing or nudity, state visible anatomy and exact fabric resting position directly in positive terms.');
+    o.push('- Preserve visible in-image text verbatim (no translating or normalizing) and note its layout concisely; exclude watermarks, signatures, borders, and screenshot UI from every field.');
+    o.push('- Unless overridden by the Request, include only directly visible facts and do not invent names, brands, ages, or places. Do not output a <draft> block, do not call local search tools, and do not wrap in a code block.');
+    if (ask) {
+      o.push('');
+      o.push('Reminder — strictly fulfill this User Request with highest priority: ' + ask);
+    }
     return o.join('\n');
   }
   o.push('');
@@ -613,11 +659,15 @@ function revUserText(q) {
     + ' style, subject scale. When the picture contains words, quote them exactly in en and describe the layout there.');
   o.push('');
   o.push('Rules:');
-  o.push('- Anything hidden, covered, cropped out, or outside the frame is not written and not filled in.');
+  o.push('- Unless overridden by the Request, anything hidden, covered, cropped out, or outside the frame is not written and not filled in.');
   o.push('- Preserve visible text exactly. Do not translate, paraphrase, romanize, or normalize image text.');
   o.push('- Watermarks, signatures, borders, and screenshot UI are not image content: keep them out of every field'
     + ' and do not turn them into tags.');
   o.push('- Do not explain, do not comment on this task, and do not wrap the result in a code block.');
+  if (ask) {
+    o.push('');
+    o.push('Reminder — strictly fulfill this User Request with highest priority: ' + ask);
+  }
   return o.join('\n');
 }
 /* 交稿数据 → 面板里那段 JSON（两种流派各按自己的交稿结构出） */
@@ -680,6 +730,7 @@ function revOverrideOf() {
     ov.mix = aiMixNorm(ep.mix);
     ov.fill = aiFillNorm(ep.fill);
     ov.meow = meowNorm(ep.meow);
+    ov.genesis = genesisNorm(ep.genesis);
     any = true;
   }
   return any ? ov : null;
@@ -754,7 +805,9 @@ async function revGo() {
       { type: 'text', text: revUserText(q) },
       { type: 'image_url', image_url: { url: revImg.url, detail: 'high' } }
     ];
-    const res = await chatWithTools([{ role: 'user', content }], q || '图片反推', { noReplay: true });
+    /* MOSS 反推只挂 finish 工具，避免把 4 个检索工具与 96 族模板清单塞进请求和「禁调检索工具」打架 */
+    const revTools = pdMoss() ? [finishToolMoss()] : undefined;
+    const res = await chatWithTools([{ role: 'user', content }], q || '图片反推', { noReplay: true, tools: revTools });
     if (res.type !== 'finish') {
       /* 没走交稿：正文原样给你看（可能就是一坨 JSON），不加前缀、不改写。
          2026-11-22：这坨 JSON 歪了也先修一遍再摆出来，能看懂就别让人自己拆 */
@@ -776,7 +829,7 @@ async function revGo() {
       if (cap !== d.caption) d.caption = cap;   /* revJsonOf 读同一份：面板里看到的是修好的结构 */
       ST.caption = cap; ST.pos = []; ST.texts = [];
       ST.reply = String(d.reply || '');
-      ST.override = ''; ST.handEdited = false;
+      ST.override = ''; ST.handEdited = false; ST.reqLinked = false;
       ST.neg = mossNegList('full');
       if (!ST.neg.length) ST.neg = uniqJoin((d.negative || []).map(x => normTag(x)));
       const sized = revApplySize(d.size) ? ` · 画布 ${currentSize().w}×${currentSize().h}` : '';
@@ -794,7 +847,7 @@ async function revGo() {
       en: String(x.en || '').replace(/[,，]/g, ' ').trim(), zh: String(x.zh || '')
     })).filter(x => x.en);
     ST.reply = String(d.reply || '');
-    ST.override = ''; ST.handEdited = false;
+    ST.override = ''; ST.handEdited = false; ST.reqLinked = false;
     const sized = revApplySize(d.size) ? ` · 画布 ${currentSize().w}×${currentSize().h}` : '';
     renderChips(); renderFinal(); saveWork();
     revShowJson(revJsonOf(d));

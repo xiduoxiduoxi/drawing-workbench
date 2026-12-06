@@ -1231,3 +1231,182 @@ function collectImages(outputs) {
   return out;
 }
 function fmtSec(ms) { return ms >= 1000 ? (ms / 1000).toFixed(1) + 's' : Math.round(ms) + 'ms'; }
+
+/* ---- 单张出图原语（连续漫画流水线复用）：独立跑完一张，不清空主工作台出图区，
+   照常复用连接检查、模型/CLIP/VAE 体检、内置/自定义工作流、自动保存、本次历史与日志 ---- */
+function comfyAbortCurrent() {
+  genAbort = true;
+  if (genCtl) { try { genCtl.abort(); } catch (e) { } }
+  comfyInterrupt(curPid);
+}
+async function comfyRunOne(item, hooks) {
+  if (genBusy) throw new Error('ComfyUI 正在出图，请等待当前任务完成或先中断');
+  const h = hooks || {};
+  const isAborted = () => genAbort || (typeof h.isAborted === 'function' && h.isAborted());
+  const say = (text, prog) => { if (typeof h.onStatus === 'function') h.onStatus(text, prog); };
+  const pos = String((item && item.pos) || '').trim();
+  if (!pos) throw new Error('提示词为空');
+  const neg = String((item && item.neg != null) ? item.neg : composeNeg(true));
+  const lbl = String((item && item.label) || '');
+  const reqNow = String((item && item.req) || '');
+  const lockNow = String((item && item.lock) || '');
+  const sz = currentSize();
+  genBusy = true;
+  genAbort = false;
+  curPid = null;
+  ++genToken;
+  let lastShot = null;
+  try {
+    if (isAborted()) throw abortErr();
+    if (!comfy.ok && !(await comfyPing(true))) {
+      throw new Error('ComfyUI 未连接。启动时加 --enable-cors-header=*（本机可用 ComfyUI-cors-enabled.bat），再点右上角状态重试');
+    }
+    if (!cfg.comfy.sel) {
+      const ok = await loadComfyMeta();
+      if (!ok) throw new Error('读不到模型列表');
+    }
+    const mPre = selMode();
+    if (mPre.mode === 'ckpt') {
+      const spPre = ckptSplit(mPre.name);
+      if ((spPre.clip && !cfg.comfy.clip) || (spPre.vae && !cfg.comfy.vae)) await resolveClipVae(mPre.name);
+    }
+    let ckptRetried = false;
+    for (;;) {
+      if (isAborted()) throw abortErr();
+      say('提交任务…', 8);
+      const seed = (item && item.seed != null) ? item.seed
+        : ((cfg.seedLock && cfg.seed) ? cfg.seed : Math.floor(Math.random() * 1e15));
+      cfg.seed = seed;
+      refreshSeedUI();
+      const o = {
+        pos, neg, seed,
+        steps: +cfg.params.steps || 28,
+        cfg: +cfg.params.cfg || 7,
+        sampler: cfg.comfy.sampler,
+        scheduler: cfg.comfy.scheduler,
+        w: sz.w, h: sz.h, batch: 1
+      };
+      let wf = parseCustomWorkflow();
+      if (!wf) wf = defWorkflow(pos, neg, seed, 1);
+      else wf = injectWorkflow(wf, o);
+      const wfLoras = shotLoras(wf);
+      lastShot = { pos, neg, seed, o, sz, wf, lbl, loras: wfLoras };
+
+      const leftPh = await applyPlaceholders(wf, o);
+      if (leftPh.length) throw new Error(fmtLeftPh(leftPh));
+      const pf = await preflightWorkflow(wf);
+      if (pf.issues.length) throw new Error(fmtIssues(pf.issues));
+
+      const r = await comfyFetchTracked('/prompt', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ prompt: wf, client_id: 'wbv2-cm-' + Date.now() })
+      }, 30000);
+      const d = await r.json().catch(() => ({}));
+      if (!r.ok || d.error) {
+        const lines = [];
+        const add = t => {
+          const s = String(t === undefined || t === null ? '' : t).trim();
+          if (s && !lines.some(x => x === s || x.indexOf(s) >= 0)) lines.push(s);
+        };
+        add((d.error && (d.error.message || d.error.type)) || ('HTTP ' + r.status));
+        if (d.node_errors) {
+          const k = Object.keys(d.node_errors)[0];
+          const ne = d.node_errors[k] || {};
+          const e0 = (ne.errors || [])[0] || {};
+          add(e0.message); add(e0.details);
+        }
+        throw new Error(lines.join('\n'));
+      }
+      const pid = d.prompt_id;
+      if (!pid) throw new Error('没拿到任务号');
+      curPid = pid;
+      if (isAborted()) throw abortErr();
+      const t0 = Date.now();
+      say('排队/生成中…', 15);
+      let urls = [];
+      let retryThis = false;
+      while (Date.now() - t0 < 10 * 60 * 1000) {
+        if (isAborted()) throw abortErr();
+        await sleep(1000);
+        if (isAborted()) throw abortErr();
+        const secs = Math.round((Date.now() - t0) / 1000);
+        say(`生成中 ${secs}s`, Math.min(92, 18 + secs * 4));
+        let hist;
+        try { const hr = await comfyFetchTracked('/history/' + pid, {}, 12000); hist = await hr.json(); }
+        catch (e) { if (isAborted()) throw abortErr(); continue; }
+        if (isAborted()) throw abortErr();
+        const job = hist && hist[pid];
+        if (!job) continue;
+        if (job.status && job.status.status_str === 'error') {
+          const msgs = (job.status.messages || []).filter(m => m[0] === 'execution_error');
+          const e0 = msgs.length ? msgs[msgs.length - 1][1] : {};
+          const m = e0.exception_message || 'ComfyUI 执行报错';
+          const noCV = /clip input is invalid|vae input is invalid/i.test(m)
+            || /clip(?: input)? is (?:None|invalid)/i.test(m);
+          if (noCV) {
+            const mc = selMode();
+            if (!ckptRetried && !cfg.comfy.workflow && mc.mode === 'ckpt' && mc.name) {
+              ckptRetried = true;
+              const cur = Object.assign({ keys: 0, prefix: '' }, ckptInfo(mc.name) || {});
+              cur.clip = false; cur.vae = false;
+              comfy.ckptInfo[mc.name] = cur;
+              await resolveClipVae(mc.name);
+              saveCfg();
+              retryThis = true;
+              break;
+            }
+          }
+          throw new Error(m);
+        }
+        urls = collectImages(job.outputs);
+        if (urls.length || (job.status && job.status.completed)) break;
+      }
+      if (retryThis) continue;
+      if (!urls.length) throw new Error('等太久没出图，去 ComfyUI 队列看看');
+      const took = Date.now() - t0;
+      const saved = await autoSaveImages(urls);
+      const isRemote = comfyIsRemote(comfyRawUrl());
+      const fullUrls = urls.map((u, k) => shotImgUrl(u, saved[k] || '', isRemote));
+      const meta = {
+        pos, neg, seed, w: sz.w, h: sz.h, steps: o.steps, cfg: o.cfg,
+        loras: wfLoras, base: cfg.comfy.sel,
+        req: reqNow, lock: lockNow, took, saved, label: lbl
+      };
+      pushHistory(urls, meta);
+      try {
+        logImg({
+          title: `漫画出图${lbl ? ' · ' + lbl : ''} · ${sz.w}×${sz.h}`,
+          pos, neg, seed, w: sz.w, h: sz.h, steps: o.steps, cfg: o.cfg, took,
+          params: shotParamsText(),
+          wf: JSON.stringify(wf, null, 2),
+          saved: saved.filter(Boolean)[0] || '',
+          result: urls.map((u, k) => `${comfyRawUrl()}${u}` + (saved[k] ? `\n已保存：${saved[k]}` : '')).join('\n')
+        });
+      } catch (e) { }
+      say(`完成 · ${fmtSec(took)}`, 100);
+      return { urls, saved, fullUrls, seed, took, w: sz.w, h: sz.h, meta };
+    }
+  } catch (e) {
+    if (isAborted() || (e && e.name === 'UserAbort')) {
+      comfyInterrupt(curPid);
+      throw abortErr();
+    }
+    try {
+      const s = lastShot || { pos, neg, seed: cfg.seed, o: { steps: cfg.params.steps, cfg: cfg.params.cfg }, sz, wf: null };
+      logImg({
+        title: `漫画出图失败${lbl ? ' · ' + lbl : ''}`,
+        err: String((e && e.message) || e || '未知错误'),
+        pos: s.pos, neg: s.neg, seed: s.seed, w: s.sz.w, h: s.sz.h,
+        steps: s.o.steps, cfg: s.o.cfg, took: 0,
+        params: shotParamsText(),
+        wf: s.wf ? JSON.stringify(s.wf, null, 2) : '（还没走到提交工作流这一步）'
+      });
+    } catch (e2) { }
+    throw e;
+  } finally {
+    genBusy = false;
+    genAbort = false;
+    curPid = null;
+    genCtl = null;
+  }
+}
