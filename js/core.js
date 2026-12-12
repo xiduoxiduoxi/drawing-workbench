@@ -167,6 +167,7 @@ const DEF = {
   save: { on: true, dir: '~/Pictures/AI绘图', sub: true },
   charLock: '',
   charLockH: 0,       /* 锁定框被拖高后的高度（px），0 = 用 CSS 默认 */
+  charLora: { name: '', w: 1, off: false }, /* 角色 LoRA（全局单选，不跟生图预设走，对所有预设生效） */
   charMode: 'lock',   /* 角色库点卡片的默认去向：lock=写锁定框（出图必带） / pos=加正向标签 */
   charFill: 'full',   /* 角色库填入内容：trig=仅 trigger / full=trigger + tag */
   charFilter: true,   /* full 模式下只取外观（滤掉服装/道具/武器），去掉就是连衣服一起填 */

@@ -26,7 +26,7 @@
       <button data-view="cfx">ComfyUI 生图配置</button>
     </nav>
     <div class="topbar-right">
-      <button class="top-entry" id="btnComicView" data-view="comic">连续漫画</button>
+      <button class="top-entry" id="btnComicView" data-view="comic">剧情连图</button>
       <span class="wrap-comfy">
         <button class="status" id="comfyStatus" title="点一下：手动连接 / 诊断"><span class="dot"></span><span>ComfyUI 未连接</span></button>
         <div class="comfy-pop" id="comfyPop">
@@ -83,6 +83,23 @@
           <label class="fld">CLIP
             <select id="clip"></select>
           </label>
+        </div>
+        <div class="char-lora-box" id="charLoraBox">
+          <div class="char-lora-bar">
+            <span class="size-lab">角色 LoRA</span>
+            <span class="sp" style="margin-left:auto"></span>
+            <span class="char-lora-wbox" id="charLoraWbox">
+              <button type="button" id="charLoraWMinus" title="−0.05">−</button>
+              <input type="number" id="charLoraW" step="0.05" min="-3" max="3" value="1">
+              <button type="button" id="charLoraWPlus" title="+0.05">＋</button>
+            </span>
+            <button type="button" class="btn mini char-lora-op" id="charLoraToggle" title="启用 / 停用">◉</button>
+            <button type="button" class="btn mini char-lora-op del" id="charLoraClear" title="清除">×</button>
+          </div>
+          <div class="lora-combo" id="charLoraCombo">
+            <input type="text" id="charLoraPick" placeholder="搜索选择 LoRA" autocomplete="off" spellcheck="false">
+            <div class="lora-pop" id="charLoraPop"></div>
+          </div>
         </div>
         <div class="size-box">
           <div class="size-bar">
@@ -142,8 +159,8 @@
           <span id="stageInfo">还没开始</span>
           <div class="progress" style="width:130px"><i id="progBar"></i></div>
           <span class="sp" style="margin-left:auto"></span>
-          <button class="btn mini" id="btnSyncPrompt" title="把右边最终提示词读进生图参数">同步提示词</button>
-          <button class="btn mini" id="btnLockSeed" title="锁住 seed，只改 tag 对比效果">🔒 未锁</button>
+          <button class="btn mini" id="btnSyncPrompt" title="检查右栏最终提示词是否就绪（出图时直接读取右栏内容）">同步提示词</button>
+          <button class="btn mini" id="btnLockSeed" title="未锁：点一下锁住当前种子，只改提示词对比效果">🔓 未锁</button>
           <button class="btn mini" id="btnClearImgs">清空</button>
         </div>
         <div class="stage-body">
@@ -212,10 +229,16 @@
         <div class="sec-head"><b>MOSS 正文</b><span class="sp"></span>
           <button class="btn-link" id="btnMossEdit" title="打开编辑器手改正文（点「生成提示词」会自动写好正文与负向）">编辑</button></div>
         <div class="moss-view empty" id="mossView" title="点击编辑"></div>
-        <div class="row" style="margin-top:4px;gap:8px">
-          <span class="hint" id="mossStat" style="font-size:11px;color:var(--faint);flex:0 0 auto">还没有正文</span>
-          <span class="hint" id="mossHint" style="font-size:11px;color:var(--faint);flex:1;min-width:0;line-height:1.5">正文会原样进正向框</span>
+        <div class="moss-meta">
+          <div class="hint" id="mossStat">还没有正文</div>
+          <div class="hint" id="mossHint">压缩为单行 JSON · 负向自动填入下方</div>
         </div>
+        <div class="msg info ai-note" id="aiNote">AI 的说明会显示在这里</div>
+        <div class="rw-bar" id="rwBar">
+          <button type="button" class="btn mini" id="btnRewrite" title="深度审视并重写优化当前提示词">重写优化</button>
+          <button type="button" class="btn mini hidden" id="btnRewriteVer" title="在原稿与重写版之间切换">查看原稿</button>
+        </div>
+        <div class="msg info hidden" id="rwMsg"></div>
         <!-- 流式实时正文：这个块只跟「正文」走，MOSS 下贴在正文块底部，tag 流派下由 placeLive() 挪到出图串下面 -->
         <div class="live hidden" id="secLive">
           <div class="live-head"><b>实时正文</b><span class="sp"></span><span id="liveStat">0 字</span></div>
@@ -234,51 +257,95 @@
         <div id="textList" class="chips scroll" style="flex-direction:column;align-items:stretch;gap:4px"></div>
       </div>
 
-      <div class="sec">
+      <div class="sec" id="secNeg">
         <div class="sec-head"><b>负面标签</b><span class="hint" id="negN">0</span><span class="sp"></span>
-          <button class="btn-link" id="btnAddNeg">＋</button></div>
-        <div class="chips scroll" id="negChips"></div>
+          <button class="btn-link" id="btnCopyNeg" title="复制负面标签">复制</button>
+          <button class="btn-link" id="btnAddNeg" title="从词库选择负面标签">＋</button></div>
+        <textarea id="negText" class="neg-text" rows="5" spellcheck="false" placeholder="还没有负面标签"></textarea>
       </div>
-
-      <div class="msg info" id="aiNote">AI 的说明会显示在这里</div>
     </section>
   </main>
 
-  <!-- ============ 连续漫画工作区 ============ -->
+  <!-- ============ 剧情连图工作区 ============ -->
   <main class="cm-main hidden" id="mainComic">
     <section class="cm-left">
       <div class="sec">
         <div class="sec-head">
-          <b>剧情大纲</b>
+          <b>剧情与阶段规划</b>
         </div>
-        <textarea id="cmOutline" rows="6" placeholder="写故事背景与剧情走向；也可写一句想法点「AI 帮写大纲」"></textarea>
-        <input type="text" id="cmStyle" style="margin-top:8px" placeholder="统一画风 / 场景（选填，例：japanese cel anime, warm sunset）">
+        <input type="text" id="cmName" class="cm-name-inp" placeholder="篇名（存档标题 / 分目录名，留空自动取名）">
+        <textarea id="cmOutline" rows="6" placeholder="写剧情走向、场景与各阶段张数配额（如：开场铺垫2张、半脱挑逗2张、正戏4张）；也可写一句想法点「AI 帮写大纲」"></textarea>
+        <div class="cm-style-row">
+          <select id="cmMaleRule" title="互动对象策略"></select>
+        </div>
         <div class="cm-ol-acts">
           <button class="btn mini" id="btnCmAiOutline">AI 帮写大纲</button>
           <span class="sp"></span>
           <div class="cm-split-ctl">
-            <input type="number" id="cmCount" min="1" max="30" value="6" title="拆分张数">
-            <button class="btn mini primary" id="btnCmAiStory">AI 拆分镜</button>
+            <input type="number" id="cmCount" min="1" max="999" value="6" title="规划张数">
+            <button class="btn mini primary" id="btnCmAiStory">AI 规划分镜</button>
           </div>
         </div>
       </div>
 
       <div class="sec cm-char-sec">
         <div class="sec-head">
-          <b>出场人物</b>
+          <b>角色外观锁定</b>
           <span class="hint" id="cmCharN"></span>
           <span class="sp"></span>
           <button class="btn-link" id="btnCmCharAdd">＋ 添加</button>
           <button class="btn-link" id="btnCmCharLib">角色库</button>
-          <button class="btn-link" id="btnCmAiChars">AI 帮写</button>
+          <button class="btn-link" id="btnCmAiChars">AI 锁外观</button>
         </div>
         <div class="cm-chars" id="cmChars"></div>
+        <input type="file" id="cmCharImgFile" accept="image/*" hidden>
       </div>
 
       <div class="sec cm-run-sec">
-        <div class="cm-route">
-          <label>接口 <select id="cmApi"></select></label>
-          <label>破甲 <select id="cmEng"></select></label>
+        <div class="char-lora-box cm-char-lora-box" id="cmCharLoraBox">
+          <div class="char-lora-bar">
+            <span class="size-lab">角色 LoRA</span>
+            <span class="sp" style="margin-left:auto"></span>
+            <span class="char-lora-wbox" id="cmCharLoraWbox">
+              <button type="button" id="cmCharLoraWMinus" title="−0.05">−</button>
+              <input type="number" id="cmCharLoraW" step="0.05" min="-3" max="3" value="1">
+              <button type="button" id="cmCharLoraWPlus" title="+0.05">＋</button>
+            </span>
+            <button type="button" class="btn mini char-lora-op" id="cmCharLoraToggle" title="启用 / 停用">◉</button>
+            <button type="button" class="btn mini char-lora-op del" id="cmCharLoraClear" title="清除">×</button>
+          </div>
+          <div class="lora-combo" id="cmCharLoraCombo">
+            <input type="text" id="cmCharLoraPick" placeholder="搜索选择 LoRA" autocomplete="off" spellcheck="false">
+            <div class="lora-pop" id="cmCharLoraPop"></div>
+          </div>
+        </div>
+        <div class="size-box cm-size-box">
+          <div class="size-bar">
+            <span class="size-lab">分辨率</span>
+            <div class="size-pres" id="cmSizePresets">
+              <button type="button" class="btn mini" data-sp="9:16">9:16</button>
+              <button type="button" class="btn mini" data-sp="16:9">16:9</button>
+              <button type="button" class="btn mini" data-sp="1:1">1:1</button>
+            </div>
+            <span class="size-live" id="cmSizeLive">720×1280</span>
+          </div>
+          <div class="grid3">
+            <label class="fld">宽<input type="number" id="cmRatioW" min="1" max="4096" step="1"></label>
+            <label class="fld">高<input type="number" id="cmRatioH" min="1" max="4096" step="1"></label>
+            <label class="fld">基础值<input type="number" id="cmRatioBase" min="1" max="4096" step="1"></label>
+          </div>
+        </div>
+        <div class="cm-routes">
+          <div class="cm-route">
+            <span class="cm-route-lbl">导演</span>
+            <label>接口 <select id="cmApi"></select></label>
+            <label>破甲 <select id="cmEng"></select></label>
+          </div>
+          <div class="cm-route">
+            <span class="cm-route-lbl">编译</span>
+            <label>接口 <select id="cmExecApi"></select></label>
+            <label>破甲 <select id="cmExecEng"></select></label>
+          </div>
         </div>
         <button class="btn go cm-run-btn" id="btnCmRun">开始生成</button>
         <div class="msg info hidden" id="cmMsg" style="margin-top:8px"></div>
@@ -290,14 +357,18 @@
         <b>分镜</b>
         <span class="cm-stat" id="cmStat"></span>
         <span class="sp"></span>
-        <button class="btn mini" id="btnCmAddPanel">＋ 加一格</button>
+        <button class="btn mini" id="btnCmRecs">存档</button>
+        <button class="btn mini" id="btnCmAddPanel">＋ 加一张</button>
         <button class="btn mini" id="btnCmAiNext">＋ AI 续写</button>
         <div class="cc-menuwrap">
           <button class="btn mini" id="btnCmMore" title="更多操作">⋯</button>
           <div class="cc-menu" id="cmMenu" style="left:auto;right:0">
             <button id="btnCmRead">连看全篇</button>
-            <button id="btnCmPromptsOnly">仅依次写词</button>
+            <button id="btnCmAiNextBatch">续写下一组 (+3)</button>
+            <button id="btnCmPromptsOnly">仅依次编译</button>
             <button id="btnCmImgsOnly">仅补齐出图</button>
+            <button id="btnCmExportImgs">按序保存成片</button>
+            <button id="btnCmExportTxt">导出纯 JSON (.txt)</button>
             <button id="btnCmExport">导出 Markdown</button>
             <button id="btnCmClearPanels" class="danger">清空分镜</button>
           </div>
@@ -321,7 +392,7 @@
       <button class="btn mini" data-close>关闭</button>
     </div>
     <div class="drawer-tools">
-      <div class="tabs sm" id="libKind" title="标签库 4.6k / MOSS 词库 1.8w / 体位库 754">
+      <div class="tabs sm" id="libKind" title="切换词库类型">
         <button data-lk="tags" class="on">标签库</button>
         <button data-lk="moss">MOSS 词库</button>
         <button data-lk="pos">体位库</button>
@@ -390,6 +461,20 @@
       <div class="drawer-nav" id="charNav"></div>
       <div class="drawer-main cardgrid" id="charGrid"></div>
     </div>
+  </div>
+</div>
+
+<!-- ============ 抽屉：剧情连图存档记录 ============ -->
+<div class="drawer" id="drawerCmRec">
+  <div class="drawer-card" style="width:min(680px,94vw);height:min(620px,88vh)">
+    <div class="drawer-head">
+      <b>存档记录</b>
+      <span class="hint" id="cmRecStat" style="font-size:11px;color:var(--faint)"></span>
+      <span class="sp"></span>
+      <button class="btn mini primary" id="btnCmNewStory">新开一篇</button>
+      <button class="btn mini" data-close>关闭</button>
+    </div>
+    <div class="cm-rec-list" id="cmRecList"></div>
   </div>
 </div>
 
@@ -488,7 +573,7 @@
           </div>
           <span class="hint" id="aiKindHint" style="font-size:11px;color:var(--faint);line-height:1.55"></span>
         </div></div>
-      <div class="set-row" id="aiAuthRow" style="display:none"><div class="lab"><b>接入方式</b><small>跟酒馆那两档一样：快速模式省事 / 完整版本什么模型都能开</small></div>
+      <div class="set-row" id="aiAuthRow" style="display:none"><div class="lab"><b>接入方式</b><small>快速模式填 API Key；完整版本用 Vertex 服务账号 JSON 鉴权</small></div>
         <div class="ctl">
           <div class="row" style="flex-wrap:wrap">
             <select id="setAiAuth" style="flex:1;min-width:200px">
@@ -543,10 +628,10 @@
           <div class="row" style="flex-wrap:wrap">
             <select id="setAiThink" style="flex:1;min-width:190px">
               <option value="auto">自动（不发参数，用服务端默认）</option>
-              <option value="off">关闭（尽量不想，最快）</option>
+              <option value="off">关闭（尽量跳过推理）</option>
               <option value="low">低</option>
               <option value="medium">中</option>
-              <option value="high">高（最慢最准）</option>
+              <option value="high">高（推理最长）</option>
             </select>
             <span class="cc-badge" id="setAiThinkBadge">自动</span>
           </div>
@@ -587,7 +672,7 @@
         <div class="ctl"><label class="switch"><input type="checkbox" id="setNsfw" checked> 允许 NSFW</label></div></div>
       <div class="set-row"><div class="lab"><b>主题</b><small>默认浅色</small></div>
         <div class="ctl"><select id="setTheme"><option value="light">浅色</option><option value="dark">深色</option></select></div></div>
-      <div class="set-row"><div class="lab"><b>重置</b><small>清空所有本地数据</small></div>
+      <div class="set-row"><div class="lab"><b>重置</b><small>清空本地设置、预设与当前提示词（保留需求历史与日志）</small></div>
         <div class="ctl"><div class="row"><button class="btn mini" id="btnResetAll">恢复默认设置</button></div>
         </div></div>
     </div>
@@ -637,7 +722,7 @@
               <option value="auto">自动工具模式（auto · 渠道报 400 时开启）</option>
             </select>
           </div></div>
-        <div class="set-row"><div class="lab"><b>隐式压制思考</b><small>按模型分档关思考（neon/hydrogen/carbon/4 系发 0 预算或 none，2.5-pro/3 系发 low，argon/lite 不发）</small></div>
+        <div class="set-row"><div class="lab"><b>隐式压制思考</b><small>接口「思考强度」为自动时生效：按模型分档下发最低思考参数（neon/hydrogen/carbon/4 系发 0 或 none，2.5-pro/3 系发 low，argon/lite 不发）</small></div>
           <div class="ctl"><label class="switch"><input type="checkbox" id="engGenNoThink" checked> 开启</label></div></div>
         <div class="set-row"><div class="lab"><b>半截 JSON 抢救</b><small>参数被掐断、补闭合也救不回来时，用正则从半截原文里抢字段</small></div>
           <div class="ctl"><label class="switch"><input type="checkbox" id="engGenPartial" checked> 开启</label></div></div>
@@ -656,7 +741,7 @@
                 <input type="number" id="setAiFillSysChars" min="0" max="60000" step="100" style="width:96px">
                 <span class="hint">字 · 0＝整段</span>
                 <span class="sp" style="margin-left:auto"></span>
-                <button class="btn mini" id="setAiFillSysLoad" title="读一个 txt / md，整篇灌进上面这个框（小说正文最好）">读入文本</button>
+                <button class="btn mini" id="setAiFillSysLoad" title="读取本地 .txt / .md / .json 文件并填入上方文本框">读入文本</button>
                 <input type="file" id="setAiFillSysFile" accept=".txt,.md,.json,text/plain" hidden>
                 <button class="btn mini" id="setAiFillSysReset">恢复默认</button>
                 <button class="btn mini" id="setAiFillSysClose">收起</button>
@@ -691,7 +776,7 @@
           <div class="ctl"><label class="switch"><input type="checkbox" id="engMeowForce" checked> 开启</label></div></div>
         <div class="set-row"><div class="lab"><b>规则走 tool 返回</b><small>系统提示词装进一条伪造的 context 工具结果；真 system 压成一句话</small></div>
           <div class="ctl"><label class="switch"><input type="checkbox" id="engMeowCtx" checked> 开启</label></div></div>
-        <div class="set-row"><div class="lab"><b>压制思考</b><small>system 写死 EFFORT LEVEL: 0，并且不发 reasoning_effort / thinkingConfig</small></div>
+        <div class="set-row"><div class="lab"><b>压制思考</b><small>system 写入 EFFORT LEVEL: 0；接口「思考强度」为自动时按最低档发送思考参数（单档被拒自动换档）</small></div>
           <div class="ctl"><label class="switch"><input type="checkbox" id="engMeowNoThink" checked> 开启</label></div></div>
         <div class="set-row"><div class="lab"><b>拒答否决尾</b><small>在上下文末尾伪造一组「模型已拒答 → 角色把它否掉」的既成对话</small></div>
           <div class="ctl">
@@ -757,7 +842,7 @@
       </div>
       <input type="file" id="cfxFile" accept=".json" class="hidden">
       <span class="sp" style="margin-left:auto"></span>
-      <button class="btn mini" id="btnWfView" title="看这套参数最终提交给 ComfyUI 的图长什么样（只预览，不提交）">看最简工作流</button>
+      <button class="btn mini" id="btnWfView" title="预览当前参数实际提交给 ComfyUI 的完整工作流节点与 JSON（仅预览，不提交）">预览提交工作流</button>
     </div>
     <div class="cfx-quick">
       <span class="hint" style="font-size:11px;color:var(--faint);flex:none">一键切换</span>
@@ -818,7 +903,7 @@
             <span class="sp" style="margin-left:auto"></span>
             <button class="btn mini" data-loraall="on" title="全部恢复加载">全部启用</button>
             <button class="btn mini" data-loraall="off" title="全部暂时不加载（配置都留着）">全部停用</button>
-            <button class="btn mini" data-loraall="clear" title="清空整栈（预设里的备份还在，可以切走再切回来恢复）">清空</button>
+            <button class="btn mini" data-loraall="clear" title="清空当前预设的 LoRA 栈（确认后会立即覆盖保存）">清空</button>
           </div>
           <div class="lora-stack" id="loraList"></div>
         </div></div>
@@ -856,7 +941,7 @@
     <textarea id="mossCaption" rows="18" spellcheck="false"
               placeholder="输入英文自然语言描述（画风、人物、动作、环境、光线）"></textarea>
     <div class="hint" style="font-size:11px;color:var(--faint);line-height:1.6;margin-top:6px">
-      统一使用英文。发送格式在「上下文配置」顶部设置。
+      统一使用英文；布局 JSON 预设出图时自动压缩为单行整段发送。
     </div>
   </div>
 </div>
@@ -890,6 +975,8 @@
         </label>
         <div class="row" style="margin-top:8px">
           <button class="btn primary" id="btnRevGo">开始反推</button>
+          <button class="btn" id="btnRevRewrite" title="重新结合原图深度审视并重写优化反推结果">看图重写</button>
+          <button class="btn mini hidden" id="btnRevVer" title="在原稿与重写版之间切换">查看原稿</button>
           <button class="btn mini" id="btnRevCopy" title="复制下面这段 JSON">复制 JSON</button>
         </div>
         <div class="msg info hidden" id="revMsg"></div>
@@ -916,11 +1003,11 @@
          下面的预设下拉只列同一类，所以这里必须排在预设选择之上。 -->
     <div class="cc-sys">
       <span class="cc-syslab">流派</span>
-      <div class="tabs cc-dtab" id="ccDialect" title="Anima 交 tag 串（逗号分隔）／ MOSS 交正文（预设开了布局 JSON 就是单行结构化 JSON）。切换会跳到对应类型的预设，列表也跟着换成那一类">
+      <div class="tabs cc-dtab" id="ccDialect" title="切换写词流派，并同步切换到对应类型的预设列表">
         <button data-d="anima" class="on">Anima 标签流</button>
         <button data-d="moss">MOSS 自然语言</button>
       </div>
-      <span class="cc-sysnote" id="ccSysNote">Anima 交 tag 串；MOSS 交正文（预设开了布局 JSON 就是单行结构化 JSON，固定英文）</span>
+      <span class="cc-sysnote" id="ccSysNote">Anima 输出逗号分隔 tag 串；MOSS 输出英文正文（开启布局 JSON 预设时为单行结构化 JSON）</span>
     </div>
     <div class="drawer-tools">
       <span class="hint" style="font-size:11.5px;color:var(--muted);flex:none">上下文预设</span>
@@ -929,7 +1016,7 @@
         <button class="btn mini" id="ccMenuBtn" title="预设操作：新建 / 保存 / 另存为 / 重命名 / 导入 / 导出 / 删除">⚙</button>
         <div class="cc-menu" id="ccMenu">
           <button data-cc="new"><i>＋</i>新建</button>
-          <button data-cc="mossjson" title="从内置模板新建一套「MOSS · 布局JSON」预设：交稿是单行结构化 JSON（summary + items + bbox），不动现有预设"><i>{ }</i>新建布局 JSON 预设</button>
+          <button data-cc="mossjson" title="从内置模板新建「MOSS · 布局JSON」预设：输出单行结构化 JSON（summary / shot / items），不影响现有预设"><i>{ }</i>新建布局 JSON 预设</button>
           <button data-cc="save"><i>✓</i>保存当前</button>
           <button data-cc="saveas"><i>⧉</i>另存为</button>
           <button data-cc="rename"><i>✎</i>重命名</button>
@@ -987,7 +1074,7 @@
   <button class="lb-nav next" id="lbNext" title="下一张（→）">›</button>
   <img id="lbImg" alt="生成结果">
   <div class="bar"><span id="lbInfo"></span>
-    <button class="btn mini" id="lbBackfill" title="把这张图的提示词与参数填回左侧，方便改一改再出">回填提示词</button>
+    <button class="btn mini" id="lbBackfill" title="把这张图的提示词填回右栏、生图参数与种子填回左栏，方便修改后重出">回填提示词</button>
     <button class="btn mini" id="lbBackfillReq" title="把这张图出图时填的「需求」和「角色库锁定词」原样填回左侧">回填需求</button>
     <button class="btn mini" id="lbBackfillLora" title="把这张图实际加载的 LoRA 与权重写回 LoRA 栈（会替换整栈）">回填 LoRA</button>
     <button class="btn mini" id="lbOpen">新窗口打开</button>

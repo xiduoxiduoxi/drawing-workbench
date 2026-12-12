@@ -310,6 +310,191 @@ $$('[data-loraall]').forEach(b => b.addEventListener('click', () => {
 }));
 $('#btnLoraRefresh').addEventListener('click', async () => { await loadComfyMeta(); toast('已刷新 LoRA'); renderLoraPicker(); });
 
+/* ---- 主界面角色 LoRA（全局单选，不跟生图预设走，对所有预设生效） ---- */
+function charLoraNorm() {
+  if (!cfg.charLora || typeof cfg.charLora !== 'object') cfg.charLora = { name: '', w: 1, off: false };
+  cfg.charLora.name = String(cfg.charLora.name || '').trim();
+  cfg.charLora.w = loraW0(cfg.charLora.w == null ? 1 : cfg.charLora.w);
+  cfg.charLora.off = !!cfg.charLora.off;
+  return cfg.charLora;
+}
+function charLoraActive() {
+  const cl = charLoraNorm();
+  if (!cl.name || cl.off) return null;
+  return { name: cl.name, w: cl.w };
+}
+let charLoraHot = 0;
+let charLoraFiltering = false;
+function syncCharLoraInput() {
+  const inp = $('#charLoraPick');
+  if (!inp) return;
+  const cl = charLoraNorm();
+  inp.value = cl.name ? loraBase(cl.name) : '';
+  inp.title = cl.name || '';
+  inp.classList.toggle('set', !!cl.name && !cl.off);
+  inp.classList.toggle('off', !!cl.name && !!cl.off);
+}
+function renderCharLora() {
+  const cl = charLoraNorm();
+  const inp = $('#charLoraPick');
+  if (inp && document.activeElement !== inp) syncCharLoraInput();
+  else if (inp) {
+    inp.title = cl.name || '';
+    inp.classList.toggle('set', !!cl.name && !cl.off);
+    inp.classList.toggle('off', !!cl.name && !!cl.off);
+  }
+  const wEl = $('#charLoraW');
+  if (wEl && document.activeElement !== wEl) wEl.value = cl.w;
+  const tg = $('#charLoraToggle');
+  if (tg) {
+    tg.disabled = !cl.name;
+    tg.textContent = cl.off ? '○' : '◉';
+    tg.classList.toggle('on', !!cl.name && !cl.off);
+    tg.title = !cl.name ? '启用 / 停用' : (cl.off ? '已停用（点击启用）' : '已启用（点击停用）');
+  }
+  const clr = $('#charLoraClear');
+  if (clr) clr.disabled = !cl.name;
+}
+function renderCharLoraPicker(open) {
+  const pop = $('#charLoraPop'), inp = $('#charLoraPick');
+  if (!pop || !inp) return;
+  const all = comfy.loras || [];
+  const q = charLoraFiltering ? inp.value : '';
+  const list = loraCands(q);
+  const cur = charLoraNorm().name;
+  if (!all.length) {
+    pop.innerHTML = '<div class="none">暂无 LoRA</div>';
+  } else if (!list.length) {
+    pop.innerHTML = '<div class="none">无匹配项</div>';
+  } else {
+    if (charLoraHot >= list.length) charLoraHot = 0;
+    if (charLoraHot < 0) charLoraHot = 0;
+    pop.innerHTML = list.map((n, i) => {
+      const h = n === cur;
+      const d = loraDir(n);
+      return `<div class="item${h ? ' have' : ''}${i === charLoraHot ? ' hot' : ''}" data-pick="${esc(n)}" title="${esc(n)}">`
+        + `<span class="base">${esc(loraBase(n))}</span>${d ? `<span class="dir">${esc(d)}</span>` : ''}</div>`;
+    }).join('');
+    const hot = pop.querySelector('.item.hot');
+    if (hot && hot.scrollIntoView) hot.scrollIntoView({ block: 'nearest' });
+  }
+  if (open) pop.classList.add('on');
+}
+function setCharLora(name, w) {
+  const cl = charLoraNorm();
+  cl.name = String(name || '').trim();
+  if (w !== undefined) cl.w = loraW0(w);
+  cl.off = false;
+  saveCfg();
+  charLoraFiltering = false;
+  syncCharLoraInput();
+  renderCharLora();
+}
+const charLoraPickEl = $('#charLoraPick');
+if (charLoraPickEl) {
+  charLoraPickEl.addEventListener('focus', () => {
+    charLoraFiltering = false;
+    charLoraHot = 0;
+    if (charLoraPickEl.value) { try { charLoraPickEl.select(); } catch (e) { } }
+    renderCharLoraPicker(true);
+  });
+  charLoraPickEl.addEventListener('input', () => {
+    charLoraFiltering = true;
+    charLoraHot = 0;
+    renderCharLoraPicker(true);
+  });
+  charLoraPickEl.addEventListener('keydown', e => {
+    const q = charLoraFiltering ? charLoraPickEl.value : '';
+    const list = loraCands(q);
+    if (e.key === 'ArrowDown') {
+      e.preventDefault();
+      charLoraHot = Math.min(charLoraHot + 1, Math.max(0, list.length - 1));
+      renderCharLoraPicker(true);
+    } else if (e.key === 'ArrowUp') {
+      e.preventDefault();
+      charLoraHot = Math.max(charLoraHot - 1, 0);
+      renderCharLoraPicker(true);
+    } else if (e.key === 'Escape') {
+      e.preventDefault();
+      charLoraFiltering = false;
+      $('#charLoraPop').classList.remove('on');
+      syncCharLoraInput();
+      charLoraPickEl.blur();
+    } else if (e.key === 'Enter') {
+      e.preventDefault();
+      if (!list.length) return;
+      setCharLora(list[Math.min(charLoraHot, list.length - 1)]);
+      $('#charLoraPop').classList.remove('on');
+      charLoraPickEl.blur();
+    }
+  });
+  charLoraPickEl.addEventListener('blur', () => {
+    charLoraFiltering = false;
+    const p = $('#charLoraPop');
+    if (p) p.classList.remove('on');
+    syncCharLoraInput();
+  });
+}
+const charLoraPopEl = $('#charLoraPop');
+if (charLoraPopEl) {
+  charLoraPopEl.addEventListener('mousedown', e => { if (e.target.closest('[data-pick]')) e.preventDefault(); });
+  charLoraPopEl.addEventListener('click', e => {
+    const it = e.target.closest('[data-pick]');
+    if (!it) return;
+    setCharLora(it.dataset.pick);
+    charLoraPopEl.classList.remove('on');
+    if (charLoraPickEl) charLoraPickEl.blur();
+  });
+}
+document.addEventListener('mousedown', e => {
+  if (e.target.closest('#charLoraCombo')) return;
+  const p = $('#charLoraPop');
+  if (p) p.classList.remove('on');
+});
+['charLoraWMinus', 'charLoraWPlus'].forEach(id => {
+  const b = $('#' + id);
+  if (!b) return;
+  b.addEventListener('click', () => {
+    const cl = charLoraNorm();
+    cl.w = loraW0(cl.w + (id === 'charLoraWPlus' ? 0.05 : -0.05));
+    if ($('#charLoraW')) $('#charLoraW').value = cl.w;
+    saveCfg();
+  });
+});
+const charLoraWEl = $('#charLoraW');
+if (charLoraWEl) {
+  charLoraWEl.addEventListener('input', () => {
+    const v = parseFloat(charLoraWEl.value);
+    if (!isFinite(v)) return;
+    charLoraNorm().w = loraW0(v);
+    saveCfg();
+  });
+  charLoraWEl.addEventListener('change', () => {
+    const cl = charLoraNorm();
+    cl.w = loraW0(charLoraWEl.value);
+    charLoraWEl.value = cl.w;
+    saveCfg();
+  });
+}
+const charLoraTgEl = $('#charLoraToggle');
+if (charLoraTgEl) charLoraTgEl.addEventListener('click', () => {
+  const cl = charLoraNorm();
+  if (!cl.name) return;
+  cl.off = !cl.off;
+  saveCfg();
+  renderCharLora();
+});
+const charLoraClrEl = $('#charLoraClear');
+if (charLoraClrEl) charLoraClrEl.addEventListener('click', () => {
+  const cl = charLoraNorm();
+  if (!cl.name) return;
+  cl.name = '';
+  cl.off = false;
+  saveCfg();
+  syncCharLoraInput();
+  renderCharLora();
+});
+
 /* ---------------------------------------------------------------- 12. ComfyUI 生图配置（多预设）
    一套「出图配置」＝ 固定提示词 + 采样器 + LoRA 栈 + 工作流 + 步数/CFG。拆成独立窗口（顶栏「ComfyUI 生图配置」），
    可以存多套，一键切。和 AI 接口预设同一个思路：
@@ -471,8 +656,10 @@ const CFX_MOSS = {
    ⚠️ 三个坑：
    ① MOSS 在这张图里走的是普通 KSampler（不是 Flux2 的 CFGGuider/Flux2Scheduler），
       但**前提是前面挂了 ModelSamplingAuraFlow(shift 5)**；少这一颗就是满屏彩色色块（2026-11-14 复现过）。
-   ② LoRA 用 LoraLoaderModelOnly：作者原图就是只动 model。MOSS 的文本编码器是 9B 的 qwen3.5，
-      别让 LoRA 去动 CLIP，一是不稳，二是慢。
+   ② LoRA 用 LoraLoader、model 与 clip 同名权重（2026-12-10 按用户要求改回与作者图一致）：
+      作者的 Lora Loader (LoraManager) 里 clipStrength 与 strength 同值，clip 输出也接进了
+      TextEncodeQwenImageEditPlus；只动 model 会让提示词语义完全不吃 LoRA。
+      早先那版只用 LoraLoaderModelOnly（担心 9B qwen 变慢/不稳），与作者图不符，已废。
    ③ 本机放的是 int8 量化版（moss_image_sft_int8_convrot / qwen3.5_9b_int8_convrot），
       作者写的 bf16 文件名在这儿不存在，别照抄。 */
 const CFX_MOSS_SFT_DMD = 'moss画风\\MOSS-Image-SFT-8steps-DMD_latest.safetensors';
@@ -506,9 +693,11 @@ const CFX_MOSS_STACK_LORAS = [
 ];
 /* 图本身按当前配置现搭（底模 / LoRA 栈 / 步数 / CFG / 尺寸全跟着面板走）：
    面板加一个 LoRA 就往链上多接一颗，不用手改 JSON。 */
-function cfxMossSftGraph(pos, neg, seed, batch) {
+function cfxMossSftGraph(pos, neg, seed, batch, opts) {
   const accel = cfg.comfy.accel !== false;
-  const sz = currentSize();
+  const sz = (opts && +opts.w > 0 && +opts.h > 0)
+    ? { w: Math.max(1, Math.round(+opts.w)), h: Math.max(1, Math.round(+opts.h)) }
+    : currentSize();
   const m = selMode();
   const wf = {
     '1': { class_type: 'UNETLoader', inputs: {
@@ -529,19 +718,37 @@ function cfxMossSftGraph(pos, neg, seed, batch) {
   /* LoRA 栈＝面板栈，一颗不多一颗不少：不按档位补 DMD、也不按档位摘 DMD（2026-11-15 用户要求）。
      以前那套「加速档没 DMD 就自动补 0.7 / 原速档把 DMD2 摘掉」的设定全部去掉——
      现在面板里写了什么就提交什么，8 步糊不糊、50 步带不带蒸馏权重，都由用户自己在栈里决定。 */
-  const stack = (cfg.comfy.loras || []).filter(l => l && l.name && !l.off).map(l => ({ name: l.name, w: +l.w || 1 }));
+  const cl = (opts && opts.skipCharLora) ? null
+    : (opts && opts.charLora !== undefined ? opts.charLora : charLoraActive());
+  const clKey = cl ? String(cl.name).replace(/\\/g, '/').toLowerCase() : '';
+  const stack = (cfg.comfy.loras || []).filter(l => l && l.name && !l.off && (!clKey || String(l.name).replace(/\\/g, '/').toLowerCase() !== clKey)).map(l => {
+    const w = (l.w != null && l.w !== '' && Number.isFinite(+l.w)) ? +l.w : 1;
+    const c = (l.c === 0 || (l.c != null && l.c !== '' && Number.isFinite(+l.c))) ? +l.c : w;
+    return { name: l.name, w, c };
+  });
   let nid = 20;
+  /* clip 也跟着 LoRA 链走：与作者图一致，LoRA 的 clip 权重会作用到提示词编码 */
+  let clipRef = ['3', 0];
   stack.forEach(l => {
     const id = 'lora' + (nid++);
-    wf[id] = { class_type: 'LoraLoaderModelOnly', inputs: { model: modelRef, lora_name: l.name, strength_model: l.w } };
+    wf[id] = { class_type: 'LoraLoader', inputs: {
+      model: modelRef, clip: clipRef, lora_name: l.name, strength_model: l.w, strength_clip: l.c } };
     modelRef = [id, 0];
+    clipRef = [id, 1];
   });
-  wf['6'] = { class_type: 'CLIPTextEncode', inputs: { text: pos, clip: ['3', 0] } };
-  wf['7'] = { class_type: 'CLIPTextEncode', inputs: { text: neg, clip: ['3', 0] } };
+  if (cl) {
+    wf.charLora = { class_type: 'LoraLoader', inputs: {
+      model: modelRef, clip: clipRef, lora_name: cl.name, strength_model: cl.w, strength_clip: cl.w } };
+    modelRef = ['charLora', 0];
+    clipRef = ['charLora', 1];
+  }
+  wf['6'] = { class_type: 'CLIPTextEncode', inputs: { text: pos, clip: clipRef } };
+  wf['7'] = { class_type: 'CLIPTextEncode', inputs: { text: neg, clip: clipRef } };
   wf['8'] = { class_type: 'EmptyFlux2LatentImage', inputs: {
     width: sz.w, height: sz.h, batch_size: Math.max(1, Math.min(8, +(batch || 1))) } };
   wf['9'] = { class_type: 'KSampler', inputs: {
-    seed, steps: +cfg.params.steps || (accel ? 8 : 50), cfg: +cfg.params.cfg,
+    seed, steps: (+cfg.params.steps >= 1 ? +cfg.params.steps : (accel ? 8 : 50)),
+    cfg: (cfg.params.cfg !== '' && cfg.params.cfg != null && Number.isFinite(+cfg.params.cfg) && +cfg.params.cfg >= 0) ? +cfg.params.cfg : (accel ? 1 : 3),
     sampler_name: cfg.comfy.sampler || 'euler', scheduler: cfg.comfy.scheduler || 'sgm_uniform', denoise: 1,
     model: modelRef, positive: ['6', 0], negative: ['7', 0], latent_image: ['8', 0] } };
   wf['10'] = { class_type: 'VAEDecode', inputs: { samples: ['9', 0], vae: ['4', 0] } };
@@ -583,7 +790,10 @@ function cfxSnap() {
       loras: clone(cfg.comfy.loras || []),
       arch: cfg.comfy.arch || '', accel: cfg.comfy.accel !== false
     },
-    params: { steps: +(cfg.params.steps || 28), cfg: +(cfg.params.cfg || 7) }
+    params: {
+      steps: (+cfg.params.steps >= 1 ? +cfg.params.steps : 28),
+      cfg: (cfg.params.cfg !== '' && cfg.params.cfg != null && Number.isFinite(+cfg.params.cfg) && +cfg.params.cfg >= 0) ? +cfg.params.cfg : 7
+    }
   };
 }
 /* 老快照里的「9 节点小图」＝内置最简图的前身（当年还没加 LoRA 链）。它和内置图同构，
@@ -610,7 +820,8 @@ function cfxWfLoras(text) {
     if (!/\.(safetensors|ckpt|pt)$/i.test(n)) n += '.safetensors';
     if (seen.has(n)) return;
     seen.add(n);
-    const o = { name: n, w: Math.round((+w || 1) * 1000) / 1000 };
+    const wn = (w != null && w !== '' && Number.isFinite(+w)) ? +w : 1;
+    const o = { name: n, w: Math.round(wn * 1000) / 1000 };
     if (c === 0 || c) o.c = Math.round((+c) * 1000) / 1000;
     out.push(o);
   };
@@ -961,13 +1172,17 @@ function cfxNormPreset(p) {
       workflow: String(c.workflow || ''),
       arch: String(c.arch || ''), accel: c.accel !== false,
       loras: Array.isArray(c.loras) ? c.loras.filter(l => l && l.name).map(l => {
-        const o = { name: String(l.name), w: +l.w || 1 };
+        const wn = (l.w != null && l.w !== '' && Number.isFinite(+l.w)) ? +l.w : 1;
+        const o = { name: String(l.name), w: wn };
         if (l.c === 0 || l.c) o.c = +l.c;      /* 文本编码器强度，可选，别在导入导出时丢掉 */
         if (l.off) o.off = 1;                  /* 暂时停用状态也要留住 */
         return o;
       }) : []
     },
-    params: { steps: +q.steps || 28, cfg: q.cfg != null ? +q.cfg : 7 }
+    params: {
+      steps: (+q.steps >= 1 ? +q.steps : 28),
+      cfg: (q.cfg != null && q.cfg !== '' && Number.isFinite(+q.cfg) && +q.cfg >= 0) ? +q.cfg : 7
+    }
   };
 }
 function cfxParseImport(data) {
@@ -1088,6 +1303,21 @@ function onClipPick(val) {
   if (u && typeof usageText === 'function') u.textContent = usageText(selMode());
   cfxSaveNow();
 }
+/* 步数 / CFG 变更：左栏（#steps / #cfg）与生图配置抽屉（#cfxSteps / #cfxCfg）共用，双向同步并立即写入当前预设与 localStorage */
+function onStepsCfgEdit(k, raw, fromId) {
+  const s = String(raw == null ? '' : raw).trim();
+  if (s === '') return false;
+  const n = Number(s);
+  if (!Number.isFinite(n)) return false;
+  const v = k === 'steps' ? (n >= 1 ? Math.round(n) : NaN) : (n >= 0 ? n : NaN);
+  if (!Number.isFinite(v)) return false;
+  cfg.params[k] = v;
+  const twinId = fromId === k ? (k === 'steps' ? 'cfxSteps' : 'cfxCfg') : k;
+  const twin = $('#' + twinId);
+  if (twin && document.activeElement !== twin) twin.value = v;
+  cfxSaveNow();
+  return true;
+}
 const cfxModelSel = $('#cfxModel');
 if (cfxModelSel) cfxModelSel.addEventListener('change', e => onModelPick(e.target.value));
 const cfxClipSel = $('#cfxClip');
@@ -1096,15 +1326,25 @@ $('#cfxSaveSnap').addEventListener('click', () => {
   cfxSaveNow();
   toast(`已存进「${cfg.cfx.current}」`);
 });
-/* 窗口里任何改动 → 防抖后回写当前预设 + 落盘（顶层服务地址栏不跟预设走；#cfxModel/#cfxClip 已立即落盘） */
+/* 窗口里任何改动 → 防抖后回写当前预设 + 落盘（顶层服务地址栏不跟预设走；#cfxModel/#cfxClip/#cfxSteps/#cfxCfg 已立即落盘） */
 const saveCfx = makeSaver(() => { cfxStash(); saveCfg(); renderCfxPresets(); renderCfxStat(); }, 450);
 ['input', 'change'].forEach(ev => $('#drawerCfx').addEventListener(ev, e => {
   if (e.target && e.target.closest && e.target.closest('#cfxSrv')) return;
-  if (e.target && (e.target.id === 'cfxModel' || e.target.id === 'cfxClip')) return;
+  if (e.target && (e.target.id === 'cfxModel' || e.target.id === 'cfxClip' || e.target.id === 'cfxSteps' || e.target.id === 'cfxCfg')) return;
   saveCfx();
 }, true));
-/* 左栏的步数 / CFG 改了，也算改这套预设（底模 #ckpt 与 CLIP #clip 走 onModelPick / onClipPick 立即落盘） */
-['#steps', '#cfg'].forEach(k => ['input', 'change'].forEach(ev => $(k).addEventListener(ev, () => saveCfx())));
+/* 左栏与窗口内步数 / CFG：统一走 onStepsCfgEdit 双向同步并立即落盘（与 #ckpt / #clip 一致） */
+[['steps', 'steps'], ['cfg', 'cfg'], ['cfxSteps', 'steps'], ['cfxCfg', 'cfg']].forEach(([id, k]) => {
+  const el = $('#' + id);
+  if (!el) return;
+  el.addEventListener('input', e => onStepsCfgEdit(k, e.target.value, id));
+  const commit = e => {
+    onStepsCfgEdit(k, e.target.value, id);
+    e.target.value = cfg.params[k];
+  };
+  el.addEventListener('change', commit);
+  el.addEventListener('blur', commit);
+});
 
 /* 看这套参数最终提交给 ComfyUI 的是什么图（纯预览，不提交） */
 $('#btnWfView').addEventListener('click', () => {
@@ -1113,7 +1353,7 @@ $('#btnWfView').addEventListener('click', () => {
     wf = parseCustomWorkflow();
     custom = !!wf;
     if (!wf) wf = defWorkflow('（正面提示词会填在这里）', '（负面提示词会填在这里）', 0, 1);
-    else cfxSyncModelNode(wf);
+    else { cfxSyncModelNode(wf); if (typeof cfxInjectCharLora === 'function') cfxInjectCharLora(wf); }
   } catch (e) { toast(String((e && e.message) || e), 4200); return; }
   const ids = Object.keys(wf);
   const lines = ids.map(id => {
@@ -1157,7 +1397,7 @@ $('#btnWfView').addEventListener('click', () => {
 /* 把内置最简图写进文本框：想手改细节（换 sampler 节点、加 detailer）时从这里起步 */
 $('#btnWfFill').addEventListener('click', () => {
   try {
-    const wf = defWorkflow('（正面提示词：出图时会被自动替换）', '（负面提示词：出图时会被自动替换）', 0, 1);
+    const wf = defWorkflow('（正面提示词：出图时会被自动替换）', '（负面提示词：出图时会被自动替换）', 0, 1, { skipCharLora: true });
     const s = JSON.stringify(wf, null, 1);
     $('#setWorkflow').value = s;
     cfg.comfy.workflow = s;
@@ -1172,18 +1412,7 @@ $('#btnWfClear').addEventListener('click', () => {
   saveCfx();
   const m = $('#wfMsg'); if (m) { m.textContent = '已清空，回到内置最简图'; m.style.color = 'var(--ok)'; }
 });
-/* 窗口内步数 / CFG：和左栏那两个是同一份值，改哪边都对 */
-['cfxSteps', 'cfxCfg'].forEach(id => {
-  const k = id === 'cfxSteps' ? 'steps' : 'cfg';
-  const sync = e => {
-    const v = +e.target.value;
-    if (!isFinite(v) || v <= 0) return;
-    cfg.params[k] = v;
-    $('#' + k).value = v;
-    saveCfx();
-  };
-  ['input', 'change'].forEach(ev => $('#' + id).addEventListener(ev, sync));
-});
+/* （步数 / CFG 双向同步与即时落盘已统一绑定在上方 onStepsCfgEdit） */
 
 /* 生图配置窗口：只在顶栏「ComfyUI 生图配置」进，设置里不再重复一个跳转按钮 */
 function openCfx() {
@@ -1384,8 +1613,12 @@ function aiPresetRename() {
   const v = String(prompt('改名为：', cur.name) || '').trim();
   if (!v || v === cur.name) return;
   if (aiPresetList().some(p => p.name === v)) { toast('已经有同名预设了'); return; }
+  const oldName = cur.name;
   cur.name = v;
   cfg.ai.current = v;
+  if (cfg.rev && cfg.rev.api === oldName) cfg.rev.api = v;
+  if (cfg.comic && cfg.comic.api === oldName) cfg.comic.api = v;
+  if (cfg.comic && cfg.comic.execApi === oldName) cfg.comic.execApi = v;
   saveCfg(); syncAiFields();
   toast('已改名为「' + v + '」');
 }
@@ -1541,9 +1774,9 @@ function previewPayload() {
   }
   if (!engMeowOn() && fill.sysOn) extra.push(`头部填充 ${fillChars('sys') || '整段'} 字（创世回廊）`);
   if (!engMeowOn() && fill.usrOn) extra.push(`{{LATEST_USER_INPUT}} 替换开（创世回廊）`);
-  if (aiKind() === 'gemini') extra.push(`输出上限：maxOutputTokens 8192（固定发，防止 4H 把预算烧在思考上）`);
-  if (aiKind() === 'gemini') extra.push(`安全阈值：${GEMINI_SAFETY_BASIC.length + (/aiplatform/i.test(geminiUrl(String(cfg.ai.model || '').replace(/^models\//, '') || 'x')) ? 6 : 0)} 类全部 OFF（酒馆同款写法）`);
-  if (pre && pre.length < 10000) extra.push(`⚠️ 剧情前置只有 ${pre.length} 字：实测这个量级反而更容易被拒（它在加密度）。要么关掉，要么贴 1 万字以上`);
+  if (aiKind() === 'gemini') extra.push(`输出上限：maxOutputTokens ${GEMINI_MAX_OUT}（固定发，防止 4H 把预算烧在思考上）`);
+  if (aiKind() === 'gemini') extra.push(`安全阈值：${GEMINI_SAFETY_BASIC.length + (/aiplatform/i.test(geminiUrl(String(cfg.ai.model || '').replace(/^models\//, '') || 'x')) ? 6 : 0)} 类全部 OFF`);
+  if (pre && pre.length < 10000) extra.push(`⚠️ 剧情前置当前 ${pre.length} 字（不足 1 万字会提高敏感密度）`);
   const thinkTxt = thinkParamText();
   if (thinkTxt) extra.push(`思考强度：${THINK_NAME[aiThinkLevel()]} → ${thinkTxt}（跟接口「${cfg.ai.current}」绑定）`);
   else if (aiThinkLevel() === 'auto' && aiKind() === 'gemini' && /^gemini-(?:4|[5-9]|\d{2})/i.test(String(cfg.ai.model || '').trim())) {
@@ -1570,11 +1803,10 @@ function previewPayload() {
     : String(builtPrev.choice || 'auto');
   const body = [
     '===== 本次注入的上下文条目 =====',
-    `预设：${cfg.ctx.current} · 叙事人格：${ctxJailOn() ? (ctxJailEdited() ? '已改写' : '内置默认') : '已关闭'} · 默认提示词：${ctxDefOn() ? (ctxDefEdited() ? '已改写' : '内置默认') : '已关闭'} · 库信息：${ctxLibOn() ? (ctxLibEdited() ? '已改写' : '自动生成') : '已关闭'} · 剧情前置：${ctxPrefaceOn() ? (ctxPrefaceEdited() ? '已改写' : (pre ? '自动接上一格' : '空')) : '已关闭'} · 注入位置：${ctxPosLabel() || '未选择'}`,
+    `预设：${cfg.ctx.current} · 叙事人格：${ctxJailOn() ? (ctxJailEdited() ? '已改写' : '内置默认') : '已关闭'} · 默认提示词：${ctxDefOn() ? (ctxDefEdited() ? '已改写' : '内置默认') : '已关闭'} · 剧情前置：${ctxPrefaceOn() ? (ctxPrefaceEdited() ? '已改写' : (pre ? '自动接上一格' : '空')) : '已关闭'} · 注入位置：${ctxPosLabel() || '未选择'}`,
     `00. [system   ] 叙事人格  ${ctxJailOn() ? ctxJailText().length + ' 字' : '（已关闭，不发送）'}`,
     `01. [system   ] 默认提示词  ${ctxDefText().length} 字${ctxDefOn() ? '' : '（已关闭，不发送）'}`,
-    `02. [system   ] 库信息      ${ctxLibText().length} 字${ctxLibOn() ? '' : '（已关闭，不发送）'}`,
-    `03. [assistant] 剧情前置    ${pre.length} 字${ctxPrefaceOn() ? (pre ? '' : '（空，不发送）') : '（已关闭，不发送）'}`,
+    `02. [assistant] 剧情前置    ${pre.length} 字${ctxPrefaceOn() ? (pre ? '' : '（空，不发送）') : '（已关闭，不发送）'}`,
     list,
     '',
     '===== 思考强度（接口预设） / 反截断・混淆・填充（引擎预设） =====',
@@ -1584,7 +1816,7 @@ function previewPayload() {
     ...prevMsgs,
     '', '===== tools =====', (builtPrev.tools || aiTools()).map(t => `· ${t.function.name}：${t.function.description}`).join('\n'),
     '', '===== 请求参数 =====',
-    `model: ${cfg.ai.model || 'deepseek-chat'} · temperature: 0.7 · ${aiKind() === 'gemini' ? 'maxOutputTokens: 8192 · ' : ''}stream: ${aiStreamOn() ? 'true（开流式）' : 'false'} · tool_choice: ${prevChoice}${thinkTxt ? ' · ' + thinkTxt : ''}`,
+    `model: ${cfg.ai.model || 'deepseek-chat'} · temperature: 0.7 · ${aiKind() === 'gemini' ? `maxOutputTokens: ${GEMINI_MAX_OUT} · ` : ''}stream: ${aiStreamOn() ? 'true（开流式）' : 'false'} · tool_choice: ${prevChoice}${thinkTxt ? ' · ' + thinkTxt : ''}`,
     aiKind() === 'gemini' ? `端点：${(aiAuth() === 'sa' && !geminiProject()) ? '（完整版本还没填项目 ID）' : geminiUrl(String(cfg.ai.model || '').replace(/^models\//, '') || '（还没填模型）')}` : '',
     mix === 'esc' ? '请求体：整个 JSON 已做 \\uXXXX 转义（报文里没有可读中文，语义不变）' : '请求体：原样 JSON',
     mix === 'image' ? '最新用户消息会先渲染成 PNG 再发（' + (aiKind() === 'gemini' ? 'Gemini 走 inlineData 内联' : 'OpenAI 走 image_url') + '，模型得能读图）' : '',
@@ -1838,6 +2070,7 @@ $('#fileImport').addEventListener('change', async e => {
       refreshSeedUI();
       renderCharLock();
       renderLoraList();
+      renderCharLora();
       applyMidSplit(cfg.midSplit);
     }
     if (d.work && typeof d.work === 'object') {

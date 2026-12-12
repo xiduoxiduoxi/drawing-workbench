@@ -162,13 +162,13 @@ function syncLibHead() {
   $('#libMode').textContent = moss
     ? '点词条加进正向 · 点角色加进角色锁定'
     : pos
-      ? '点条目加进正向（分类与标签会一起进底稿，模型据此写成句子）'
+      ? '点条目加入正向（附带分类信息供 AI 写入画面动作）'
       : (libMode === 'addneg' ? '点击即加入负面' : '点击即加入正向');
   $('#libKindDesc').textContent = moss
     ? (mossLib() ? `${mossTotal()} 条中英对照词条 · ${Object.keys((mossLib().c) || {}).length} 个角色外观` : '未加载')
     : pos
       ? (posLib() ? `${posTotal()} 条体位 · ${posGroupRows().length} 类中英对照` : '未加载')
-      : `${TAGS.length} 条标签 · 喂 search_tags`;
+      : `${TAGS.length} 条中英对照标签`;
   $('#libSearch').placeholder = moss
     ? '搜中文或英文，例如 双马尾 / twintail / 花束 / 巫女服'
     : pos
@@ -402,8 +402,10 @@ function syncCharTools() {
   const hint = $('#charHint');
   if (hint) {
     hint.textContent = m === 'lock'
-      ? `锁定：点击写入「锁定角色」（出图必带）`
-      : `加入：点击加入正向（重生成会被覆盖）`;
+      ? (typeof pdMoss === 'function' && pdMoss()
+        ? '锁定：点击写入「锁定角色」（写词作为角色锚点必带）'
+        : '锁定：点击写入「锁定角色」（出图必带）')
+      : '加入：点击加入正向（重生成会被覆盖）';
   }
   const src = $('#charSrc');
   if (src) src.textContent = `animadex.net · ${CHARS.length.toLocaleString()} 角色`;
@@ -617,12 +619,6 @@ $('#posChips').addEventListener('click', e => {
   if (!c) return;
   ST.pos.splice(+c.dataset.delPos, 1);
   ST.override = '';
-  renderChips(); renderFinal();
-});
-$('#negChips').addEventListener('click', e => {
-  const c = e.target.closest('[data-del-neg]');
-  if (!c) return;
-  ST.neg.splice(+c.dataset.delNeg, 1);
   renderChips(); renderFinal();
 });
 $('#textList').addEventListener('click', e => {

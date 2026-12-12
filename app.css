@@ -130,6 +130,24 @@ label.fld{display:block;font-size:11.5px;color:var(--muted);margin-bottom:5px}
 .param-sec label.fld{margin-bottom:0;display:flex;flex-direction:column;gap:3px}
 .param-sec select,.param-sec input[type=number]{padding:6px 8px;font-size:12px}
 .param-stack{display:flex;flex-direction:column;gap:7px}
+.char-lora-box{margin-top:9px;padding-top:9px;border-top:1px solid var(--line)}
+.char-lora-bar{display:flex;align-items:center;gap:5px;margin-bottom:6px}
+.char-lora-wbox{display:flex;align-items:center;flex:none;border:1px solid var(--line);border-radius:6px;overflow:hidden;background:var(--panel2)}
+.char-lora-wbox button{padding:2px 6px;font-size:11px;color:var(--muted);line-height:1;border-radius:0}
+.char-lora-wbox button:hover{background:var(--panel);color:var(--txt)}
+.char-lora-wbox input{width:46px;border:0;background:transparent;text-align:center;font-family:var(--mono);font-size:11.5px;padding:2px 0;-moz-appearance:textfield}
+.char-lora-wbox input::-webkit-outer-spin-button,.char-lora-wbox input::-webkit-inner-spin-button{-webkit-appearance:none;margin:0}
+.char-lora-op{padding:2px 6px !important;font-size:11px !important;line-height:1.2;min-width:22px;text-align:center;color:var(--faint)}
+.char-lora-op.on{color:var(--ok);border-color:color-mix(in srgb,var(--ok) 45%,var(--line))}
+.char-lora-op.del:hover:not(:disabled){color:var(--bad)}
+#charLoraCombo,#cmCharLoraCombo{min-width:0}
+#charLoraPick,#cmCharLoraPick{padding:6px 8px;font-size:12px;border-radius:var(--r-sm);background:var(--panel)}
+#charLoraPick.set,#cmCharLoraPick.set{border-color:color-mix(in srgb,var(--accent) 45%,var(--line))}
+#charLoraPick.off,#cmCharLoraPick.off{opacity:.55;text-decoration:line-through;text-decoration-color:var(--faint)}
+#charLoraPop,#cmCharLoraPop{z-index:20;max-height:240px}
+#charLoraPop .item,#cmCharLoraPop .item{flex-direction:column;align-items:flex-start;gap:1px;padding:5px 7px}
+#charLoraPop .item .base,#cmCharLoraPop .item .base{width:100%}
+#charLoraPop .item .dir,#cmCharLoraPop .item .dir{flex:none;width:100%;font-size:10px}
 .size-box{margin-top:9px;padding-top:9px;border-top:1px solid var(--line)}
 .size-bar{display:flex;align-items:center;gap:6px;margin-bottom:6px}
 .size-lab{font-size:11.5px;color:var(--muted);flex:none}
@@ -430,11 +448,20 @@ label.fld{display:block;font-size:11.5px;color:var(--muted);margin-bottom:5px}
 /* 文字型小按钮（cc-btn 的文字变体，别处还在用） */
 .cc-btn.cc-txt{width:auto;min-width:40px;padding:0 9px;font-size:11.5px;font-family:inherit;display:inline-flex;align-items:center;justify-content:center}
 .cc-btn.cc-txt.on{color:var(--accent-ink);background:var(--accent);border-color:transparent;opacity:1}
-/* 右栏 MOSS 正文预览：不可编辑，点一下开抽屉编辑器 */
-.moss-view{min-height:104px;max-height:232px;overflow:auto;white-space:pre-wrap;word-break:break-word;
+/* 右栏 MOSS 正文预览：不可编辑，点一下开抽屉编辑器；在 #secMoss 内自适应撑满剩余高度 */
+.moss-view{flex:1 1 0;min-height:120px;overflow:auto;white-space:pre-wrap;word-break:break-word;
   line-height:1.75;font-size:12.5px;padding:9px 11px;border:1px solid var(--line);border-radius:9px;
   background:var(--panel);cursor:text;color:var(--txt)}
 .moss-view.empty{color:var(--faint);font-size:11.5px;cursor:pointer}
+.moss-meta{display:flex;flex-direction:column;gap:2px;flex:0 0 auto;font-size:11px;line-height:1.5;color:var(--faint)}
+.moss-meta #mossStat{color:var(--muted)}
+.ai-note{flex:0 0 auto;padding:6px 9px;font-size:11.5px;line-height:1.5;max-height:76px;overflow:auto;
+  white-space:pre-wrap;word-break:break-word}
+.final .ai-note{margin-top:7px}
+#secNeg{display:flex;flex-direction:column;gap:8px;flex:0 0 auto}
+#secNeg .sec-head{margin-bottom:0;gap:6px}
+.neg-text{min-height:108px;height:124px;max-height:240px;padding:8px 10px;border-radius:9px;
+  font-size:12.5px;line-height:1.65;resize:vertical}
 #drawerMoss textarea{min-height:54vh;font-size:13px;line-height:1.75}
 .cc-sw{position:relative;width:34px;height:19px;flex:none;display:inline-block}
 .cc-sw input{position:absolute;opacity:0;width:100%;height:100%;margin:0;cursor:pointer;z-index:2}
@@ -539,10 +566,10 @@ label.fld{display:block;font-size:11.5px;color:var(--muted);margin-bottom:5px}
 /* 流式：左栏明细下面实时滚的那一小段正文（末 180 字），低对比、单行截断，别把状态行顶下去 */
 .ai-live{display:block;margin-top:2px;color:var(--faint);font-size:11px;line-height:1.5;
   white-space:nowrap;overflow:hidden;text-overflow:ellipsis;direction:ltr}
-/* 选词中的这颗按钮两行字（上一行「在干什么 · 第几轮」，下一行「剩多久 · ✕ 中断」），
+/* 生成/反推中的这颗按钮两行字（上一行「在干什么」，下一行「已等多久 · ✕ 中断」），
    同时它自己就是中断键：不置灰、两行、字号收一点，别被 white-space:nowrap 挤成一条 */
-#btnGenPrompt[data-abort]{white-space:normal;font-size:11.5px;line-height:1.45;padding:4px 8px}
-#btnGenPrompt[data-abort] .ai-wait{min-width:0}
+#btnGenPrompt[data-abort],#btnRevGo[data-abort],#btnRewrite[data-abort],#btnRevRewrite[data-abort]{white-space:normal;font-size:11.5px;line-height:1.45;padding:4px 8px}
+#btnGenPrompt[data-abort] .ai-wait,#btnRevGo[data-abort] .ai-wait,#btnRewrite[data-abort] .ai-wait,#btnRevRewrite[data-abort] .ai-wait{min-width:0}
 @keyframes sp{to{transform:rotate(360deg)}}
 @media (max-width:1280px){
   .main{grid-template-columns:300px minmax(0,1fr) 290px}
@@ -557,6 +584,7 @@ label.fld{display:block;font-size:11.5px;color:var(--muted);margin-bottom:5px}
   .main{grid-template-columns:minmax(0,1fr);grid-template-rows:auto 1fr auto}
   .col.left,.col.right{border:0;border-bottom:1px solid var(--line)}
   .col.right{border-top:1px solid var(--line)}
+  #secMoss .moss-view{max-height:360px}
 }
 
 /* ---------- ComfyUI 状态气泡 ---------- */
@@ -618,8 +646,13 @@ label.fld{display:block;font-size:11.5px;color:var(--muted);margin-bottom:5px}
 
 /* ---------- MOSS 自然语言流派：右栏正文块 ---------- */
 /* 一段散文要塞得下，别用等宽小字挤成一团；整块跟着右栏拉高 */
-#secMoss{display:flex;flex-direction:column;gap:6px;flex:1;min-height:0}
+#secMoss{display:flex;flex-direction:column;gap:8px;flex:1 1 0;min-height:260px}
+#secMoss .sec-head{margin-bottom:0}
 #secMoss textarea{flex:1;min-height:180px;resize:vertical;font-size:12.5px;line-height:1.8}
+/* 右栏提示词框下方的重写操作条（MOSS 与标签流共用，由 placeLive() 随宿主切换） */
+.rw-bar{display:flex;align-items:center;gap:6px;flex-wrap:wrap;flex:0 0 auto}
+.final .rw-bar{margin-top:7px;padding-top:7px;border-top:1px solid var(--line)}
+#rwMsg{flex:0 0 auto}
 /* 流式实时正文：占「正文块下面那块空位」，字号底色跟正文一致，只读；滚到底就跟着走。
    MOSS 下是 #secMoss 的最后一节，tag 流派下由 placeLive() 挪到出图串下面，所以这里不绑父级 */
 .live{display:flex;flex-direction:column;gap:5px;flex:1;min-height:0;margin-top:2px}
@@ -666,7 +699,7 @@ label.fld{display:block;font-size:11.5px;color:var(--muted);margin-bottom:5px}
 .rev-opt label{display:flex;align-items:center;gap:6px;white-space:nowrap}
 .rev-opt select{font:inherit;font-size:12px;padding:3px 7px;border:1px solid var(--line2);border-radius:6px;background:var(--panel);color:var(--txt);max-width:230px}
 
-/* ================= 连续漫画工作区（#mainComic） ================= */
+/* ================= 剧情连图工作区（#mainComic） ================= */
 .cm-main{flex:1;min-height:0;display:grid;grid-template-columns:380px minmax(0,1fr);gap:0}
 .cm-main.hidden{display:none}
 .cm-left{min-height:0;overflow:auto;padding:14px;border-right:1px solid var(--line);display:flex;flex-direction:column;gap:12px}
@@ -677,16 +710,37 @@ label.fld{display:block;font-size:11.5px;color:var(--muted);margin-bottom:5px}
 .cm-stat{font-size:11.5px;color:var(--faint)}
 .cm-panels{flex:1;min-height:0;overflow:auto;padding:14px 16px;display:flex;flex-direction:column;gap:12px}
 
+.cm-style-row{margin-top:8px}
+.cm-style-row select{width:100%;padding:5px 7px;font-size:12px}
+.cm-name-inp{width:100%;margin-bottom:7px;padding:5px 8px;font-size:12.5px}
+.cm-rec-list{flex:1;min-height:0;overflow:auto;padding:12px 16px;display:flex;flex-direction:column;gap:8px}
+.cm-rec-item{border:1px solid var(--line);background:var(--panel2);border-radius:var(--r-sm);padding:10px 12px;display:flex;align-items:center;gap:10px}
+.cm-rec-item.cur{border-color:var(--accent)}
+.cm-rec-main{flex:1;min-width:0;display:flex;flex-direction:column;gap:3px}
+.cm-rec-title{font-size:13px;font-weight:600;color:var(--txt);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;display:flex;align-items:center;gap:6px}
+.cm-rec-tag{font-size:10.5px;font-weight:500;padding:1px 6px;border-radius:10px;background:var(--accent-soft);color:var(--accent);flex:none}
+.cm-rec-meta{font-size:11.5px;color:var(--muted);font-family:var(--mono)}
+.cm-rec-ops{display:flex;align-items:center;gap:6px;flex:none}
+
 .cm-char-sec{display:flex;flex-direction:column}
 .cm-chars{display:flex;flex-direction:column;gap:8px}
 .cm-char{border:1px solid var(--line);background:var(--panel2);border-radius:var(--r-sm);padding:8px;display:flex;flex-direction:column;gap:6px}
 .cm-char-top{display:flex;gap:6px;align-items:center}
 .cm-char-top input{flex:1;min-width:0;padding:5px 8px;font-size:12.5px;font-weight:500}
-.cm-char textarea{font-size:12px;min-height:48px;padding:6px 8px;line-height:1.5}
+.cm-char-field{display:flex;flex-direction:column;gap:3px}
+.cm-char-lbl{font-size:11px;color:var(--muted);line-height:1.2}
+.cm-char textarea{font-size:11.5px;min-height:42px;padding:5px 7px;line-height:1.45;font-family:var(--mono)}
+.cm-char-ref{display:flex;align-items:center;gap:8px;padding-top:2px}
+.cm-char-ref img{width:44px;height:44px;object-fit:cover;border-radius:6px;border:1px solid var(--line);flex:none;background:var(--panel)}
+.cm-char-ref-info{font-size:11px;color:var(--muted);flex:1;min-width:0}
 .cm-empty{color:var(--faint);font-size:12px;text-align:center;padding:18px 8px}
 
 .cm-run-sec{display:flex;flex-direction:column}
-.cm-route{display:flex;align-items:center;gap:8px;margin-bottom:8px;font-size:11.5px;color:var(--muted)}
+.cm-char-lora-box{margin-top:0;padding-top:0;border-top:0;margin-bottom:9px;padding-bottom:9px;border-bottom:1px solid var(--line)}
+.cm-size-box{margin-top:0;padding-top:0;border-top:0;margin-bottom:9px;padding-bottom:9px;border-bottom:1px solid var(--line)}
+.cm-routes{display:flex;flex-direction:column;gap:6px;margin-bottom:8px}
+.cm-route{display:flex;align-items:center;gap:8px;font-size:11.5px;color:var(--muted)}
+.cm-route-lbl{width:28px;flex:none;color:var(--faint);font-weight:600}
 .cm-route label{display:flex;align-items:center;gap:5px;flex:1;min-width:0;white-space:nowrap}
 .cm-route select{flex:1;min-width:0;padding:4px 6px;font-size:11.5px}
 .cm-run-btn{width:100%;padding:10px 12px;text-align:center}
@@ -702,9 +756,11 @@ label.fld{display:block;font-size:11.5px;color:var(--muted);margin-bottom:5px}
 .cm-card.st-done{border-color:color-mix(in srgb,var(--ok) 55%,var(--line))}
 .cm-card.st-err{border-color:var(--bad)}
 
-.cm-card-head{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.cm-card-head{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
 .cm-idx{font-family:var(--mono);font-size:12px;font-weight:600;padding:2px 8px;border-radius:6px;background:var(--panel2);color:var(--txt);flex:none}
-.cm-title{flex:1;min-width:120px;max-width:280px;padding:4px 8px;font-size:12.5px;font-weight:500}
+.cm-stage{width:92px;flex:none;padding:4px 7px;font-size:11.5px;color:var(--muted)}
+.cm-title{flex:1;min-width:100px;max-width:220px;padding:4px 8px;font-size:12.5px;font-weight:500}
+.cm-wear{width:auto;flex:none;padding:3px 6px;font-size:11.5px}
 .cm-badge{font-size:11px;padding:2px 8px;border-radius:12px;background:var(--panel2);color:var(--muted);flex:none;display:inline-flex;align-items:center;gap:5px}
 .cm-badge.run{background:var(--accent-soft);color:var(--accent)}
 .cm-badge.img{background:rgba(178,106,0,.14);color:var(--warn)}
@@ -715,9 +771,11 @@ label.fld{display:block;font-size:11.5px;color:var(--muted);margin-bottom:5px}
 
 .cm-card-body{display:grid;grid-template-columns:minmax(0,1fr) 210px;gap:12px;align-items:start}
 .cm-card-edit{min-width:0;display:flex;flex-direction:column;gap:7px}
-.cm-card-edit textarea.cm-req{min-height:84px;font-size:12.5px;line-height:1.6}
-.cm-card-edit input.cm-note{font-size:12px;padding:6px 9px}
+.cm-f-row{display:flex;flex-direction:column;gap:3px}
+.cm-f-lbl{font-size:11px;color:var(--muted);line-height:1.2}
+.cm-f-row textarea{min-height:46px;font-size:12px;line-height:1.5;padding:5px 8px}
 .cm-card-acts{display:flex;gap:6px;flex-wrap:wrap;align-items:center}
+.cm-fix-note{font-size:11px;color:var(--warn);background:rgba(178,106,0,.1);padding:3px 7px;border-radius:6px;line-height:1.45;word-break:break-word}
 .cm-err{margin-top:2px;white-space:pre-wrap;word-break:break-word;line-height:1.55}
 
 .cm-prompt-det{border:1px solid var(--line);border-radius:var(--r-sm);background:var(--panel2);overflow:hidden}

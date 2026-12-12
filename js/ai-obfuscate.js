@@ -208,8 +208,8 @@ function thinkPickLevel(model, want) {
 function thinkFallbackNote(msg) {
   THINK_SKIP.add(thinkSkipKey());
   try {
-    syncAiThink();
-    toast(`「${cfg.ai.model || '这个模型'}」不支持思考参数，已自动按默认发送`, 6000);
+    if (!revOv) syncAiThink();
+    toast(`「${aiCfg().model || '这个模型'}」不支持思考参数，已自动按默认发送`, 6000);
   } catch (e) { }
 }
 function applyThinkGemini(body, model, forceLv) {
@@ -601,7 +601,7 @@ function parsePartialArgs(raw) {
     catch (e) { return String(s).replace(/\\"/g, '"').replace(/\\\\/g, '\\'); }
   };
   const out = {};
-  ['caption', 'reply', 'outline', 'style', 'title', 'req', 'note'].forEach(k => {
+  ['analysis', 'caption', 'reply', 'outline', 'style', 'title', 'req', 'note'].forEach(k => {
     const re = new RegExp('"' + k + '"\\s*:\\s*"((?:\\\\.|[^"\\\\])*)"?');
     const m = re.exec(src);
     if (m && m[1]) out[k] = unesc(m[1]);
@@ -820,7 +820,8 @@ function ctxAssistantMessages(extra) {
 }
 
 /* 系统提示词 = [头部填充] + [系统开头条目] + 默认提示词 + [系统末尾条目] + 程序技术约定（库信息 / 交稿格式） + [抗截断加固] */
-function buildSystem() {
+function buildSystem(opt) {
+  const o = opt || {};
   const g = ctxGroup();
   const on = !!cfg.ctx.on;
   const parts = [];
@@ -833,9 +834,7 @@ function buildSystem() {
   if (on && !ctxDefOn() && g.sys && !cfg.ctx.head && !cfg.ctx.tail) parts.push(g.sys);
   const body = parts.filter(Boolean).join('\n\n');
   const tailParts = [];
-  /* 图片反推时不附加本地词库清单：看图反推应只忠实描述画面，不被几千字词库诱导去查库硬套 */
-  if (ctxLibOn() && !(typeof revRunning !== 'undefined' && revRunning)) tailParts.push(ctxLibText());
-  tailParts.push(finishBlock());
+  tailParts.push(o.finishBlock || finishBlock());
   const tech = '【系统技术约定 · 自动附加】\n' + tailParts.join('\n\n');
   let out = body ? body + '\n\n' + tech : tech;
   /* 头部填充：位置在「对话」时由 ctxAssistantMessages 拼进消息，不在这里；只有老行为才塞 system 开头 */
@@ -852,10 +851,10 @@ function buildUserText(req, follow, isFollow) {
     /* 追问改稿：以「当前正文」（含手改）为唯一主基准，不再把可能已过时或无关的左栏「需求」原样混进去打架 */
     if (isFollow && curCap) {
       return ctxFillMarkers(pre + [
-        '【追问改稿】请以「当前正文」为唯一基准，严格按下面的修改要求做局部修改；未提及的设定、人物、场景与画风全部原样保留，不要回退旧设定或另起炉灶。',
+        '【追问改稿】请以「当前正文」为唯一基准，严格按下面的修改要求做局部修改；未提及的设定、人物、场景与画风全部原样保留，不要回退旧设定或另起炉灶。若修改涉及景别、姿态、朝向、服装、外貌、人物或光影，须同步更新 summary / shot / items（含 bbox）中所有关联字段，确保无前后冲突。',
         '修改要求：' + follow,
         lock.length ? (mossJson()
-          ? '角色锚点（与修改要求冲突时以修改要求为准；summary.caption 开头仅原样保留角色名+作品名，其余按可见性写入 items[character]）：'
+          ? '角色锚点（与修改要求冲突时以修改要求为准；summary.caption 开头仅原样保留角色名+作品名，其余按可见性写入 items[character]；若含 center parting/center-parted/中分，须在 summary.caption 叠写 center-parted 与 open bare forehead，items[character] 写清头顶正中分缝对称分向两侧并露出中间额头，严禁照抄 bangs/curtain bangs/parted bangs/wispy/hair between eyes/single sidelock，发饰与单侧鬓发另起短句且只写纯 viewer\'s left/right）：'
           : '角色锚点（与修改要求冲突时以修改要求为准）：') + lock.join(', ') : '',
         mossJson() ? `目标画布：${currentSize().w}x${currentSize().h}（单主体常规构图不写 bbox；仅多主体或强定位文字/道具时按此画布中心原点换算，JSON 内不写 width/height）` : '',
         cfg.style ? '风格倾向：' + cfg.style : '',
@@ -869,7 +868,7 @@ function buildUserText(req, follow, isFollow) {
       /* 2026-11-22：结构化 JSON 流派改为「summary 只贴身份」——锚点串里只有角色名＋作品名进 caption，
          其余外观/服装按可见性筛过后写成自然语言进对应的 items[character]，不再整串堆在最前面。 */
       lock.length ? (mossJson()
-        ? '角色锚点（summary.caption 开头仅原样保留角色名+作品名，其余按可见性筛后翻成自然英文写入 items[character]）：'
+        ? '角色锚点（summary.caption 开头仅原样保留角色名+作品名，其余按可见性筛后翻成自然英文写入 items[character]；若含 center parting/center-parted/中分，须在 summary.caption 叠写 center-parted 与 open bare forehead，items[character] 写清头顶正中分缝对称分向两侧并露出中间额头，严禁照抄 bangs/curtain bangs/parted bangs/wispy/hair between eyes/single sidelock，发饰与单侧鬓发另起短句且只写纯 viewer\'s left/right）：'
         : '角色锚点（这些是库里的 tag，用来确定是谁/长什么样；正文最前面按下面的顺序逗号分隔贴出：英文原写法、不翻译、不改写、不重排、不合并。贴之前逐条判「这一帧看不看得见」——看不见的整条删掉：头不在画内就连瞳色、眼型、刘海、发色发型、兽耳与角一起删，躯干出框删体型，整件服装出框删那件；永远不删的只有角色名＋作品名括号）：') + lock.join(', ') : '',
       draft ? '已锁定要素（规则底稿 · 事实来源；换款、换色、换人都不许，画面里看不见的条目直接不写）：\n' + draft : '',
       /* 结构化预设才需要画布尺寸：与单主体禁 bbox 规则对齐，避免无条件诱导模型算框 */
@@ -910,10 +909,10 @@ function tkEst(s) { return Math.max(1, Math.round(String(s || '').length / 1.7))
 function ctxBrief() {
   const list = ctxEntries();
   const on = list.filter(e => e && e.enabled !== false && String(e.content || '').trim()).length;
-  /* 叙事人格 / 默认提示词 / 库信息 / 剧情前置各算一条，不然「0/0 条生效」看着像没生效 */
+  /* 叙事人格 / 默认提示词 / 剧情前置各算一条，不然「0/0 条生效」看着像没生效 */
   return {
-    total: list.length + 4,
-    on: on + (ctxJailOn() ? 1 : 0) + (ctxDefOn() ? 1 : 0) + (ctxLibOn() ? 1 : 0) + (ctxPrefaceOn() ? 1 : 0)
+    total: list.length + 3,
+    on: on + (ctxJailOn() ? 1 : 0) + (ctxDefOn() ? 1 : 0) + (ctxPrefaceOn() ? 1 : 0)
   };
 }
 function renderCtxStat() {
@@ -922,7 +921,7 @@ function renderCtxStat() {
   /* 头部填充也算进去（仅创世回廊生效）：开了填充却没算进字数，会让人以为没生效 */
   const fillLen = (!engMeowOn() && aiFill().sysOn) ? Math.min(fillChars('sys') || 0, fillSrc('sys').length) : 0;
   const preTxt = ctxPrefaceText();
-  const flat = (ctxJailOn() ? ctxJailText() : '') + '\n' + ((!cfg.ctx.on || ctxDefOn()) ? ctxDefText() : '') + '\n' + ctxText() + '\n' + (ctxLibOn() ? ctxLibText() : '') + '\n' + preTxt;
+  const flat = (ctxJailOn() ? ctxJailText() : '') + '\n' + ((!cfg.ctx.on || ctxDefOn()) ? ctxDefText() : '') + '\n' + ctxText() + '\n' + preTxt;
   const long = flat.length + fillLen > 9000;
   const statTxt = `${b.on}/${b.total} 条生效 · ${flat.length + fillLen} 字 · 约 ${tkEst(flat) + Math.round(fillLen / 1.7)} tokens`
     + ` · ${pdMoss() ? (mossJson() ? 'MOSS 结构化 JSON' : 'MOSS 自然语言') : 'Anima 标签流'}`

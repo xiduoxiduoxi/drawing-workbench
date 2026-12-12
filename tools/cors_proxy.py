@@ -33,7 +33,7 @@ COMFY_R = '/comfy_r/'
 #   服务器到服务器不带 Origin，这条才通。上游报错原样交还，不加工。
 RELAY = '/relay'
 RELAY_UP = 'https://casino.soliumbra.com/api/relay/v1'   # 只在没带 X-Relay-Target 时兜底（老配置）
-RELAY_TIMEOUT = 320
+RELAY_TIMEOUT = None                                     # 不设超时上限，避免长任务执行到一半被中断
 # Cloudflare 按 UA 拉黑：Python-urllib/* 一律 Error 1010（实测 Chrome UA / curl UA 都放行）
 RELAY_UA = ('Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 '
             '(KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36')
@@ -290,7 +290,7 @@ class H(http.server.BaseHTTPRequestHandler):
         last_err = None
         for i in range(attempts):
             try:
-                with _opener_for(target_base).open(req, timeout=180) as r:
+                with _opener_for(target_base).open(req, timeout=None) as r:
                     data = r.read()
                     self._send(r.status, r.headers.get('Content-Type', 'application/octet-stream'), data)
                 return
@@ -441,22 +441,16 @@ class H(http.server.BaseHTTPRequestHandler):
             raise ValueError('要填绝对路径，或用 ~ 开头（如 ~/Pictures/AI绘图）')
         return os.path.normpath(d)
 
-    def _save_images(self):
-        j = self._json_body()
-        try:
-            d = self._dir_of(j.get('dir'))
-        except ValueError as e:
-            self._reply({'ok': False, 'error': str(e)}, 400)
-            return
-        if j.get('sub'):
-            d = os.path.join(d, time.strftime('%Y-%m-%d'))
-        try:
-            os.makedirs(d, exist_ok=True)
-        except OSError as e:
-            self._reply({'ok': False, 'error': '建目录失败：%s' % e}, 200)
-            return
+    def _safe_fs_name(self, s, max_len=60):
+        t = re.sub(r'[<>:"/\\|?*\x00-\x1f]+', '_', str(s or '').strip())
+        t = re.sub(r'\s+', ' ', t).strip(' .')
+        if not t or t in ('.', '..'):
+            return ''
+        return t[:max_len].strip(' .')
+
+    def _resolve_comfy_base(self, raw_base):
         src_up = UP
-        raw_base = str(j.get('base') or '').strip().rstrip('/')
+        raw_base = str(raw_base or '').strip().rstrip('/')
         if raw_base:
             try:
                 bu = urllib.parse.urlsplit(raw_base)
@@ -469,34 +463,55 @@ class H(http.server.BaseHTTPRequestHandler):
                         src_up = raw_base
             except Exception:
                 pass
+        return src_up
+
+    def _fetch_comfy_view(self, src_up, fn, subfolder='', ftype='output'):
+        q = urllib.parse.urlencode({'filename': fn, 'subfolder': str(subfolder or ''), 'type': str(ftype or 'output')})
+        req = urllib.request.Request(src_up + '/view?' + q)
+        remote_src = not _is_local_url(src_up)
+        if remote_src:
+            req.add_header('User-Agent', RELAY_UA)
+            req.add_header('ngrok-skip-browser-warning', '1')
+        for attempt in range(2 if remote_src else 1):
+            try:
+                with _opener_for(src_up).open(req, timeout=None) as r:
+                    return r.read()
+            except Exception:
+                if attempt == 0 and remote_src:
+                    time.sleep(0.4)
+                    continue
+                raise
+
+    def _save_images(self):
+        j = self._json_body()
+        try:
+            d = self._dir_of(j.get('dir'))
+        except ValueError as e:
+            self._reply({'ok': False, 'error': str(e)}, 400)
+            return
+        if j.get('sub'):
+            d = os.path.join(d, time.strftime('%Y-%m-%d'))
+        subdir = self._safe_fs_name(j.get('subdir'))
+        if subdir:
+            d = os.path.join(d, subdir)
+        try:
+            os.makedirs(d, exist_ok=True)
+        except OSError as e:
+            self._reply({'ok': False, 'error': '建目录失败：%s' % e}, 200)
+            return
+        src_up = self._resolve_comfy_base(j.get('base'))
         saved, errs = [], []
         for f in (j.get('files') or [])[:16]:
             fn = os.path.basename(str(f.get('filename') or ''))
             ext = os.path.splitext(fn)[1].lower()
             if not fn or ext not in ('.png', '.jpg', '.jpeg', '.webp', '.gif', '.mp4'):
                 continue
-            q = urllib.parse.urlencode({'filename': fn,
-                                        'subfolder': str(f.get('subfolder') or ''),
-                                        'type': str(f.get('type') or 'output')})
             try:
-                req = urllib.request.Request(src_up + '/view?' + q)
-                remote_src = not _is_local_url(src_up)
-                if remote_src:
-                    req.add_header('User-Agent', RELAY_UA)
-                    req.add_header('ngrok-skip-browser-warning', '1')
-                data = None
-                for attempt in range(2 if remote_src else 1):
-                    try:
-                        with _opener_for(src_up).open(req, timeout=90) as r:
-                            data = r.read()
-                        break
-                    except Exception:
-                        if attempt == 0 and remote_src:
-                            time.sleep(0.4)
-                            continue
-                        raise
-                dst = os.path.join(d, fn)
-                base, e2 = os.path.splitext(fn)
+                data = self._fetch_comfy_view(src_up, fn, f.get('subfolder') or '', f.get('type') or 'output')
+                save_as = self._safe_fs_name(f.get('saveAs'), 80)
+                out_fn = (save_as + ext) if save_as else fn
+                dst = os.path.join(d, out_fn)
+                base, e2 = os.path.splitext(out_fn)
                 i = 1
                 while os.path.exists(dst):
                     dst = os.path.join(d, '%s_%d%s' % (base, i, e2))
@@ -507,6 +522,55 @@ class H(http.server.BaseHTTPRequestHandler):
             except Exception as e:
                 errs.append('%s：%s' % (fn, e))
         self._reply({'ok': bool(saved), 'dir': d, 'saved': saved, 'errors': errs})
+
+    def _pack_comic_images(self):
+        if not self._relay_origin_ok():
+            self._reply({'ok': False, 'error': 'origin_blocked'}, 403)
+            return
+        j = self._json_body()
+        try:
+            d = self._dir_of(j.get('dir'))
+        except ValueError as e:
+            self._reply({'ok': False, 'error': str(e)}, 400)
+            return
+        if j.get('sub'):
+            d = os.path.join(d, time.strftime('%Y-%m-%d'))
+        subdir = self._safe_fs_name(j.get('subdir')) or ('剧情连图_' + time.strftime('%H%M%S'))
+        d = os.path.join(d, subdir, '成片')
+        try:
+            os.makedirs(d, exist_ok=True)
+        except OSError as e:
+            self._reply({'ok': False, 'error': '建目录失败：%s' % e}, 200)
+            return
+        src_up = self._resolve_comfy_base(j.get('base'))
+        allowed_ext = ('.png', '.jpg', '.jpeg', '.webp', '.gif', '.mp4')
+        saved, errs = [], []
+        for idx, it in enumerate((j.get('items') or [])[:999]):
+            if not isinstance(it, dict):
+                continue
+            sp = str(it.get('savedPath') or '').strip()
+            fn = os.path.basename(str(it.get('filename') or ''))
+            ext = os.path.splitext(sp or fn)[1].lower()
+            if ext not in allowed_ext:
+                ext = '.png'
+            save_as = self._safe_fs_name(it.get('saveAs'), 80) or ('%02d' % (idx + 1))
+            dst = os.path.join(d, save_as + ext)
+            try:
+                data = None
+                if sp and os.path.isfile(sp) and os.path.splitext(sp)[1].lower() in allowed_ext:
+                    with open(sp, 'rb') as fp:
+                        data = fp.read()
+                elif fn and os.path.splitext(fn)[1].lower() in allowed_ext:
+                    data = self._fetch_comfy_view(src_up, fn, it.get('subfolder') or '', it.get('type') or 'output')
+                else:
+                    errs.append('%s：缺少图片源' % save_as)
+                    continue
+                with open(dst, 'wb') as fp:
+                    fp.write(data)
+                saved.append(dst)
+            except Exception as e:
+                errs.append('%s：%s' % (save_as, e))
+        self._reply({'ok': bool(saved), 'dir': d, 'count': len(saved), 'saved': saved, 'errors': errs})
 
     def _mkdir(self):
         j = self._json_body()
@@ -685,7 +749,7 @@ class H(http.server.BaseHTTPRequestHandler):
 
     def _model_folders(self, folder):
         if H._folders is None:
-            with _opener.open(UP + '/experiment/models', timeout=10) as r:
+            with _opener.open(UP + '/experiment/models', timeout=None) as r:
                 H._folders = {it.get('name'): (it.get('folders') or []) for it in json.load(r)}
         return H._folders.get(folder) or []
 
@@ -698,7 +762,7 @@ class H(http.server.BaseHTTPRequestHandler):
             return
         try:
             folders = [str(f).strip() for f in self._model_folders(folder)]
-            with _opener.open(UP + '/experiment/models/' + urllib.parse.quote(folder), timeout=20) as r:
+            with _opener.open(UP + '/experiment/models/' + urllib.parse.quote(folder), timeout=None) as r:
                 items = json.load(r)
             it = None
             for x in items if isinstance(items, list) else []:
@@ -755,6 +819,9 @@ class H(http.server.BaseHTTPRequestHandler):
     def do_POST(self):
         if self.path == '/__wb_save':
             self._save_images()
+            return
+        if self.path == '/__wb_pack_comic':
+            self._pack_comic_images()
             return
         if self.path == '/__wb_files':
             self._list_images()

@@ -317,7 +317,12 @@ function mossDraft(lang) {
       if (!hasHair) lk.push.apply(lk, c.ha);
       if (!hasEyes) lk.push.apply(lk, c.ea);
       lk.push.apply(lk, share(look, i).map(enOf));
-      if (lk.length) segs.push(lk.join(', '));
+      /* 含中分锚点时，自动从底稿剔除会诱导 MOSS 画厚刘海的 Danbooru 冲突词（不改用户原选标签） */
+      const hasCenterPart = lk.some(t => /\bcenter[\s-]?part(?:ed|ing)?\b/i.test(t));
+      const lkOut = hasCenterPart
+        ? lk.filter(t => !/^(?:parted bangs|curtain bangs|wispy bangs|hair between eyes|front hair)$/i.test(t.trim()))
+        : lk;
+      if (lkOut.length) segs.push(lkOut.join(', '));
       const cl = [];
       if (!hasOutfit) cl.push.apply(cl, c.oa);
       cl.push.apply(cl, share(cloth, i).map(enOf));
@@ -391,15 +396,29 @@ const MOSS_NEG_EN = {
   full: 'worst quality, low quality, normal quality, lowres, jpeg artifacts, blurry, bad anatomy, poorly drawn hands, extra digits, missing fingers, fused fingers, extra limbs, missing limbs, long neck, watermark, signature, username, artist name, text, logo, cropped, out of frame, border, mosaic censoring, censored, bar censor',
   simple: 'worst quality, low quality, bad anatomy, poorly drawn hands, extra digits, watermark, text'
 };
+/* 按 OpenMOSS 官方 USERGUIDE 推荐口径精简的通用底词（官方推荐 5 词：nsfw, worst quality, bad anatomy, watermark, jpeg artifact；
+   此处拆出 nsfw 随 cfg.nsfw 开关动态附带，并补 2 个高发手部防畸形词，共 6 词，避免长串通用词稀释 AI 场景定制负向权重）。 */
+const MOSS_NEG_BASE_EN = [
+  'worst quality', 'bad anatomy', 'poorly drawn hands', 'extra digits', 'watermark', 'jpeg artifact'
+];
 /* 触发词命中就把对应负向剔掉；drop 里中英两份都列，按语言各取所需（互不干扰） */
 const MOSS_NEG_DROP = [
   { trig: /无码|无修正|uncensored|no mosaic|no censorship/i,
     drop: ['马赛克', '打码', '遮挡', 'mosaic censoring', 'censored', 'bar censor'] },
-  { trig: /裸体|裸露|乳头|乳晕|小穴|nude|naked|topless/i,
-    drop: ['裸体', '裸露', '乳头', 'nude', 'naked', 'topless'] },
+  { trig: /裸体|裸露|乳头|乳晕|小穴|nude|naked|topless|nsfw/i,
+    drop: ['裸体', '裸露', '乳头', 'nude', 'naked', 'topless', 'nsfw'] },
   { trig: /Q版|chibi/i, drop: ['Q版', 'q版', 'chibi'] },
   /* 结构化正文里明确要画字（items 里的 text 项）：「文字 / 标志」这时不能当负向打自己 */
-  { trig: /"label"\s*:\s*"text"/i, drop: ['文字', '标志', 'text', 'logo'] }
+  { trig: /"label"\s*:\s*"text"/i, drop: ['文字', '标志', 'text', 'logo'] },
+  /* 显式半身/近景裁剪图不反压 cropped / out of frame */
+  { trig: /framed from|close-up|medium shot|upper body|upper chest|waist up|mid-thigh|bust shot|headshot/i,
+    drop: ['被裁切', '出框', 'cropped', 'out of frame'] },
+  /* 明确写了景深虚化 / bokeh 的图不反压 blurry */
+  { trig: /\bbokeh\b|depth of field|softly blurred|blurred background|out of focus|shallow dof/i,
+    drop: ['模糊', 'blurry'] },
+  /* 正向明确要齐刘海/斜刘海时，避免误留刘海负向 */
+  { trig: /\b(?:blunt|side-swept|heavy|thick)\s+bangs\b/i,
+    drop: ['bangs', 'blunt bangs', 'wispy bangs', 'side-swept bangs', 'fringe'] }
 ];
 /* 中英按位一一对应，切换语言时靠它把已填进负向框的词原地换掉 */
 const MOSS_NEG_PAIRS = MOSS_NEG_ZH.full.split('，').map((z, i) => ({
@@ -781,6 +800,35 @@ function mossLatSample(s, n) {
 function mossNegList(level) {
   return uniqJoin(String(mossNeg(level) || '').split(/[,，]/).map(s => s.trim()).filter(Boolean));
 }
+/* 合并「AI 按当前画面定制的负向（放最前面，权重最高）+ 精简画质/畸形/水印底词」：
+   同时按当前正向正文执行 MOSS_NEG_DROP 冲突剔除与大小写去重。 */
+function mossNegMerge(aiNeg, posText) {
+  const pos = (String(posText != null ? posText : (ST.caption || '')) + ' ' + ST.pos.join(' ')).toLowerCase();
+  const drop = new Set();
+  MOSS_NEG_DROP.forEach(r => { if (r.trig.test(pos)) r.drop.forEach(w => drop.add(w.toLowerCase())); });
+  const rawAi = Array.isArray(aiNeg) ? aiNeg : (typeof aiNeg === 'string' ? aiNeg.split(/[,，\n]/) : []);
+  const aiToks = [];
+  rawAi.forEach(item => {
+    String(item == null ? '' : item).split(/[,，\n]/).forEach(part => {
+      const t = normTag(part).trim();
+      if (!t || /[\u4e00-\u9fa5]/.test(t)) return;
+      aiToks.push(t);
+    });
+  });
+  const base = (typeof cfg !== 'undefined' && cfg && cfg.nsfw === false)
+    ? ['nsfw'].concat(MOSS_NEG_BASE_EN)
+    : MOSS_NEG_BASE_EN;
+  const merged = aiToks.concat(base);
+  const out = [], seen = new Set();
+  merged.forEach(t => {
+    const k = t.toLowerCase();
+    const canon = k === 'jpeg artifacts' ? 'jpeg artifact' : k;
+    if (!k || seen.has(canon) || drop.has(k) || drop.has(canon)) return;
+    seen.add(canon);
+    out.push(t);
+  });
+  return out;
+}
 /* 规则底稿兜底已停用（2026-11-14 用户否掉）：AI 报错就照实显示报错，拿底稿顶上去只会
    让人以为「AI 写完了」，正文还被悄悄改掉。要走底稿就自己点「底稿语言」，别藏在失败路径里。 */
 
@@ -840,6 +888,7 @@ function renderMossEditStat() {
 $('#mossCaption').addEventListener('input', e => {
   ST.caption = e.target.value;
   ST.override = '';
+  if (typeof rewriteResetVer === 'function') rewriteResetVer();
   renderMoss();          /* 预览块 / 字数句数 / 提示 一起刷新（textarea 值相同不会被打断） */
   renderFinal();
   saveWork();

@@ -9,10 +9,17 @@ function renderCharLock() {
   const n = charLockList().length;
   const el = $('#charLockHint');
   if (el) {
-    el.textContent = n
-      ? `已锁定 ${n} 个词 · 出图必带`
-      : '拼在最前，出图必带，不受 AI 修改';
-    el.title = '固定角色词，拼在正向最前且不会被 AI 覆盖';
+    if (typeof pdMoss === 'function' && pdMoss()) {
+      el.textContent = n
+        ? `已锁定 ${n} 个角色锚点 · 写词必带`
+        : '作为角色锚点传给 AI，写词与重写必带';
+      el.title = 'MOSS 模式下作为角色锚点传给 AI（不会直接拼到 JSON 正文前）';
+    } else {
+      el.textContent = n
+        ? `已锁定 ${n} 个词 · 出图必带`
+        : '拼在最前，出图必带，不受 AI 修改';
+      el.title = '固定角色词，拼在正向最前且不会被 AI 覆盖';
+    }
   }
   const inp = $('#charLock');
   if (inp && inp.value !== (cfg.charLock || '')) inp.value = cfg.charLock || '';
@@ -85,10 +92,22 @@ if (sizePresetsEl) sizePresetsEl.addEventListener('click', e => {
     saveCfg();
   });
 });
-['steps', 'cfg', 'batch'].forEach(k => {
-  const sync = e => { cfg.params[k] = +e.target.value; saveCfg(); };
-  ['input', 'change'].forEach(ev => $('#' + k).addEventListener(ev, sync));
-});
+const batchEl = $('#batch');
+if (batchEl) {
+  batchEl.addEventListener('input', e => {
+    const v = parseInt(e.target.value, 10);
+    if (!Number.isFinite(v) || v < 1) return;
+    cfg.params.batch = Math.min(8, v);
+    saveCfg();
+  });
+  batchEl.addEventListener('change', e => {
+    const v = Math.max(1, Math.min(8, parseInt(e.target.value, 10) || cfg.params.batch || 1));
+    cfg.params.batch = v;
+    e.target.value = v;
+    saveCfg();
+    saveCfg.flush();
+  });
+}
 $('#ckpt').addEventListener('change', e => onModelPick(e.target.value));
 const clipSel = $('#clip');
 if (clipSel) clipSel.addEventListener('change', e => onClipPick(e.target.value));
@@ -115,7 +134,10 @@ function refreshSeedUI() {
     lb.title = locked ? '已锁：出图固定用这个种子（点一下解锁）' : '未锁：每次出图随机（点一下锁住当前值）';
   }
   if (hint) hint.textContent = locked ? (cfg.seed ? '已锁定' : '下张锁定') : '随机';
-  if (top) top.textContent = locked ? '🔒 已锁' : '🔒 未锁';
+  if (top) {
+    top.textContent = locked ? '🔒 已锁' : '🔓 未锁';
+    top.title = locked ? '已锁：出图固定用这个种子（点一下解锁）' : '未锁：点一下锁住当前种子，只改提示词对比效果';
+  }
 }
 function toggleSeedLock(force) {
   const next = force == null ? !cfg.seedLock : !!force;
@@ -156,8 +178,15 @@ $('#btnSyncPrompt').addEventListener('click', () => {
   if (!composeShot()) { toast('还没有提示词'); return; }
   toast('出图会直接用右栏的最终提示词');
 });
-/* 选词中这颗按钮就是中断键（跟「出图 / ■ 中断」同一套语义）：忙的时候点它＝立刻掐掉这一轮 */
-$('#btnGenPrompt').addEventListener('click', () => { if (aiBusy) { aiStopNow(); return; } genPrompt(false); });
+/* 选词中这颗按钮就是中断键（跟「出图 / ■ 中断」同一套语义）：忙的时候只掐主工作台自己发起的那一轮 */
+$('#btnGenPrompt').addEventListener('click', () => {
+  if (aiBusy) {
+    if (aiOwner === 'main') aiStopNow('main');
+    else toast('其他界面正在使用 AI 接口，请等其完成或在对应界面中断');
+    return;
+  }
+  genPrompt(false);
+});
 $('#btnFollow').addEventListener('click', () => genPrompt(true));
 const btnFollowBothEl = $('#btnFollowBoth');
 if (btnFollowBothEl) btnFollowBothEl.addEventListener('click', async () => {
@@ -175,14 +204,25 @@ $('#follow').addEventListener('keydown', e => {
     genPrompt(true);
   }
 });
-/* 出图/中断同一颗按钮：出图中点它就是中断；Esc 也能中断（灯箱、抽屉开着时不抢键） */
-$('#btnGenImage').addEventListener('click', () => { if (genBusy) abortGen(); else generateImage(); });
+/* 出图/中断同一颗按钮：只掐主工作台自己的出图；Esc 按当前所在视图只中断本视图任务 */
+$('#btnGenImage').addEventListener('click', () => {
+  if (genBusy) {
+    if (genOwner === 'main') abortGen();
+    else toast('剧情连图正在出图，请等其完成或在剧情连图里中断');
+    return;
+  }
+  generateImage();
+});
 document.addEventListener('keydown', e => {
   if (e.key !== 'Escape') return;
   if ($('#lightbox').classList.contains('on')) return;
   if (document.querySelector('.drawer.on')) return;
-  if (typeof cmPipeBusy !== 'undefined' && cmPipeBusy) { cmStopAll(); return; }
-  if (genBusy) abortGen();
+  if (typeof mainView !== 'undefined' && mainView === 'comic') {
+    if (typeof cmStopAll === 'function' && (cmPipeBusy || cmImgDraining)) { cmStopAll(); return; }
+    if (typeof cmHelperBusy !== 'undefined' && cmHelperBusy && aiOwner === 'comic_helper') { aiStopNow('comic_helper'); return; }
+    return;
+  }
+  if (genBusy && genOwner === 'main') abortGen();
 });
 /* 选词 + 出图：只认「这一轮真的交稿了」，不再看 ST.pos.length。
    MOSS 流派正文在 ST.caption（ST.pos 会被清成 []），旧判断必然跳过出图；
@@ -267,6 +307,7 @@ function init() {
   renderChips();
   renderFinal();
   renderLoraList();
+  renderCharLora();
   renderTplNav();
   renderCharLock();
   if (typeof comicOnOpen === 'function') comicOnOpen();
@@ -327,6 +368,7 @@ window.WB = { cfg, ST, TAGS, TPLS, CHARS, searchTags, addPos, addNeg, renderChip
   cfxList, cfxCur, cfxApply, cfxStash, cfxBrief, cfxPresetsInit, cfxParseImport, cfxMenuAction, cfxMovePreset,
   cfxLoraRepair, cfxWfLoras, cfxLoraMerge, CFX_DEF_LORAS, defWorkflow, renderLoraList,
   renderLoraPicker, loraAddByName, loraCands, loraW0, loraDir, loraBase,
+  charLoraActive, setCharLora, renderCharLora, renderCharLoraPicker, cfxInjectCharLora,
   syncCfxForm, renderCfxPresets, renderCfxStat, openCfx, CFX_WAI_NAME,
   CFX_UP, CFX_UP_NAME, cfxUpGraph, cfxIsUpscaleSampler,
   CFX_MOSS, CFX_MOSS_NAME, cfxMossGraph, cfxInjectFlux2,
@@ -335,7 +377,7 @@ window.WB = { cfg, ST, TAGS, TPLS, CHARS, searchTags, addPos, addNeg, renderChip
   /* 写词流派（anima tag 流 / moss 自然语言流 / moss 结构化布局流） */
   pdMoss, pdSet, rulesMoss, rulesAnima, aiTools, cleanCaption, applyAiSize, renderMoss,
   ctxCurType, ctxNamesOf, ctxPresetType, syncCcForm,
-  rulesMossJson, mossJson, mossJsonOf, mossSendText, mossPickCaption, mossTextCaption, ctxMossJsonBuild, ctxMossJsonCreate,
+  rulesMossJson, rulesMossJsonRev, finishToolRewrite, finishBlockRewrite, rewriteFeedbackText, mossJson, mossJsonOf, mossSendText, mossPickCaption, mossTextCaption, ctxMossJsonBuild, ctxMossJsonCreate,
   MOSS_JSON_LABELS,
   /* 交稿正文的宽松修复（回归脚本按它验：围栏 / 尾逗号 / bbox / label / 截断） */
   mossCapFix,
@@ -343,10 +385,10 @@ window.WB = { cfg, ST, TAGS, TPLS, CHARS, searchTags, addPos, addNeg, renderChip
   mossLib, mossDraft, mossGuard, mossNeg, mossNegFlip, mossChars, mossPool, mossLook,
   mossLang, mossPolishSys, mossCharIndex, mossCfg,
   /* 一次到位那条链（生成时自动跑）：取正文 / 体检 / 负向数组 */
-  mossCapBad, mossNegList,
+  mossCapBad, mossNegList, mossNegMerge,
   /* CKPT 兼容（Anima 那批 ckpt 其实只是纯 DiT 权重，要补挂 CLIP/VAE） */
   selMode, ckptSplit, ckptInfo, ckptProbe, resolveClipVae, usageText, applyModelSel,
-  renderModelSelects, renderClipSelects, onModelPick, onClipPick,
+  renderModelSelects, renderClipSelects, onModelPick, onClipPick, onStepsCfgEdit,
   SIZE_PRESETS, sizeToRatio, sizeSnapRatio, syncSizeUI, applySizeRatio, applySizeWH, applySizeRatioFromWH, currentSize,
   injectWorkflow, cfxSyncModelNode, cfxPatchCkptClipVae, wfModelTip,
   /* 反截断与输入混淆 */
@@ -367,17 +409,25 @@ window.WB = { cfg, ST, TAGS, TPLS, CHARS, searchTags, addPos, addNeg, renderChip
   geminiUrl, geminiHost, geminiContents, geminiPartsOf, aiKind,
   /* Gemini 接入方式（快速模式 / 完整版本）：回归脚本要拿这几个验端点与凭据解析 */
   aiAuth, aiKindFix, geminiSaUrl, geminiSaCreds, geminiProject, geminiRegion, gsaToken, syncAiSa,
-  /* 图片反推（回归脚本要验：读图 → 多模态 user 消息 → 同一套 chatWithTools） */
+  /* 图片反推与深度重写（回归脚本要验：读图 / 多轮对话内重写 / 原稿切换） */
   revOpen, revGo, revLoadSrc, revLoadFile, revUserText, revJsonOf, revShowJson, revClear, revApplySize,
+  rewriteBuildHistory, rewritePrompt, rewriteToggleVer, rewriteResetVer, revRewrite, revRewriteToggleVer, revRewriteResetVer,
+  rwVer: () => rwVer, revRwVer: () => revRwVer,
   revImg: () => revImg, revOut: () => revOutJson,
   /* 正文里的工具调用回收（robin 反代那种「把 finish 写进正文」的返回） */
   pickTextCall,
   /* 4C：模型速选的通道体检（Carbon 无免费档 / 赠金不覆盖 AI Studio / 4 系只在 global·us·eu） */
   syncAiModelWarn, applyAiKindUi,
   syncAiFields, aiPresetPack, aiTestHint,
-  /* 连续漫画 */
-  COMIC, setMainView, comicOnOpen, openCharPicker,
-  cmAddChar, cmAddPanel, cmRunPipeline, cmStopAll, cmGenPromptOne, cmGenImageOne,
-  cmBuildPromptUser, cmHelperSystem, cmHelperUser, cmOverrideOf, cmRenderAiOpts,
-  cmNegForPrompt, cmOpenLightbox, cmExportMd, saveComic,
+  /* 剧情连图 */
+  COMIC, CM_MALE_RULES, CM_WEAR_OPTS, CM_MAX_RECS,
+  setMainView, comicOnOpen, openCharPicker,
+  cmCurrentSize, cmSyncSizeUI, cmApplySizeRatio,
+  cmCharLoraActive, cmSetCharLora, cmRenderCharLora, cmRenderCharLoraPicker,
+  cmLoadRecords, cmSyncRecord, cmOpenRecords, cmLoadRecord, cmNewStory, cmDeleteRecord,
+  cmFolderName, cmPanelFileStem, cmExportImages,
+  cmAddChar, cmAddCharFromLib, cmAddPanel, cmRunPipeline, cmStopAll, cmEnqueueImg, cmRunOnePanel,
+  cmGenPromptOne, cmGenImageOne, cmBuildPromptUser, cmBuildCompileHistory, cmPromptSummary, cmHelperSystem, cmHelperUser,
+  cmCompilerSystem, cmAiOutline, cmAiLockChars, cmAiStoryboard, cmAiNextBatch,
+  cmOverrideOf, cmRenderAiOpts, cmNegForPrompt, cmOpenLightbox, cmExportTxt, cmExportMd, saveComic,
   comfyRunOne, comfyAbortCurrent };

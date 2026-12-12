@@ -8,11 +8,15 @@
    和「内置图按面板栈接上去的」都算数；工作流里一个都抽不到（纯文生图那种）才退回面板栈。
    灯箱靠它显示 LoRA ×权重，「回填 LoRA」也靠它把整栈搬回去。 */
 function stackLoras() {
-  return (cfg.comfy.loras || []).filter(l => l && l.name && !l.off).map(l => {
+  const cl = typeof charLoraActive === 'function' ? charLoraActive() : null;
+  const clKey = cl ? String(cl.name).replace(/\\/g, '/').toLowerCase() : '';
+  const arr = (cfg.comfy.loras || []).filter(l => l && l.name && !l.off && (!clKey || String(l.name).replace(/\\/g, '/').toLowerCase() !== clKey)).map(l => {
     const o = { name: l.name, w: loraW0(l.w) };
     if (l.c === 0 || l.c) o.c = loraW0(l.c);
     return o;
   });
+  if (cl) arr.push({ name: cl.name, w: cl.w });
+  return arr;
 }
 function shotLoras(wf) {
   let got = [];
@@ -363,19 +367,33 @@ $('#lightbox').addEventListener('mousedown', e => {
 /* 回填提示词：把这张图的提示词 + 参数搬回左边 / 顶部，改一改再出 */
 function backfillMeta(m) {
   if (!m) return false;
-  /* 两个流派各存一份：MOSS 的正文就是整段，tag 流才走手改覆盖 */
-  ST.caption = String(m.pos || '');
+  /* 两个流派各存一份：MOSS 的正文就是整段（回填时剥离当前固定正面词避免重复拼接），tag 流才走手改覆盖 */
+  ST.caption = pdMoss() ? stripFixedPos(m.pos) : String(m.pos || '');
   ST.override = pdMoss() ? '' : (m.pos || '');
   ST.handEdited = false;
   ST.reqLinked = false;
+  if (typeof rewriteResetVer === 'function') rewriteResetVer();
   ST.neg = splitTags(m.neg || '').filter(x => splitTags(cfg.fixed.neg).indexOf(x) < 0);
   if (m.seed) cfg.seed = m.seed;
-  if (m.steps) { cfg.params.steps = m.steps; $('#steps').value = m.steps; }
-  if (m.cfg != null) { cfg.params.cfg = m.cfg; $('#cfg').value = m.cfg; }
+  let cfxChanged = false;
+  if (m.steps) {
+    cfg.params.steps = m.steps;
+    $('#steps').value = m.steps;
+    if ($('#cfxSteps')) $('#cfxSteps').value = m.steps;
+    cfxChanged = true;
+  }
+  if (m.cfg != null) {
+    cfg.params.cfg = m.cfg;
+    $('#cfg').value = m.cfg;
+    if ($('#cfxCfg')) $('#cfxCfg').value = m.cfg;
+    cfxChanged = true;
+  }
   if (m.w && m.h) {
     applySizeWH(m.w, m.h, false);
   }
-  saveCfg(); renderChips(); renderFinal(); refreshSeedUI();
+  if (cfxChanged && typeof cfxSaveNow === 'function') cfxSaveNow();
+  else saveCfg();
+  renderChips(); renderFinal(); refreshSeedUI();
   return true;
 }
 /* 回填需求：把「需求」原文 + 「角色库」锁定词搬回左侧两块输入框。
@@ -574,7 +592,7 @@ async function loadHistDays() {
   if (histLoading) return;
   const dir = String((cfg.save && cfg.save.dir) || '').trim();
   if (!dir) {
-    $('#hist').innerHTML = '<div class="empty2">还没填「图片自动保存」目录：设置 → 图片自动保存</div>';
+    $('#hist').innerHTML = '<div class="empty2">还没填保存目录：请在「设置 → 图片保存 → 保存目录」中填写</div>';
     return;
   }
   histLoading = true;
@@ -915,6 +933,9 @@ function logAiRun(o) {
   if (o.plan && String(o.plan).trim()) {
     secs.push({ name: 'AI 规划（交稿前写的 <draft>）', text: String(o.plan).trim(), open: true });
   }
+  if (d.analysis && String(d.analysis).trim()) {
+    secs.push({ name: 'AI 重写分析（analysis）', text: String(d.analysis).trim(), open: true });
+  }
   if (!ok) {
     secs.push({ name: '错误', text: o.errMsg, open: true });
   } else if (o.finalData) {
@@ -938,9 +959,13 @@ function logAiRun(o) {
      上面各节都是拆开的字段，对不上号时以这里为准。 */
   if (o.raw && String(o.raw).trim()) secs.push({ name: '模型完整原文（按轮次，未经解析）', text: String(o.raw), open: true, noClip: true });
   const line = String(o.userText || '').split('\n').find(l => /^需求：/.test(l)) || '';
+  const rawTitle = String(o.rawReq || '').trim();
+  const title = /^(?:重写优化|看图重写|图片反推|追问)/.test(rawTitle)
+    ? rawTitle
+    : (line.replace(/^需求：/, '') || rawTitle || '选词');
   logAdd({
     kind: 'ai', ok,
-    title: (line.replace(/^需求：/, '') || '选词').slice(0, 60),
+    title: title.slice(0, 60),
     sub: ok
       ? `${pos.length} 正 / ${neg.length} 负${(o.tools || []).length ? ' · 工具 ' + o.tools.length + ' 次' : ''}`
       : String(o.errMsg).slice(0, 70),
@@ -956,13 +981,17 @@ function logAiRun(o) {
   });
 }
 /* ---- 出图：正向 / 负面 / 参数 / 工作流 / 结果 ---- */
-function shotParamsText() {
+function shotParamsText(clOverride) {
   const loras = (cfg.comfy.loras || []).filter(l => l && l.name);
+  const cl = clOverride !== undefined
+    ? (clOverride && clOverride.name ? clOverride : null)
+    : (cfg.charLora && cfg.charLora.name ? cfg.charLora : null);
   return [
     '模型：' + (cfg.comfy.sel || cfg.comfy.unet || cfg.comfy.ckpt || '-'),
     '采样器：' + (cfg.comfy.sampler || '-') + ' / 调度器：' + (cfg.comfy.scheduler || '-'),
     '步数：' + (+cfg.params.steps || '-') + ' · CFG：' + (+cfg.params.cfg || '-') + ' · 张数：' + (+cfg.params.batch || 1),
     'LoRA：' + (loras.length ? loras.map(l => `${l.name} ×${l.w}${l.off ? '（停用）' : ''}`).join(', ') : '无'),
+    ...(cl ? [`角色 LoRA：${cl.name} ×${loraW0(cl.w == null ? 1 : cl.w)}${cl.off ? '（停用）' : ''}`] : []),
     '工作流：' + (cfg.comfy.workflow ? '自定义（已做占位符替换 + 枚举校正）' : '内置最简')
   ].join('\n');
 }

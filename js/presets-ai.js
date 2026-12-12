@@ -66,7 +66,8 @@ function ccFillShow(kind, open) {
   const sel = $('#setAiThink');
   if (!sel) return;
   sel.addEventListener('change', e => {
-    aiThink().level = e.target.value;
+    if (!cfg.ai.think || typeof cfg.ai.think !== 'object') cfg.ai.think = aiThinkNorm(null);
+    cfg.ai.think.level = aiThinkNorm({ level: e.target.value }).level;
     THINK_SKIP.clear();
     aiPresetStash();
     saveCfg();
@@ -76,14 +77,16 @@ function ccFillShow(kind, open) {
   });
 })();
 /* 流式输出：跟接口预设走 —— 认不认 stream / alt=sse 是这套接口的属性。
-   开关只决定下一口请求怎么发，不会打断已经在跑的那一轮 */
+   开关只决定下一口请求怎么发，不会打断已经在跑的那一轮。
+   ⚠️ 设置页读的是 cfg.ai.stream，不能读 aiStreamOn()（后者在后台跑分镜 / 反推时会读到 revOv 的旧快照，导致勾选立刻弹回）。 */
 function syncAiStream() {
+  const on = !!cfg.ai.stream;
   const cb = $('#setAiStream');
-  if (cb) cb.checked = aiStreamOn();
+  if (cb) cb.checked = on;
   const bd = $('#setAiStreamBadge');
   if (bd) {
-    bd.textContent = aiStreamOn() ? '开启' : '关闭';
-    bd.className = 'cc-badge' + (aiStreamOn() ? ' on' : '');
+    bd.textContent = on ? '开启' : '关闭';
+    bd.className = 'cc-badge' + (on ? ' on' : '');
   }
 }
 (function bindAiStream() {
@@ -286,7 +289,7 @@ function aiPresetStale(p) {
 function aiPresetStash() {
   const p = aiPresetCur();
   if (!p) return;
-  p.kind = aiKind();
+  p.kind = cfg.ai.kind === 'gemini' ? 'gemini' : 'openai';
   p.base = cfg.ai.base; p.model = cfg.ai.model; p.key = cfg.ai.key;
   p.project = cfg.ai.project || '';
   p.auth = cfg.ai.auth === 'sa' ? 'sa' : 'key';
@@ -325,6 +328,8 @@ function renderAiPresets() {
   if (q) q.title = `当前接口预设：${cfg.ai.current}${cfg.ai.model ? ' · ' + cfg.ai.model : ''}（设置 → AI 选词接口 里可新增/改名/删除）`;
   const h = $('#aiPresetHint');
   if (h) h.textContent = `共 ${list.length} 套 · 当前「${cfg.ai.current}」· ${aiKind() === 'gemini' ? 'Gemini 协议' : 'OpenAI 兼容'} · ${aiPresetKeyTail()}`;
+  if (typeof revRenderOpts === 'function') { revRenderOpts(); if (typeof revSyncStat === 'function') revSyncStat(); }
+  if (typeof cmRenderAiOpts === 'function') cmRenderAiOpts();
 }
 /* 接口类型切换时，地址/模型两栏的含义完全不同，连提示一起换 */
 /* 切接口类型 / 切预设时，把「明显不属于这一侧」的地址和模型换掉。
@@ -383,7 +388,7 @@ function applyAiKindUi() {
   const rowKey = $('#aiKeyRow');
   if (rowKey) rowKey.style.display = sa ? 'none' : '';
   const pTip = $('#setAiProjectTip');
-  if (pTip) pTip.textContent = sa ? '完整版本必填；留空则用 JSON 里的 project_id' : 'Vertex 标准端点用；快速模式 / AI Studio 留空';
+  if (pTip) pTip.textContent = sa ? '优先使用此处填写值；留空则自动读取服务账号 JSON 中的 project_id' : 'Vertex 标准端点用；快速模式 / AI Studio 留空';
   const selA = $('#setAiAuth');
   if (selA) selA.value = sa ? 'sa' : 'key';
   const bA = $('#setAiAuthBadge');
@@ -767,6 +772,8 @@ function renderEngPresets() {
   }
   const h = $('#engPresetHint');
   if (h) h.textContent = `共 ${list.length} 套 · 当前「${engCurName()}」`;
+  if (typeof revRenderOpts === 'function') { revRenderOpts(); if (typeof revSyncStat === 'function') revSyncStat(); }
+  if (typeof cmRenderAiOpts === 'function') cmRenderAiOpts();
 }
 function engSyncMeow() {
   const m = meowNorm(cfg.ai.meow);
@@ -801,6 +808,7 @@ function engSyncUi() {
   engSyncMeow();
   syncAiAnti();
   syncAiSec();
+  syncAiThink();
 }
 /* 每个改字段的入口都要走一遍：回写当前引擎预设 → 存盘 → 刷界面 */
 function engTouch() {
@@ -941,8 +949,12 @@ function engMenuAction(act) {
     const v = String(prompt('改名为：', cur.name) || '').trim();
     if (!v || v === cur.name) return;
     if (list.some(p => p.name === v)) { toast('已经有同名预设了'); return; }
+    const oldName = cur.name;
     cur.name = v;
     cfg.eng.current = v;
+    if (cfg.rev && cfg.rev.eng === oldName) cfg.rev.eng = v;
+    if (cfg.comic && cfg.comic.eng === oldName) cfg.comic.eng = v;
+    if (cfg.comic && cfg.comic.execEng === oldName) cfg.comic.execEng = v;
     saveCfg(); engSyncUi();
     toast('已改名为「' + v + '」');
     return;
@@ -963,10 +975,10 @@ function engMenuAction(act) {
 /* 思考强度跟接口预设走：设置页这一行显示的就是当前这套「实际会发出去什么」。
    模型不认（被 400 拒过）时徽章直接说「本模型不支持」，免得人以为改了不起作用 */
 function syncAiThink() {
-  const lv = aiThinkLevel();
+  const lv = aiThinkNorm(cfg.ai.think).level;
   const sel = $('#setAiThink');
   if (sel) sel.value = lv;
-  const bad = thinkSkipped();
+  const bad = THINK_SKIP.has(`${cfg.ai.current}|${cfg.ai.model}|${lv}`);
   const bd = $('#setAiThinkBadge');
   if (bd) {
     bd.textContent = bad ? '本模型不支持' : THINK_NAME[lv];
@@ -975,16 +987,20 @@ function syncAiThink() {
   const h = $('#setAiThinkHint');
   if (h) {
     const tail = ` · 只对「${cfg.ai.current}」这一套生效`;
-    if (lv === 'auto') h.textContent = '默认（不传思考参数）' + tail;
-    else if (bad) h.textContent = `模型不支持 ${thinkParamTextFor(lv)}，已回退默认` + tail;
-    else h.textContent = `当前档位：${thinkParamTextFor(lv)}` + tail;
+    const meowNo = typeof engMeowOn === 'function' && engMeowOn() && meowNorm(cfg.ai.meow).noThink;
+    const genNo = typeof engGenesisCorridorOn === 'function' && engGenesisCorridorOn() && genesisNorm(cfg.ai.genesis).noThink;
+    const ov = (lv === 'auto' && (meowNo || genNo)) ? `（当前被破甲引擎「${engCurName()}」的压制思考覆盖）` : '';
+    if (lv === 'auto') h.textContent = '默认（不传思考参数）' + tail + ov;
+    else if (bad) h.textContent = `模型不支持 ${thinkParamTextFor(lv, cfg.ai.kind, cfg.ai.model)}，已回退默认` + tail + ov;
+    else h.textContent = `当前档位：${thinkParamTextFor(lv, cfg.ai.kind, cfg.ai.model)}` + tail + ov;
   }
 }
 /* 不管「当前是否被跳过」都要算出来的参数串，给提示文案用 */
-function thinkParamTextFor(lv) {
+function thinkParamTextFor(lv, kind, model) {
   if (!lv || lv === 'auto') return '';
-  if (aiKind() === 'gemini') {
-    return thinkIsGemini3()
+  const k = kind ? (kind === 'gemini' ? 'gemini' : 'openai') : aiKind();
+  if (k === 'gemini') {
+    return thinkIsGemini3(model)
       ? `thinkingConfig.thinkingLevel=${thinkGeminiLevel(lv)}`
       : `thinkingConfig.thinkingBudget=${THINK_BUDGET[lv]}`;
   }

@@ -94,12 +94,8 @@ async function adoptServedBase() {
     return isAuto;
   } catch (e) { return false; }
 }
-async function comfyFetch(path, opts, ms) {
-  const ctl = new AbortController();
-  const t = setTimeout(() => ctl.abort(), ms || 25000);
-  try {
-    return await fetch(comfyUrl() + path, Object.assign({ signal: ctl.signal }, opts || {}));
-  } finally { clearTimeout(t); }
+async function comfyFetch(path, opts) {
+  return fetch(comfyUrl() + path, Object.assign({}, opts || {}));
 }
 /* ---- 中断：出图途中可以随时掐掉，已出的图全部留着 ---- */
 /* 单点说明：
@@ -109,17 +105,16 @@ async function comfyFetch(path, opts, ms) {
 let genCtl = null;
 let curPid = null;
 let genAbort = false;
+let genOwner = '';
 let genToken = 0;
 function abortErr() { const e = new Error('已中断'); e.name = 'UserAbort'; return e; }
 function checkAbort() { if (genAbort) throw abortErr(); }
-async function comfyFetchTracked(path, opts, ms) {
+async function comfyFetchTracked(path, opts) {
   const ctl = new AbortController();
-  const t = setTimeout(() => ctl.abort(), ms || 12000);
   genCtl = ctl;
   try {
     return await fetch(comfyUrl() + path, Object.assign({ signal: ctl.signal }, opts || {}));
   } finally {
-    clearTimeout(t);
     if (genCtl === ctl) genCtl = null;
   }
 }
@@ -198,8 +193,8 @@ function renderComfyPop(kind) {
   if (kind === 'ok') {
     diag.className = 'cp-diag ok';
     diag.textContent = '● 已连接，/system_stats 有响应';
-    acts.innerHTML = btn('meta', '读取模型列表', true) + btn('retry', '重连') + btn('set', '打开设置');
-    tip.innerHTML = '底模下拉是空的就点「读取模型列表」。出图报错另有提示，见设置 → ComfyUI。';
+    acts.innerHTML = btn('meta', '读取模型列表', true) + btn('retry', '重连') + btn('set', '打开生图配置');
+    tip.innerHTML = '底模下拉为空时点「读取模型列表」；服务地址与出图配置见「ComfyUI 生图配置」。';
     return;
   }
   if (kind === 'path') {
@@ -207,7 +202,7 @@ function renderComfyPop(kind) {
     diag.innerHTML = '● <b>这个地址有服务，但路径不对</b><br>'
       + '探测 <code>/system_stats</code> 拿到了非 200 的响应。多半是地址少了一段：本地服务要填 '
       + '<code>http://127.0.0.1:8199/comfy</code>，不是裸的 8199。';
-    acts.innerHTML = btn('proxy', '改用本地服务 8199', true) + btn('set', '打开设置');
+    acts.innerHTML = btn('proxy', '改用本地服务 8199', true) + btn('set', '打开生图配置');
     tip.innerHTML = '双击根目录 <code>启动工作台.bat</code> 会自动填好这个地址，通常不用手改。';
     return;
   }
@@ -217,15 +212,15 @@ function renderComfyPop(kind) {
       : 'ComfyUI 默认只放行 Host 与 Origin 完全一致（含端口）的请求，页面在 ' + location.origin + ' 上，所以被挡。';
     diag.className = 'cp-diag warn';
     diag.innerHTML = '● <b>服务在跑，但浏览器把响应拦了</b><br>这个端口有东西在应答，只是 ComfyUI 没开 CORS 头。' + why;
-    acts.innerHTML = btn('proxy', '改用本地服务 8199', true) + btn('retry', '重试直连') + btn('set', '打开设置');
-    tip.innerHTML = '<b>两条路，任选：</b><br>'
-      + '① 双击根目录 <code>启动工作台.bat</code>：页面改由本地服务托管，请求走同源转发（酒馆的智绘姬就是这个做法），一次配好以后都能用。<br>'
-      + '② 用带 CORS 的方式启动 ComfyUI：<code>F:\\ComfyUI-aki-v3\\ComfyUI-cors-enabled.bat</code>（等价于加 <code>--enable-cors-header=*</code>）。';
+    acts.innerHTML = btn('proxy', '改用本地服务 8199', true) + btn('retry', '重试直连') + btn('set', '打开生图配置');
+    tip.innerHTML = '<b>两条解决方式：</b><br>'
+      + '① 双击根目录 <code>启动工作台.bat</code>：由本地服务托管页面并同源转发请求，无需改动 ComfyUI 启动参数。<br>'
+      + '② 启动 ComfyUI 时附加参数 <code>--enable-cors-header=*</code> 以开启跨域响应头。';
     return;
   }
   diag.className = 'cp-diag bad';
   diag.innerHTML = '● <b>这个地址没人应答</b><br>端口没开，或者 ComfyUI 还没启动完。';
-  acts.innerHTML = btn('retry', '重试', true) + btn('proxy', '试试代理 8199') + btn('set', '打开设置');
+  acts.innerHTML = btn('retry', '重试', true) + btn('proxy', '试试代理 8199') + btn('set', '打开生图配置');
   tip.innerHTML = '先看 ComfyUI 那个黑窗口最后一行有没有 <code>To see the GUI go to: http://127.0.0.1:8188</code>。'
     + '如果你只起了代理而没起 ComfyUI，8199 也会连不上。';
 }
@@ -251,7 +246,8 @@ $('#comfyPop').addEventListener('click', async e => {
   if (act === 'meta') { closeComfyPop(); const ok = await loadComfyMeta(); toast(ok ? '已读取模型列表' : '读取失败，看「ComfyUI 生图配置」里的提示'); return; }
   if (act === 'set') {
     closeComfyPop();
-    syncSetForm(); showDrawer('#drawerSet');
+    if (typeof openCfx === 'function') openCfx();
+    else showDrawer('#drawerCfx');
     const row = $('#setComfyBase');
     if (row) setTimeout(() => row.scrollIntoView({ block: 'center' }), 60);
     return;
@@ -337,18 +333,15 @@ function ckptSplit(name) {
   return { clip: anima, vae: anima, known: false };
 }
 async function ckptProbeOne(name) {
-  const ctl = new AbortController();
-  const t = setTimeout(() => ctl.abort(), 2500);
   try {
     const r = await fetch(svcBase() + '/__wb_ckptinfo?dir=checkpoints&name=' + encodeURIComponent(name),
-      { cache: 'no-store', signal: ctl.signal });
+      { cache: 'no-store' });
     if (!r.ok) return null;
     const j = await r.json();
     if (!j || !j.ok) return null;
     comfy.ckptInfo[name] = { clip: !!j.clip, vae: !!j.vae, keys: +j.keys || 0, prefix: String(j.prefix || '') };
     return comfy.ckptInfo[name];
   } catch (e) { return null; }
-  finally { clearTimeout(t); }
 }
 async function ckptProbe(names) {
   const list = (names || []).filter(n => n && !ckptInfo(n));
@@ -531,6 +524,8 @@ async function loadComfyMeta() {
     const lreq = ((lo || {}).input || {}).required || {};
     comfy.loras = (lreq.lora_name && lreq.lora_name[0]) || [];
     renderLoraPicker();
+    if (typeof renderCharLoraPicker === 'function') renderCharLoraPicker();
+    if (typeof cmRenderCharLoraPicker === 'function') cmRenderCharLoraPicker();
     saveCfg();
     try { renderCfxStat(); } catch (e) { }
     return true;
@@ -549,9 +544,9 @@ function currentSize() {
     h: Math.max(1, Math.round(rh * rb))
   };
 }
-function defWorkflow(pos, neg, seed, batch) {
+function defWorkflow(pos, neg, seed, batch, opts) {
   /* MOSS-SFT 是另一套架构（Flux2 latent + AuraFlow shift + 可选 SLG），不走下面这条 Anima 链 */
-  if (cfg.comfy.arch === 'mossSft') return cfxMossSftGraph(pos, neg, seed, batch);
+  if (cfg.comfy.arch === 'mossSft') return cfxMossSftGraph(pos, neg, seed, batch, opts);
   /* batch 由调用方指定：逐张出图时固定 1，别再读全局张数，否则一张任务又出 N 张 */
   const m = selMode();
   const unet = m.mode === 'unet';
@@ -577,21 +572,36 @@ function defWorkflow(pos, neg, seed, batch) {
       vaeRef = ['12', 0];
     }
   }
-  const sz = currentSize();
+  const sz = (opts && +opts.w > 0 && +opts.h > 0)
+    ? { w: Math.max(1, Math.round(+opts.w)), h: Math.max(1, Math.round(+opts.h)) }
+    : currentSize();
   let modelRef = ['4', 0];
   // LoRA 链（off=true 的条目留在栈里但不进图：不加载文件、不计入链，等于「暂时关掉」）
-  (cfg.comfy.loras || []).filter(l => l && l.name && !l.off).forEach((l, i) => {
+  const cl = (opts && opts.skipCharLora) ? null
+    : (opts && opts.charLora !== undefined ? opts.charLora
+      : (typeof charLoraActive === 'function' ? charLoraActive() : null));
+  const clKey = cl ? String(cl.name).replace(/\\/g, '/').toLowerCase() : '';
+  (cfg.comfy.loras || []).filter(l => l && l.name && !l.off && (!clKey || String(l.name).replace(/\\/g, '/').toLowerCase() !== clKey)).forEach((l, i) => {
     const id = 'lora' + i;
     /* l.c 可选＝文本编码器强度（WeiLin LoraStack 的 text_encoder_weight）。
        不写就沿用 w，和以前一致；从工作流搬过来的 LoRA 带 c=1，保持原图手感。 */
+    const wm = (l.w != null && l.w !== '' && Number.isFinite(+l.w)) ? +l.w : 1;
+    const wc = (l.c === 0 || (l.c != null && l.c !== '' && Number.isFinite(+l.c))) ? +l.c : wm;
     wf[id] = { class_type: 'LoraLoader', inputs: {
-      lora_name: l.name, strength_model: +l.w || 1,
-      strength_clip: (l.c === 0 || l.c) ? +l.c : (+l.w || 1),
+      lora_name: l.name, strength_model: wm,
+      strength_clip: wc,
       model: modelRef, clip: clipRef } };
     modelRef = [id, 0]; clipRef = [id, 1];
   });
+  if (cl) {
+    wf.charLora = { class_type: 'LoraLoader', inputs: {
+      lora_name: cl.name, strength_model: cl.w, strength_clip: cl.w,
+      model: modelRef, clip: clipRef } };
+    modelRef = ['charLora', 0]; clipRef = ['charLora', 1];
+  }
   wf['3'] = { class_type: 'KSampler', inputs: {
-    seed: seed, steps: +cfg.params.steps || 28, cfg: +cfg.params.cfg || 7,
+    seed: seed, steps: (+cfg.params.steps >= 1 ? +cfg.params.steps : 28),
+    cfg: (cfg.params.cfg !== '' && cfg.params.cfg != null && Number.isFinite(+cfg.params.cfg) && +cfg.params.cfg >= 0) ? +cfg.params.cfg : 7,
     sampler_name: cfg.comfy.sampler || 'euler_ancestral', scheduler: cfg.comfy.scheduler || 'normal',
     denoise: 1, model: modelRef, positive: ['6', 0], negative: ['7', 0], latent_image: ['5', 0] } };
   wf['5'] = { class_type: 'EmptyLatentImage', inputs: { width: sz.w, height: sz.h, batch_size: Math.max(1, Math.min(8, +(batch || 1))) } };
@@ -604,7 +614,7 @@ function defWorkflow(pos, neg, seed, batch) {
 /* 图里若带「放大链」，那颗 1 步采样器（SeedVR2 用）的 steps/cfg/采样器是算法固定的（1 步 / cfg1 / euler），
    跟面板上的出图参数无关；面板参数灌进去会跑歪（还慢十倍）。判据：顺着 model 线往上找，
    落在 unet_name 带 seedvr 的 UNETLoader 上。内置预设已不含放大段，这条逻辑留给用户自贴的放大图。 */
-function cfxIsUpscaleSampler(out, id) {
+function cfxIsSeedvrSampler(out, id) {
   let ref = ((out[id] || {}).inputs || {}).model;
   for (let d = 0; d < 6 && Array.isArray(ref); d++) {
     const m = out[ref[0]];
@@ -615,6 +625,29 @@ function cfxIsUpscaleSampler(out, id) {
     ref = (m.inputs || {}).model;
   }
   return false;
+}
+function cfxIsUpscaleSampler(out, id) {
+  const inp = (out[id] || {}).inputs || {};
+  /* 两段式精修：denoise < 1 且 latent 来自潜空间放大，或来自「VAEDecode → 像素放大 → VAEEncode」链路 = 第二段重绘，参数由图里写死 */
+  const lat = inp.latent_image;
+  if (Array.isArray(lat) && +inp.denoise < 1) {
+    const src = out[lat[0]];
+    const cls = src && String(src.class_type || '');
+    if (/^(LatentUpscaleBy|LatentUpscale)$/.test(cls || '')) return true;
+    if (/^VAEEncode/i.test(cls || '')) {
+      let ref = (src.inputs || {}).pixels, sawScale = false;
+      for (let d = 0; d < 8 && Array.isArray(ref); d++) {
+        const n = out[ref[0]];
+        if (!n) break;
+        const c = String(n.class_type || '');
+        if (/^(ImageScale|ImageScaleBy|ImageUpscaleWithModel)$/.test(c)) sawScale = true;
+        if (/^VAEDecode/i.test(c)) return sawScale;
+        const ni = n.inputs || {};
+        ref = Array.isArray(ni.image) ? ni.image : (Array.isArray(ni.images) ? ni.images : null);
+      }
+    }
+  }
+  return cfxIsSeedvrSampler(out, id);
 }
 function findTextNode(wf, linkId, depth) {
   if (!linkId || depth > 6) return null;
@@ -664,6 +697,7 @@ function injectWorkflow(wf, o) {
     if ('batch_size' in inp && 'width' in inp) inp.batch_size = o.batch;
   });
   cfxSyncModelNode(out);
+  cfxInjectCharLora(out, o && o.charLora !== undefined ? o.charLora : undefined);
   return out;
 }
 /* Flux2/MOSS 参数注入：只碰这四类节点，别的图原样返回。
@@ -737,6 +771,132 @@ function cfxPatchCkptClipVae(out) {
     });
   });
   return (cId ? 1 : 0) + (vId ? 1 : 0);
+}
+/* 全局角色 LoRA 注入（自定义工作流用）：不跟生图预设走，配置了就对所有预设生效。
+   已存在同名 LoRA 节点时只同步权重不重复挂；否则插在非 SeedVR2 采样器/Guider 前（两段精修二段一并接入），
+   能唯一回溯到文本编码 clip 时用 LoraLoader 同步作用于 model+clip，否则退回 LoraLoaderModelOnly。 */
+function cfxInjectCharLora(out, clOverride) {
+  if (!out || typeof out !== 'object') return 0;
+  const cl = clOverride !== undefined
+    ? clOverride
+    : (typeof charLoraActive === 'function' ? charLoraActive() : null);
+  if (!cl) return 0;
+  const wantKey = String(cl.name).replace(/\\/g, '/').toLowerCase();
+  const ids = Object.keys(out);
+  let updated = 0;
+  ids.forEach(id => {
+    const nd = out[id];
+    if (!nd || !nd.inputs) return;
+    const cls = String(nd.class_type || '');
+    if (/^LoraLoader/i.test(cls) && typeof nd.inputs.lora_name === 'string'
+        && nd.inputs.lora_name.replace(/\\/g, '/').toLowerCase() === wantKey) {
+      nd.inputs.strength_model = cl.w;
+      if ('strength_clip' in nd.inputs) nd.inputs.strength_clip = cl.w;
+      updated++;
+    }
+  });
+  if (updated) return updated;
+
+  const used = new Set(ids);
+  const free = p => { let i = 0, s = p; while (used.has(s)) { i++; s = p + i; } used.add(s); return s; };
+
+  const pickTargets = re => ids.filter(id => {
+    const nd = out[id];
+    if (!nd || !nd.inputs || !Array.isArray(nd.inputs.model)) return false;
+    const cls = String(nd.class_type || '');
+    if (!re.test(cls) || /KSamplerSelect/i.test(cls) || cfxIsSeedvrSampler(out, id)) return false;
+    return true;
+  });
+  const collectClipUsers = (link, found, seen, depth, wired) => {
+    if (!Array.isArray(link) || depth > 8) return;
+    const nid = String(link[0]);
+    if (seen.has(nid)) return;
+    seen.add(nid);
+    const nd = out[nid];
+    if (!nd || !nd.inputs) return;
+    if (Array.isArray(nd.inputs.clip)) {
+      if (!wired.has(nid)) found.add(nid);
+      return;
+    }
+    ['positive', 'negative', 'conditioning', 'conditioning_1', 'conditioning_2', 'conditioning_to', 'conditioning_from'].forEach(k => {
+      if (Array.isArray(nd.inputs[k])) collectClipUsers(nd.inputs[k], found, seen, depth + 1, wired);
+    });
+  };
+  const reachesAny = (startId, forbidSet) => {
+    const vis = new Set(), stk = [String(startId)];
+    while (stk.length) {
+      const cur = stk.pop();
+      if (forbidSet.has(cur)) return true;
+      if (vis.has(cur)) continue;
+      vis.add(cur);
+      const inp = (out[cur] && out[cur].inputs) || {};
+      Object.keys(inp).forEach(k => {
+        const v = inp[k];
+        if (Array.isArray(v) && v.length >= 1) stk.push(String(v[0]));
+      });
+    }
+    return false;
+  };
+  let targets = pickTargets(/^(?:KSampler|KSamplerAdvanced|SamplerCustom|CFGGuider|BasicGuider|DualCFGGuider)$/i);
+  if (!targets.length) targets = pickTargets(/Sampler|Guider/i);
+  if (targets.length) {
+    const groups = new Map();
+    targets.forEach(id => {
+      const src = out[id].inputs.model;
+      const k = JSON.stringify(src);
+      if (!groups.has(k)) groups.set(k, { src, ids: [] });
+      groups.get(k).ids.push(id);
+    });
+    const wiredClip = new Set();
+    groups.forEach(({ src, ids: gIds }) => {
+      const nid = free('charLora');
+      const clipUsers = new Set(), seen = new Set();
+      gIds.forEach(tid => {
+        const ti = (out[tid] && out[tid].inputs) || {};
+        ['positive', 'negative', 'conditioning'].forEach(k => collectClipUsers(ti[k], clipUsers, seen, 0, wiredClip));
+      });
+      const clipSrcs = new Map();
+      clipUsers.forEach(cid => {
+        const cs = out[cid].inputs.clip;
+        clipSrcs.set(JSON.stringify(cs), cs);
+      });
+      if (clipSrcs.size === 1 && !reachesAny(src[0], clipUsers)) {
+        const clipSrc = clipSrcs.values().next().value;
+        out[nid] = { class_type: 'LoraLoader', inputs: {
+          model: src, clip: clipSrc, lora_name: cl.name, strength_model: cl.w, strength_clip: cl.w } };
+        clipUsers.forEach(cid => {
+          out[cid].inputs.clip = [nid, 1];
+          wiredClip.add(cid);
+        });
+      } else {
+        out[nid] = { class_type: 'LoraLoaderModelOnly', inputs: { model: src, lora_name: cl.name, strength_model: cl.w } };
+      }
+      gIds.forEach(tid => { out[tid].inputs.model = [nid, 0]; });
+    });
+    return groups.size;
+  }
+
+  const loaderId = ids.find(id => {
+    const nd = out[id] || {}, cls = String(nd.class_type || ''), inp = nd.inputs || {};
+    if (/^UNETLoader$/.test(cls)) return !/seedvr/i.test(String(inp.unet_name || ''));
+    return /^CheckpointLoaderSimple$/.test(cls);
+  });
+  if (!loaderId) return 0;
+  const nid = free('charLora');
+  let rewired = 0;
+  ids.forEach(id => {
+    const inp = (out[id] || {}).inputs || {};
+    Object.keys(inp).forEach(k => {
+      const v = inp[k];
+      if (Array.isArray(v) && String(v[0]) === String(loaderId) && +v[1] === 0) {
+        inp[k] = [nid, 0];
+        rewired++;
+      }
+    });
+  });
+  if (!rewired) return 0;
+  out[nid] = { class_type: 'LoraLoaderModelOnly', inputs: { model: [loaderId, 0], lora_name: cl.name, strength_model: cl.w } };
+  return 1;
 }
 function parseCustomWorkflow() {
   const s = (cfg.comfy.workflow || '').trim();
@@ -837,18 +997,23 @@ async function svcPost(path, body) {
   return j;
 }
 let saveWarned = false;
-async function autoSaveImages(urls, baseOverride) {
+async function autoSaveImages(urls, baseOverride, saveOpt) {
   const s = cfg.save || {};
   if (!s.on) return [];
   const dir = String(s.dir || '').trim();
   if (!dir) return [];
-  const files = urls.map(u => {
+  const so = (saveOpt && typeof saveOpt === 'object') ? saveOpt : {};
+  const files = urls.map((u, idx) => {
     const q = new URLSearchParams(u.split('?')[1] || '');
-    return { filename: q.get('filename') || '', subfolder: q.get('subfolder') || '', type: q.get('type') || 'output' };
+    const f = { filename: q.get('filename') || '', subfolder: q.get('subfolder') || '', type: q.get('type') || 'output' };
+    if (so.saveAs) f.saveAs = urls.length > 1 ? `${so.saveAs}_${idx + 1}` : so.saveAs;
+    return f;
   }).filter(f => f.filename);
   if (!files.length) return [];
   try {
-    const d = await svcPost('/__wb_save', { dir, sub: !!s.sub, files, base: baseOverride || comfyRawUrl() });
+    const payload = { dir, sub: !!s.sub, files, base: baseOverride || comfyRawUrl() };
+    if (so.subdir) payload.subdir = so.subdir;
+    const d = await svcPost('/__wb_save', payload);
     if (d.errors && d.errors.length) toast('有图没存成：' + d.errors[0], 5200);
     saveWarned = false;
     return d.saved || [];
@@ -916,7 +1081,7 @@ function fmtIssues(issues) {
    不直接用 AbortController 走正常流程，是因为循环里有 sleep 和多处 await，
    标记位能让它们在任何一处醒过来就退出，且已出的图不会丢。 */
 function abortGen() {
-  if (!genBusy || genAbort) return;
+  if (!genBusy || genOwner !== 'main' || genAbort) return;
   genAbort = true;
   const btn = $('#btnGenImage');
   if (btn) { btn.className = 'btn danger wide'; btn.disabled = true; btn.innerHTML = '<span class="spin"></span> 中断中…'; }
@@ -937,6 +1102,7 @@ async function generateImage(opts) {
   const reqNow = String(($('#req') && $('#req').value) || '').trim();
   const lockNow = String(cfg.charLock || '').trim();
   genBusy = true;
+  genOwner = 'main';
   genAbort = false;
   curPid = null;
   ++genToken;
@@ -995,7 +1161,8 @@ async function generateImage(opts) {
       const seed = (cfg.seedLock && cfg.seed) ? cfg.seed : Math.floor(Math.random() * 1e15);
       cfg.seed = seed;
       refreshSeedUI();   /* 锁着要把「这一张用的种子」显示出来，没锁也别让框停在上一次的值 */
-      const o = { pos: posF, neg, seed, steps: +cfg.params.steps || 28, cfg: +cfg.params.cfg || 7,
+      const o = { pos: posF, neg, seed, steps: (+cfg.params.steps >= 1 ? +cfg.params.steps : 28),
+        cfg: (cfg.params.cfg !== '' && cfg.params.cfg != null && Number.isFinite(+cfg.params.cfg) && +cfg.params.cfg >= 0) ? +cfg.params.cfg : 7,
         sampler: cfg.comfy.sampler, scheduler: cfg.comfy.scheduler, w: sz.w, h: sz.h, batch: 1 };
       let wf = parseCustomWorkflow();
       if (!wf) wf = defWorkflow(posF, neg, seed, 1);   // 一张一个任务：batch 固定 1
@@ -1050,14 +1217,14 @@ async function generateImage(opts) {
       setStage(pre + tag + who + '排队/生成中…', base + 4);
       let urls = [];
       let retryThis = false;       /* 这轮作废，回 for 顶部按「分离加载」重搭一次图 */
-      while (Date.now() - t0 < 10 * 60 * 1000) {
+      while (true) {
         checkAbort();
         await sleep(1000);
         checkAbort();
         const secs = Math.round((Date.now() - t0) / 1000);
         setStage(pre + tag + who + `生成中 ${secs}s`, base + Math.min(span * 0.9, 6 + secs * (span / 14)));
         let h;
-        try { const hr = await comfyFetchTracked('/history/' + pid, {}, 12000); h = await hr.json(); }
+        try { const hr = await comfyFetchTracked('/history/' + pid, {}); h = await hr.json(); }
         catch (e) {
           if (genAbort) throw abortErr();   /* 中断时这里会 abort 掉请求，别当成网络抖动丢掉 */
           continue;
@@ -1181,7 +1348,7 @@ async function generateImage(opts) {
       toast(`已中断${done ? `，保留已出的 ${done} 张` : ''}`, 2600);
     } else {
       /* 报错直出原文（2026-11-18 用户要求）：不加「出图失败：」「第 N/M 张失败：」前缀，toast 也不截首行 */
-      const m = (e && e.name === 'AbortError') ? '请求超时' : String((e && e.message) || e || '未知错误');
+      const m = String((e && e.message) || e || '未知错误');
       setStage(done ? `完成 ${done} 张，第 ${at} 张失败` : '失败', done ? Math.round(done / total * 100) : 0);
       const canDrop = !!cfg.comfy.workflow;
       $('#stageMsg').innerHTML = `<div class="msg err" style="margin-top:8px;white-space:pre-wrap;word-break:break-word;line-height:1.6">${esc(m)}</div>`
@@ -1209,6 +1376,7 @@ async function generateImage(opts) {
     }
   } finally {
     genBusy = false;
+    genOwner = '';
     genAbort = false;
     curPid = null;
     genCtl = null;
@@ -1234,7 +1402,9 @@ function fmtSec(ms) { return ms >= 1000 ? (ms / 1000).toFixed(1) + 's' : Math.ro
 
 /* ---- 单张出图原语（连续漫画流水线复用）：独立跑完一张，不清空主工作台出图区，
    照常复用连接检查、模型/CLIP/VAE 体检、内置/自定义工作流、自动保存、本次历史与日志 ---- */
-function comfyAbortCurrent() {
+function comfyAbortCurrent(owner) {
+  if (!genBusy) return;
+  if (owner && genOwner !== owner) return;
   genAbort = true;
   if (genCtl) { try { genCtl.abort(); } catch (e) { } }
   comfyInterrupt(curPid);
@@ -1250,8 +1420,11 @@ async function comfyRunOne(item, hooks) {
   const lbl = String((item && item.label) || '');
   const reqNow = String((item && item.req) || '');
   const lockNow = String((item && item.lock) || '');
-  const sz = currentSize();
+  const sz = (item && +item.w > 0 && +item.h > 0)
+    ? { w: Math.max(1, Math.round(+item.w)), h: Math.max(1, Math.round(+item.h)) }
+    : currentSize();
   genBusy = true;
+  genOwner = 'comic';
   genAbort = false;
   curPid = null;
   ++genToken;
@@ -1278,16 +1451,18 @@ async function comfyRunOne(item, hooks) {
         : ((cfg.seedLock && cfg.seed) ? cfg.seed : Math.floor(Math.random() * 1e15));
       cfg.seed = seed;
       refreshSeedUI();
+      const clOpt = (item && item.charLora !== undefined) ? item.charLora : undefined;
       const o = {
         pos, neg, seed,
-        steps: +cfg.params.steps || 28,
-        cfg: +cfg.params.cfg || 7,
+        steps: (+cfg.params.steps >= 1 ? +cfg.params.steps : 28),
+        cfg: (cfg.params.cfg !== '' && cfg.params.cfg != null && Number.isFinite(+cfg.params.cfg) && +cfg.params.cfg >= 0) ? +cfg.params.cfg : 7,
         sampler: cfg.comfy.sampler,
         scheduler: cfg.comfy.scheduler,
-        w: sz.w, h: sz.h, batch: 1
+        w: sz.w, h: sz.h, batch: 1,
+        ...(clOpt !== undefined ? { charLora: clOpt } : {})
       };
       let wf = parseCustomWorkflow();
-      if (!wf) wf = defWorkflow(pos, neg, seed, 1);
+      if (!wf) wf = defWorkflow(pos, neg, seed, 1, { w: sz.w, h: sz.h, ...(clOpt !== undefined ? { charLora: clOpt } : {}) });
       else wf = injectWorkflow(wf, o);
       const wfLoras = shotLoras(wf);
       lastShot = { pos, neg, seed, o, sz, wf, lbl, loras: wfLoras };
@@ -1325,14 +1500,14 @@ async function comfyRunOne(item, hooks) {
       say('排队/生成中…', 15);
       let urls = [];
       let retryThis = false;
-      while (Date.now() - t0 < 10 * 60 * 1000) {
+      while (true) {
         if (isAborted()) throw abortErr();
         await sleep(1000);
         if (isAborted()) throw abortErr();
         const secs = Math.round((Date.now() - t0) / 1000);
         say(`生成中 ${secs}s`, Math.min(92, 18 + secs * 4));
         let hist;
-        try { const hr = await comfyFetchTracked('/history/' + pid, {}, 12000); hist = await hr.json(); }
+        try { const hr = await comfyFetchTracked('/history/' + pid, {}); hist = await hr.json(); }
         catch (e) { if (isAborted()) throw abortErr(); continue; }
         if (isAborted()) throw abortErr();
         const job = hist && hist[pid];
@@ -1364,7 +1539,7 @@ async function comfyRunOne(item, hooks) {
       if (retryThis) continue;
       if (!urls.length) throw new Error('等太久没出图，去 ComfyUI 队列看看');
       const took = Date.now() - t0;
-      const saved = await autoSaveImages(urls);
+      const saved = await autoSaveImages(urls, undefined, item && item.saveOpt);
       const isRemote = comfyIsRemote(comfyRawUrl());
       const fullUrls = urls.map((u, k) => shotImgUrl(u, saved[k] || '', isRemote));
       const meta = {
@@ -1375,9 +1550,9 @@ async function comfyRunOne(item, hooks) {
       pushHistory(urls, meta);
       try {
         logImg({
-          title: `漫画出图${lbl ? ' · ' + lbl : ''} · ${sz.w}×${sz.h}`,
+          title: `连图出图${lbl ? ' · ' + lbl : ''} · ${sz.w}×${sz.h}`,
           pos, neg, seed, w: sz.w, h: sz.h, steps: o.steps, cfg: o.cfg, took,
-          params: shotParamsText(),
+          params: shotParamsText(clOpt),
           wf: JSON.stringify(wf, null, 2),
           saved: saved.filter(Boolean)[0] || '',
           result: urls.map((u, k) => `${comfyRawUrl()}${u}` + (saved[k] ? `\n已保存：${saved[k]}` : '')).join('\n')
@@ -1394,7 +1569,7 @@ async function comfyRunOne(item, hooks) {
     try {
       const s = lastShot || { pos, neg, seed: cfg.seed, o: { steps: cfg.params.steps, cfg: cfg.params.cfg }, sz, wf: null };
       logImg({
-        title: `漫画出图失败${lbl ? ' · ' + lbl : ''}`,
+        title: `连图出图失败${lbl ? ' · ' + lbl : ''}`,
         err: String((e && e.message) || e || '未知错误'),
         pos: s.pos, neg: s.neg, seed: s.seed, w: s.sz.w, h: s.sz.h,
         steps: s.o.steps, cfg: s.o.cfg, took: 0,
@@ -1405,6 +1580,7 @@ async function comfyRunOne(item, hooks) {
     throw e;
   } finally {
     genBusy = false;
+    genOwner = '';
     genAbort = false;
     curPid = null;
     genCtl = null;

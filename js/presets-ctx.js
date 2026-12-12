@@ -91,7 +91,7 @@ function ccEditorHtml(e) {
       <div><label>备用触发词（任一命中，逗号分隔）</label><input type="text" data-f="andTriggerWords" value="${esc(e.andTriggerWords || '')}" placeholder="与触发词并列，两组里任一命中就发"></div>
     </div>
     <div><label>内容</label><textarea data-f="content" placeholder="这里写的内容会按角色拼进提示词">${esc(e.content || '')}</textarea></div>
-    <div class="tip">占位符：{{需求}} {{追问}} {{风格}} {{锁定词}} {{日期}} {{NSFW}}；整行 // 或块注释不发送。assistant 条目会作为独立消息插在用户消息之前。</div>
+    <div class="tip">占位符：{{需求}} {{追问}} {{锁定词}} {{日期}} {{NSFW}}；整行 // 或 /* */ 块注释不发送。assistant 条目会作为独立消息插在用户消息之前。</div>
     <div class="row" style="gap:6px">
       <button class="btn mini" data-act="dup">复制条目</button>
       <span class="sp" style="margin-left:auto"></span>
@@ -134,18 +134,18 @@ function ccDefEditorHtml(m) {
   const over = m.edited();
   const isPre = m.role === 'assistant';
   const label = isPre ? '内容（固定 assistant 角色，作为一条「已经发生过」的消息插在需求之前）' : '内容（固定 system 角色，放在系统提示词最前）';
-  const ph = isPre ? '留空 = MOSS 流派自动接上一次正文；建议贴几千字叙事原文' : '留空 = 回到内置默认规则';
+  const ph = isPre ? '留空 = MOSS 流派自动衔接上一轮正文；手写时宜贴入 1 万字以上叙事正文' : '留空 = 回到内置默认规则';
   return `
   <div class="cc-editor cc-defed" data-editor="${m.id}">
     <div><label>${label}</label>
       <textarea data-f="content" data-pre="${isPre ? 1 : 0}" rows="${isPre ? 10 : 6}" placeholder="${ph}">${esc(txt)}</textarea></div>
-    <div class="tip">${esc(m.tip || '「库信息 + 交稿格式」由程序自动拼在它后面，库信息在列表第二行可以单独改。清空内容再收起＝回到内置默认规则；关掉上面那个开关＝完全不用默认提示词，只发你自己加的条目。')}</div>
+    <div class="tip">${esc(m.tip || '「交稿格式」由程序自动拼在它后面。清空内容并收起＝恢复内置默认规则；关闭开关＝不发送默认提示词，仅发送其余启用条目。')}</div>
     <div class="row" style="gap:6px">
       ${over ? '<button class="btn mini" data-act="reset">恢复默认</button>' : ''}
       ${m.append ? '<button class="btn mini" data-act="append" title="把右侧当前的正文追加到这个编辑框末尾，下次发送就带上">＋ 追加当前正文</button>' : ''}
       <button class="btn mini" data-act="dup">复制成普通条目</button>
       <span class="sp" style="margin-left:auto"></span>
-      <span class="hint" data-f="stat" style="font-size:11px;color:var(--faint)">${txt.length} 字 · 约 ${tkEst(txt)} tokens${isPre && txt.length && txt.length < 10000 ? ' · 不足 1 万字，建议关掉这条（它加密度，不是稀释）' : ''}</span>
+      <span class="hint" data-f="stat" style="font-size:11px;color:var(--faint)">${txt.length} 字 · 约 ${tkEst(txt)} tokens${isPre && txt.length && txt.length < 10000 ? ' · 不足 1 万字（短前情会提高敏感密度）' : ''}</span>
       <button class="btn mini" data-act="close">收起</button>
     </div>
   </div>`;
@@ -159,7 +159,7 @@ function ccLibEditorHtml(m) {
   <div class="cc-editor cc-libed" data-editor="${m.id}">
     <div><label>模板（占位符会实时替换；固定是 system 角色，排在默认提示词后面）</label>
       <textarea data-f="content" placeholder="留空 = 回到程序默认模板">${esc(tpl)}</textarea></div>
-    <div class="tip">可用占位符：{{标签总数}} {{分类列表}} {{角色总数}} {{模板套数}} {{模板族数}} {{模板样例}} {{内容限制}} {{已固定正向词}} {{已固定负面词}}${pdMoss() ? ' {{MOSS词库条数}} {{MOSS角色数}} {{MOSS分组}} {{MOSS风格条数}} {{体位条数}} {{体位类数}} {{体位分类}} {{体位样例}}' : ''}；也认 {{需求}} 这类通用占位符。整行 // 注释不发送。</div>
+    <div class="tip">可用占位符：{{标签总数}} {{分类列表}} {{角色总数}} {{模板套数}} {{模板族数}} {{模板样例}} {{内容限制}} {{已固定正向词}} {{已固定负面词}}${pdMoss() ? ' {{MOSS词库条数}} {{MOSS角色数}} {{MOSS分组}} {{MOSS风格条数}} {{体位条数}} {{体位类数}} {{体位分类}} {{体位样例}}' : ''}；也支持 {{需求}} 等通用占位符。</div>
     <div><label>真实发送内容（只读，随上面的模板实时重算）</label>
       <pre class="cc-libprev" data-f="prev">${esc(real)}</pre></div>
     <div class="tip">关掉上面那个开关＝不告诉模型库里有啥（它只能凭猜选词，分类 id 可能对不上）；「交稿」那段固定不改，否则模型可能不调 finish。</div>

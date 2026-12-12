@@ -25,7 +25,37 @@ function uniqJoin(list) {
   });
   return out;
 }
-function fixedPosList() { return splitTags(cfg.fixed.pos); }
+/* 固定正面词原样保留下划线（如 @softglow_anime 这类触发词不能按旧 tag 惯例转空格） */
+function fixedPosList() {
+  return String((cfg && cfg.fixed && cfg.fixed.pos) || '')
+    .split(/[,，\n]/).map(s => String(s || '').trim()).filter(Boolean);
+}
+function fixedPosText() {
+  const seen = new Set(), out = [];
+  fixedPosList().forEach(x => {
+    const k = x.toLowerCase().replace(/\s+/g, ' ').trim();
+    if (!k || seen.has(k)) return;
+    seen.add(k);
+    out.push(x);
+  });
+  return out.join(', ');
+}
+function attachFixedPos(body) {
+  const b = String(body || '').trim();
+  const fx = fixedPosText();
+  if (!fx) return b;
+  if (!b) return pdMoss() ? '' : fx;
+  if (cfg.fixed.posAt === 'post') return b.endsWith(fx) ? b : `${b}, ${fx}`;
+  return b.startsWith(fx) ? b : `${fx}, ${b}`;
+}
+function stripFixedPos(text) {
+  let t = String(text || '').trim();
+  const fx = fixedPosText();
+  if (!t || !fx) return t;
+  if (t.startsWith(fx)) t = t.slice(fx.length).replace(/^\s*[,，]\s*/, '').trim();
+  if (t.endsWith(fx)) t = t.slice(0, t.length - fx.length).replace(/\s*[,，]\s*$/, '').trim();
+  return t;
+}
 function charLockList() { return splitTags(cfg.charLock); }
 /* MOSS 流派的正文清洗：模型爱套 ``` 代码块 / 加「Prompt:」前缀。
    只剥包装，不动内容——Layout 单行 JSON 也是原样保留。 */
@@ -88,23 +118,25 @@ function composeAI() {
 }
 function composeShot() {
   if (ST.override) return ST.override;
-  /* MOSS 吃整段自然语言（或结构化 JSON）：不再拼固定词、不再插角色锁定 tag（那些是 tag 流的槽位规则），
-     要带的东西在写词阶段就该写进正文里了 */
-  if (pdMoss()) return mossSendText(ST.caption);
+  /* MOSS 吃整段自然语言（或结构化 JSON）：不插角色锁定 tag，固定正面词原样拼在整段 JSON / 正文外侧 */
+  if (pdMoss()) return attachFixedPos(mossSendText(ST.caption));
   const ai = composeAI();
-  const fx = fixedPosList();
   /* 角色锁定词：和 AI 标签去重后拼在 AI 段最前面（固定词仍在最外层） */
   const lock = uniqJoin(charLockList().filter(t => ST.pos.every(p => uniqKey(p) !== uniqKey(t))));
   const body = [lock.join(', '), ai].filter(Boolean).join(', ');
-  if (!fx.length) return body;
-  if (cfg.fixed.posAt === 'post') return [body, uniqJoin(fx).join(', ')].filter(Boolean).join(', ');
-  return [uniqJoin(fx).join(', '), body].filter(Boolean).join(', ');
+  return attachFixedPos(body);
+}
+function negSep() {
+  return (pdMoss() && mossLang() !== 'en') ? '，' : ', ';
+}
+function negTextOf(list) {
+  return (list || []).join(negSep());
 }
 function composeNeg(includeFixed) {
   const fx = (includeFixed !== false && cfg.fixed.negOn) ? splitTags(cfg.fixed.neg) : [];
   const list = uniqJoin(fx.concat(ST.neg));
   /* MOSS 中文档的负向是「最差画质，低画质…」，用中文逗号接；英文档和 tag 流都是英文逗号 */
-  return list.join((pdMoss() && mossLang() !== 'en') ? '，' : ', ');
+  return list.join(negSep());
 }
 
 /* ---------------------------------------------------------------- 4. 右侧渲染 */
@@ -113,14 +145,15 @@ function tagInfo(en) {
   return t || { en: en, zh: '', cat: '' };
 }
 function renderChips() {
-  const pc = $('#posChips'), nc = $('#negChips');
+  const pc = $('#posChips'), nt = $('#negText');
   pc.innerHTML = ST.pos.length ? ST.pos.map((en, i) => {
     const t = tagInfo(en);
     return `<span class="chip" data-del-pos="${i}" title="${esc(t.zh || '')} ${esc(en)}">${esc(en)}${t.zh ? `<span class="zh">${esc(t.zh)}</span>` : ''}<span class="x">×</span></span>`;
   }).join('') : '<span class="empty">还没有正向标签</span>';
-  nc.innerHTML = ST.neg.length ? ST.neg.map((en, i) =>
-    `<span class="chip neg" data-del-neg="${i}">${esc(en)}<span class="x">×</span></span>`).join('')
-    : '<span class="empty">还没有负面标签</span>';
+  if (nt) {
+    const v = negTextOf(ST.neg);
+    if (nt.value !== v) nt.value = v;
+  }
   $('#posN').textContent = ST.pos.length;
   $('#negN').textContent = ST.neg.length;
 
@@ -136,13 +169,15 @@ function renderChips() {
 }
 /* MOSS 流派下右栏换版式：三栏 tag 收起来，换成一个「正文」块。
    两套内容各自留着，切流派不会把另一边的东西删掉。 */
-/* 实时正文块（流式时才露）跟着「正文」走：MOSS 下留在 #secMoss 里当最后一节；
-   tag 流派下 #secMoss 整体收起来，就挪到出图串那块下面，别让实时内容没地方显示 */
+/* AI 说明、重写条与流式实时正文跟着「正文」走：MOSS 下留在 #secMoss 里，
+   tag 流派下 #secMoss 整体收起来，就挪到出图串那块下面 */
 function placeLive() {
-  const el = $('#secLive');
-  if (!el) return;
   const host = pdMoss() ? $('#secMoss') : $('#finalBox');
-  if (host && el.parentElement !== host) host.appendChild(el);
+  if (!host) return;
+  ['#aiNote', '#rwBar', '#rwMsg', '#secLive'].forEach(sel => {
+    const el = $(sel);
+    if (el && el.parentElement !== host) host.appendChild(el);
+  });
 }
 function renderMoss() {
   const on = pdMoss();
@@ -186,10 +221,11 @@ function renderMoss() {
     /* 正文原样进正向框（JSON 会压成单行），中英文都照发。这里只报来源与发送形态，不对正文语言下判断。
        2026-11-22：发送形态固定整段 JSON，「只发正文」已下线。 */
     hint.textContent = (mossJson() ? '压缩为单行 JSON' : '原样发送')
-      + ' · 负向自动填入左侧'
+      + ' · 负向自动填入下方'
       + (cfg.comfy.arch === 'mossSft' ? '' : ' · 当前预设非 MOSS');
     hint.style.color = 'var(--faint)';
   }
+  if (typeof renderCharLock === 'function') renderCharLock();
   renderMossEditStat();
 }
 function renderFinal() {
@@ -215,7 +251,7 @@ function renderFinal() {
   }
   if (isShot && !ST.override && fixedPosList().length) {
     // 标出固定词与 NL 句，方便看清来源
-    const fx = uniqJoin(fixedPosList()).join(', ');
+    const fx = fixedPosText();
     let html = esc(text);
     if (cfg.fixed.posAt === 'pre' && fx && text.indexOf(fx) === 0) {
       html = `<span class="fx">${esc(fx)}</span>` + esc(text.slice(fx.length));
@@ -252,6 +288,7 @@ $('#btnEditFinal').addEventListener('click', () => {
     const v = body.innerText.trim();
     ST.override = v && v !== (body.dataset.base || '') ? v : '';
     ST.handEdited = !!ST.override;
+    if (ST.override && typeof rewriteResetVer === 'function') rewriteResetVer();
     body.classList.remove('edit');
     body.removeAttribute('contenteditable');
     renderFinal();
@@ -282,3 +319,26 @@ $('#btnDiffFinal').addEventListener('click', () => {
   body.innerHTML = `<div style="color:var(--faint);margin-bottom:6px">上一版</div><div style="opacity:.65">${esc(ST.prevShot)}</div>
     <div style="color:var(--faint);margin:8px 0 6px">当前</div><div>${esc(cur)}</div>`;
 });
+
+/* 负面标签纯文本编辑与复制 */
+const negTextEl = $('#negText');
+if (negTextEl) {
+  negTextEl.addEventListener('input', () => {
+    ST.neg = uniqJoin(splitTags(negTextEl.value));
+    $('#negN').textContent = ST.neg.length;
+    saveWork();
+  });
+  negTextEl.addEventListener('blur', () => {
+    const v = negTextOf(ST.neg);
+    if (negTextEl.value !== v) negTextEl.value = v;
+  });
+}
+const btnCopyNeg = $('#btnCopyNeg');
+if (btnCopyNeg) {
+  btnCopyNeg.addEventListener('click', async () => {
+    const t = negTextEl ? (negTextEl.value.trim() || negTextOf(ST.neg)) : negTextOf(ST.neg);
+    if (!t) { toast('还没有负面标签'); return; }
+    try { await navigator.clipboard.writeText(t); toast('已复制负面标签'); }
+    catch (e) { toast('复制失败，请手动选中'); }
+  });
+}
