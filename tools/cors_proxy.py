@@ -21,6 +21,11 @@ import urllib.parse
 import urllib.request
 import webbrowser
 
+if __package__:
+    from . import agent_api
+else:
+    import agent_api
+
 UP = 'http://127.0.0.1:8188'
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 PREFIX = '/comfy'
@@ -327,6 +332,8 @@ class H(http.server.BaseHTTPRequestHandler):
         self._proxy_to(method, target, rest)
 
     def do_OPTIONS(self):
+        if self.path.startswith(agent_api.PREFIX):
+            return agent_api.handle(self)
         self._send(204, 'text/plain', b'')
 
     # ---------------------------------------------------------------- 外部接口直通（/relay）
@@ -785,6 +792,8 @@ class H(http.server.BaseHTTPRequestHandler):
             self._reply({'ok': False, 'error': '%s: %s' % (type(e).__name__, e)}, 200)
 
     def do_GET(self):
+        if self.path.startswith(agent_api.PREFIX):
+            return agent_api.handle(self)
         if self.path == '/__wb_ping':
             self._send(200, 'application/json', json.dumps({'wb': 1, 'up': UP, 'comfy_r': 1}).encode())
             return
@@ -817,6 +826,8 @@ class H(http.server.BaseHTTPRequestHandler):
             self._send(404, 'text/plain; charset=utf-8', b'not found')
 
     def do_POST(self):
+        if self.path.startswith(agent_api.PREFIX):
+            return agent_api.handle(self)
         if self.path == '/__wb_save':
             self._save_images()
             return

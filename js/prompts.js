@@ -704,6 +704,7 @@ function rewriteFeedbackText(isRev, opts) {
   const o = opts || {};
   if (isRev) {
     const out = [
+      'The previous prompt was written by another, less capable model. Please assess it independently.',
       'The previous recaption draft is not good enough — please re-examine the attached image carefully from scratch and rewrite the prompt properly.',
       'Do NOT merely swap synonyms, lightly polish, or apply timid surface patches. Genuinely find every place where the previous draft misread the image, omitted concrete visual structure, flattened the pose or framing, used vague filler, or violated MOSS encoding rules, and rework it cleanly. Keep details that are already sharp and faithful, and do NOT feel bound by clumsy framing, awkward phrasing, or lazy guesses from the previous draft.'
     ];
@@ -726,6 +727,7 @@ function rewriteFeedbackText(isRev, opts) {
     return out.join('\n\n');
   }
   const out = [
+    '上一版提示词是由另一个能力较弱的模型写的，请你独立审视这份初稿。',
     '上一轮提示词初稿我不太满意，请重新认真写一遍。',
     '我不是让你简单润色、换几个近义词或只打小补丁，而是希望你真正找出上一稿在画面表现力、空间构图精度、人物动态与神态张力、服装材质与光影层次、以及字段自洽性上的短板，从根上改好。原本写得精准、出彩的部分可以直接保留，但不要被上一稿平庸的句式、扁平的构图或凑数的写法绑架。'
   ];

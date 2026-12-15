@@ -7,26 +7,33 @@
 <link rel="stylesheet" href="app.css">
 </head>
 <body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <defs>
+    <g id="i-canvas"><rect x="3" y="3" width="18" height="18" rx="4"/><circle cx="9" cy="9" r="1.6"/><path d="m3 17 5-4 3 2 5-5 5 5"/></g>
+    <g id="i-text"><rect x="4" y="2.5" width="16" height="19" rx="3"/><path d="M8 8h8m-8 4h8m-8 4h5"/></g>
+    <g id="i-tune"><path d="M3 6h5m4 0h9M3 12h11m4 0h3M3 18h4m4 0h10"/><circle cx="10" cy="6" r="2"/><circle cx="16" cy="12" r="2"/><circle cx="9" cy="18" r="2"/></g>
+  </defs>
+</svg>
 <div class="app">
 
   <header class="topbar">
     <div class="brand">
-      <span class="logo">绘</span>
+      <span class="logo" aria-hidden="true"></span>
       <div><b>绘图工作台</b><small id="libStat">词库加载中…</small></div>
     </div>
     <nav class="tabs" id="tabs">
-      <button data-view="work" class="on">工作台</button>
-      <button data-view="rev">图片反推</button>
-      <button data-view="lib">词库<span class="n" id="tabLibN"></span></button>
-      <button data-view="tpl">模板<span class="n" id="tabTplN"></span></button>
-      <button data-view="char">角色<span class="n" id="tabCharN"></span></button>
-      <button data-view="log">日志<span class="n" id="tabLogN"></span></button>
-      <button data-view="set">设置</button>
-      <button data-view="ctx">上下文配置</button>
-      <button data-view="cfx">ComfyUI 生图配置</button>
+      <button data-view="work" class="on"><svg viewBox="0 0 24 24" class="ico" aria-hidden="true"><use href="#i-canvas"/></svg>工作台</button>
+      <button data-view="rev"><svg viewBox="0 0 24 24" class="ico" aria-hidden="true"><path d="M10 19H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h12a2 2 0 0 1 2 2v5M3 15l5-5 3 3m8 6 3 3"/><circle cx="16" cy="16" r="4.5"/><circle cx="14" cy="7.5" r="1"/></svg>图片反推</button>
+      <button data-view="lib"><svg viewBox="0 0 24 24" class="ico" aria-hidden="true"><path d="M4 4v16M8 4v16m4-15v15m3-15 5 14"/></svg>词库<span class="n" id="tabLibN"></span></button>
+      <button data-view="tpl"><svg viewBox="0 0 24 24" class="ico" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="3"/><path d="M3 9h18M10 9v11"/></svg>模板<span class="n" id="tabTplN"></span></button>
+      <button data-view="char"><svg viewBox="0 0 24 24" class="ico" aria-hidden="true"><circle cx="12" cy="8" r="4.4"/><path d="M4 21a8 7 0 0 1 16 0"/></svg>角色<span class="n" id="tabCharN"></span></button>
+      <button data-view="log"><svg viewBox="0 0 24 24" class="ico" aria-hidden="true"><use href="#i-text"/></svg>日志<span class="n" id="tabLogN"></span></button>
+      <button data-view="set"><svg viewBox="0 0 24 24" class="ico" aria-hidden="true"><path d="M10 2h4l.7 2.5 2 .9 2.4-.9 2 3.5-1.8 2v4l1.8 2-2 3.5-2.4-.9-2 .9L14 22h-4l-.7-2.5-2-.9-2.4.9-2-3.5 1.8-2v-4L3 8l2-3.5 2.4.9 2-.9Z"/><circle cx="12" cy="12" r="3.4"/></svg>设置</button>
+      <button data-view="ctx"><svg viewBox="0 0 24 24" class="ico" aria-hidden="true"><path d="m12 3 10 5-10 5L2 8Zm-10 9 10 5 10-5M2 16l10 5 10-5"/></svg>上下文配置</button>
+      <button data-view="cfx"><svg viewBox="0 0 24 24" class="ico" aria-hidden="true"><use href="#i-tune"/></svg>ComfyUI 生图配置</button>
     </nav>
     <div class="topbar-right">
-      <button class="top-entry" id="btnComicView" data-view="comic">剧情连图</button>
+      <button class="top-entry" id="btnComicView" data-view="comic"><svg viewBox="0 0 24 24" class="ico" aria-hidden="true"><rect x="2" y="4" width="20" height="16" rx="3"/><path d="M9 4 6 20M9 12h13"/></svg>剧情连图</button>
       <span class="wrap-comfy">
         <button class="status" id="comfyStatus" title="点一下：手动连接 / 诊断"><span class="dot"></span><span>ComfyUI 未连接</span></button>
         <div class="comfy-pop" id="comfyPop">
@@ -40,7 +47,10 @@
           </div>
         </div>
       </span>
-      <button class="icon-btn" id="btnTheme" title="切换深色/浅色">◐</button>
+      <button class="icon-btn" id="btnTheme" title="切换深色/浅色" aria-label="切换深色/浅色">
+        <svg viewBox="0 0 24 24" class="ico moon" aria-hidden="true"><path d="M21 14A9.3 9.3 0 0 1 10 3a9.3 9.3 0 1 0 11 11Z"/><path d="M17 3v6m-3-3h6"/></svg>
+        <svg viewBox="0 0 24 24" class="ico sun" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5"/></svg>
+      </button>
     </div>
   </header>
 
@@ -48,8 +58,9 @@
 
     <!-- ============ 左：需求与参数 ============ -->
     <section class="col left">
+      <div class="work-fields">
       <div class="sec">
-        <div class="sec-head"><b>需求</b><span class="hint">越具体越准</span><span class="sp"></span>
+        <div class="sec-head"><svg viewBox="0 0 24 24" class="ico" aria-hidden="true"><path d="M14 5 19 10M4 15 16 3a2 2 0 0 1 3 0l2 2a2 2 0 0 1 0 3L9 20l-6 1Zm10 6h7"/></svg><b>需求</b><span class="hint">越具体越准</span><span class="sp"></span>
           <button class="btn-link" id="btnReqHis" title="查看以前写过的需求，可一键载回（含追问原文与上一版）">历史<span id="reqHisN"></span></button>
         </div>
         <textarea id="req" rows="8" placeholder="输入画面描述（刷新恢复默认结构）"></textarea>
@@ -70,13 +81,13 @@
         <div class="msg info hidden" id="leftMsg" style="margin-top:8px"></div>
       </div>
 
-      <div class="sec param-sec">
-        <div class="sec-head">
-          <b>出图参数</b>
+      <div class="sec param-sec" id="workParams">
+        <div class="sec-head" id="paramTitle">
+          <svg viewBox="0 0 24 24" class="ico" aria-hidden="true"><use href="#i-tune"/></svg><b>出图参数</b>
           <span class="sp"></span>
           <button class="btn mini" id="btnModels" title="刷新模型与 CLIP 列表">↻</button>
         </div>
-        <div class="param-stack">
+        <div class="param-stack" id="paramModels">
           <label class="fld">底模
             <select id="ckpt"></select>
           </label>
@@ -117,13 +128,13 @@
             <label class="fld">基础值<input type="number" id="ratioBase" min="1" max="4096" step="1"></label>
           </div>
         </div>
-        <div class="grid3" style="margin-top:8px">
+        <div class="grid3" id="paramSampling" style="margin-top:8px">
           <label class="fld">步数<input type="number" id="steps" min="1" max="150"></label>
           <label class="fld">CFG<input type="number" id="cfg" min="0" max="30" step="0.5"></label>
-          <label class="fld">张数<input type="number" id="batch" min="1" max="8"></label>
+          <label class="fld" id="batchField">张数<input type="number" id="batch" min="1" max="8"></label>
         </div>
         <!-- 种子：改数字＝自动锁住，清空＝每次随机；🎲 抽一个并锁住 -->
-        <div style="margin-top:8px">
+        <div id="paramSeed" style="margin-top:8px">
           <div class="row" style="gap:6px;margin-bottom:4px;align-items:baseline">
             <span style="font-size:11.5px;color:var(--muted)">种子</span>
             <span class="hint" id="seedHint" style="font-size:11px;color:var(--faint)">随机</span>
@@ -137,7 +148,8 @@
         </div>
       </div>
 
-      <div class="sec" style="margin-top:auto">
+      </div>
+      <div class="sec work-actions">
         <div class="row">
           <button class="btn primary wide" id="btnGenPrompt">生成提示词</button>
           <button class="btn go wide" id="btnGenImage">出图</button>
@@ -155,21 +167,16 @@
     <section class="col mid">
       <div class="stage" id="stageBox">
         <div class="stage-bar">
-          <b>出图</b>
+          <svg viewBox="0 0 24 24" class="ico" aria-hidden="true"><use href="#i-canvas"/></svg><b>出图</b>
           <span id="stageInfo">还没开始</span>
           <div class="progress" style="width:130px"><i id="progBar"></i></div>
           <span class="sp" style="margin-left:auto"></span>
-          <button class="btn mini" id="btnSyncPrompt" title="检查右栏最终提示词是否就绪（出图时直接读取右栏内容）">同步提示词</button>
-          <button class="btn mini" id="btnLockSeed" title="未锁：点一下锁住当前种子，只改提示词对比效果">🔓 未锁</button>
+          <button type="button" class="btn mini" id="btnFreeVram">清理显存</button>
           <button class="btn mini" id="btnClearImgs">清空</button>
         </div>
         <div class="stage-body">
           <div class="imgs" id="imgs"></div>
-          <div class="ph" id="stagePh">
-            <div class="big">🖼</div>
-            <div>点左边「出图」，结果会出现在这里</div>
-            <div style="font-size:11.5px">提示词由 AI 选，也可以手动改右边再出</div>
-          </div>
+          <div id="stagePh" aria-hidden="true"></div>
           <div id="stageMsg"></div>
         </div>
       </div>
@@ -177,7 +184,7 @@
       <div class="mid-split" id="midSplit" title="上下拖动，调整「出图」与「本次历史」的占比"></div>
 
       <div class="hist-box" id="histBox">
-        <div class="hist-head"><b id="histTitle" style="font-size:11.5px">本次历史</b><span id="histN"></span>
+        <div class="hist-head"><svg viewBox="0 0 24 24" class="ico" aria-hidden="true"><path d="M3 4v6h6M3 10a9 9 0 1 1 1 7M12 7v5l3 2"/></svg><b id="histTitle">本次历史</b><span id="histN"></span>
           <span class="hint" id="histHint" style="font-size:10.5px;color:var(--faint)">点图预览</span>
           <span style="margin-left:auto"></span>
           <label class="sz" title="缩略图宽度固定，不随图片数量变化（两种视图共用）">大小
@@ -226,7 +233,8 @@
       </div>
 
       <div class="sec hidden" id="secMoss">
-        <div class="sec-head"><b>MOSS 正文</b><span class="sp"></span>
+        <div class="sec-head"><svg viewBox="0 0 24 24" class="ico" aria-hidden="true"><use href="#i-text"/></svg><b>MOSS 正文</b><span class="sp"></span>
+          <button class="btn-link" id="btnLayout">构图编辑</button>
           <button class="btn-link" id="btnMossEdit" title="打开编辑器手改正文（点「生成提示词」会自动写好正文与负向）">编辑</button></div>
         <div class="moss-view empty" id="mossView" title="点击编辑"></div>
         <div class="moss-meta">
@@ -258,7 +266,7 @@
       </div>
 
       <div class="sec" id="secNeg">
-        <div class="sec-head"><b>负面标签</b><span class="hint" id="negN">0</span><span class="sp"></span>
+        <div class="sec-head"><svg viewBox="0 0 24 24" class="ico" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M8 12h8"/></svg><b>负面标签</b><span class="hint" id="negN">0</span><span class="sp"></span>
           <button class="btn-link" id="btnCopyNeg" title="复制负面标签">复制</button>
           <button class="btn-link" id="btnAddNeg" title="从词库选择负面标签">＋</button></div>
         <textarea id="negText" class="neg-text" rows="5" spellcheck="false" placeholder="还没有负面标签"></textarea>
@@ -267,41 +275,25 @@
   </main>
 
   <!-- ============ 剧情连图工作区 ============ -->
-  <main class="cm-main hidden" id="mainComic">
+  <main class="cm-main hidden" id="mainComic" data-step="1">
+    <nav class="cm-steps" id="cmSteps" aria-label="漫画创作流程">
+      <button data-step="1">创作与扩写</button>
+      <button data-step="2">分镜</button>
+      <button data-step="3">JSON 提示词</button>
+      <button data-step="4">逐格出图</button>
+      <button data-step="5">漫画拼版</button>
+      <button data-step="6">嵌字</button>
+    </nav>
     <section class="cm-left">
       <div class="sec">
-        <div class="sec-head">
-          <b>剧情与阶段规划</b>
+        <div class="sec-head"><b>作品</b><span class="sp"></span>
+          <button class="btn-link" id="btnCmRecs">存档</button>
+          <button class="btn-link" id="btnCmFresh">＋ 新建</button>
         </div>
-        <input type="text" id="cmName" class="cm-name-inp" placeholder="篇名（存档标题 / 分目录名，留空自动取名）">
-        <textarea id="cmOutline" rows="6" placeholder="写剧情走向、场景与各阶段张数配额（如：开场铺垫2张、半脱挑逗2张、正戏4张）；也可写一句想法点「AI 帮写大纲」"></textarea>
-        <div class="cm-style-row">
-          <select id="cmMaleRule" title="互动对象策略"></select>
-        </div>
-        <div class="cm-ol-acts">
-          <button class="btn mini" id="btnCmAiOutline">AI 帮写大纲</button>
-          <span class="sp"></span>
-          <div class="cm-split-ctl">
-            <input type="number" id="cmCount" min="1" max="999" value="6" title="规划张数">
-            <button class="btn mini primary" id="btnCmAiStory">AI 规划分镜</button>
-          </div>
-        </div>
+        <input type="text" id="cmName" class="cm-name-inp" placeholder="篇名">
+        <div class="cm-style-row"><select id="cmMaleRule" title="互动对象策略"></select></div>
       </div>
-
-      <div class="sec cm-char-sec">
-        <div class="sec-head">
-          <b>角色外观锁定</b>
-          <span class="hint" id="cmCharN"></span>
-          <span class="sp"></span>
-          <button class="btn-link" id="btnCmCharAdd">＋ 添加</button>
-          <button class="btn-link" id="btnCmCharLib">角色库</button>
-          <button class="btn-link" id="btnCmAiChars">AI 锁外观</button>
-        </div>
-        <div class="cm-chars" id="cmChars"></div>
-        <input type="file" id="cmCharImgFile" accept="image/*" hidden>
-      </div>
-
-      <div class="sec cm-run-sec">
+      <div class="sec param-sec cm-run-sec" id="cmParams">
         <div class="char-lora-box cm-char-lora-box" id="cmCharLoraBox">
           <div class="char-lora-bar">
             <span class="size-lab">角色 LoRA</span>
@@ -335,6 +327,21 @@
             <label class="fld">基础值<input type="number" id="cmRatioBase" min="1" max="4096" step="1"></label>
           </div>
         </div>
+      </div>
+      <div class="sec cm-char-sec">
+        <div class="sec-head">
+          <b>角色外观锁定</b>
+          <span class="hint" id="cmCharN"></span>
+          <span class="sp"></span>
+          <button class="btn-link" id="btnCmCharAdd">＋ 添加</button>
+          <button class="btn-link" id="btnCmCharLib">角色库</button>
+          <button class="btn-link" id="btnCmAiChars">AI 锁外观</button>
+        </div>
+        <div class="cm-chars" id="cmChars"></div>
+        <input type="file" id="cmCharImgFile" accept="image/*" hidden>
+      </div>
+
+      <div class="sec">
         <div class="cm-routes">
           <div class="cm-route">
             <span class="cm-route-lbl">导演</span>
@@ -347,32 +354,49 @@
             <label>破甲 <select id="cmExecEng"></select></label>
           </div>
         </div>
-        <button class="btn go cm-run-btn" id="btnCmRun">开始生成</button>
-        <div class="msg info hidden" id="cmMsg" style="margin-top:8px"></div>
       </div>
     </section>
-
     <section class="cm-right">
       <div class="cm-bar">
-        <b>分镜</b>
+        <b id="cmStepTitle">创作与扩写</b>
         <span class="cm-stat" id="cmStat"></span>
         <span class="sp"></span>
-        <button class="btn mini" id="btnCmRecs">存档</button>
-        <button class="btn mini" id="btnCmAddPanel">＋ 加一张</button>
-        <button class="btn mini" id="btnCmAiNext">＋ AI 续写</button>
+        <button class="btn mini" id="btnCmAddPanel" data-show="12">＋ 分镜</button>
+        <button class="btn mini" id="btnCmAiNext" data-show="2">AI 续写</button>
+        <button class="btn mini" id="btnCmBack" data-show="234">上一步</button>
+        <label class="cm-split-ctl" data-show="1">分镜数<input type="number" id="cmCount" min="1" max="999" value="6"></label>
+        <button class="btn primary" id="btnCmAiStory" data-show="1">AI 生成分镜</button>
+        <button class="btn primary" id="btnCmPromptsOnly" data-show="23">生成 JSON</button>
+        <button class="btn primary" id="btnCmImgsOnly" data-show="3">逐格出图</button>
+        <button class="btn primary" id="btnCmFinish" hidden>补齐剩余分镜</button>
+        <button class="btn primary" id="btnCmPages" data-show="4">漫画拼版</button>
+        <button class="btn danger" id="btnCmStop" hidden>中断</button>
         <div class="cc-menuwrap">
           <button class="btn mini" id="btnCmMore" title="更多操作">⋯</button>
           <div class="cc-menu" id="cmMenu" style="left:auto;right:0">
             <button id="btnCmRead">连看全篇</button>
             <button id="btnCmAiNextBatch">续写下一组 (+3)</button>
-            <button id="btnCmPromptsOnly">仅依次编译</button>
-            <button id="btnCmImgsOnly">仅补齐出图</button>
+            <button id="btnCmRun">全部重新编译并出图</button>
+            <button id="btnCmRecompile">全部重新编译</button>
+            <button id="btnCmRedraw">按现有 JSON 全部重画</button>
             <button id="btnCmExportImgs">按序保存成片</button>
             <button id="btnCmExportTxt">导出纯 JSON (.txt)</button>
             <button id="btnCmExport">导出 Markdown</button>
             <button id="btnCmClearPanels" class="danger">清空分镜</button>
           </div>
         </div>
+      </div>
+      <div class="msg info hidden" id="cmMsg"></div>
+      <div id="cmWriting" class="cm-writing">
+        <section class="cm-paper">
+          <div class="cm-brief-head">
+            <label for="cmBrief">原始需求</label>
+            <button class="btn primary" id="btnCmAiOutline">AI 扩写需求</button>
+          </div>
+          <textarea id="cmBrief" rows="4" placeholder="写下你的想法，例如：雨夜末班车，两位多年未见的朋友在站台重逢，结尾留一点悬念。"></textarea>
+          <label for="cmOutline">扩写稿</label>
+          <textarea id="cmOutline" rows="8" placeholder="在这里编辑 AI 扩写的故事，也可以直接写稿。"></textarea>
+        </section>
       </div>
       <div class="cm-panels" id="cmPanels"></div>
     </section>
@@ -883,6 +907,8 @@
           <input type="number" id="cfxSteps" min="1" max="150" placeholder="步数">
           <input type="number" id="cfxCfg" min="0" max="30" step="0.5" placeholder="CFG">
         </div></div></div>
+      <div class="set-row hidden" id="cfxK2Row"><div class="lab"><b>K2 二采</b></div>
+        <div class="ctl"><label class="switch"><input type="checkbox" id="cfxK2"> Krea 2 Turbo · 1.5×</label></div></div>
       <div class="set-row"><div class="lab"><b>LoRA 栈</b><small>搜名字即加；行内改权重，拖序号换顺序</small></div>
         <div class="ctl">
           <div class="lora-add">
@@ -935,6 +961,7 @@
       <b>MOSS 正文</b>
       <span class="hint" id="mossEditStat" style="font-size:11px;color:var(--faint)"></span>
       <span class="sp"></span>
+      <button class="btn mini" id="btnLayoutMoss">构图编辑</button>
       <button class="btn mini" id="btnMossCopy2">复制</button>
       <button class="btn mini" data-close>关闭</button>
     </div>
@@ -977,6 +1004,7 @@
           <button class="btn primary" id="btnRevGo">开始反推</button>
           <button class="btn" id="btnRevRewrite" title="重新结合原图深度审视并重写优化反推结果">看图重写</button>
           <button class="btn mini hidden" id="btnRevVer" title="在原稿与重写版之间切换">查看原稿</button>
+          <button class="btn mini" id="btnRevLayout">构图编辑</button>
           <button class="btn mini" id="btnRevCopy" title="复制下面这段 JSON">复制 JSON</button>
         </div>
         <div class="msg info hidden" id="revMsg"></div>
@@ -1074,6 +1102,7 @@
   <button class="lb-nav next" id="lbNext" title="下一张（→）">›</button>
   <img id="lbImg" alt="生成结果">
   <div class="bar"><span id="lbInfo"></span>
+    <button class="btn mini" id="lbLayout">构图编辑</button>
     <button class="btn mini" id="lbBackfill" title="把这张图的提示词填回右栏、生图参数与种子填回左栏，方便修改后重出">回填提示词</button>
     <button class="btn mini" id="lbBackfillReq" title="把这张图出图时填的「需求」和「角色库锁定词」原样填回左侧">回填需求</button>
     <button class="btn mini" id="lbBackfillLora" title="把这张图实际加载的 LoRA 与权重写回 LoRA 栈（会替换整栈）">回填 LoRA</button>
@@ -1109,6 +1138,11 @@
 <script src="js/presets-ai.js"></script>
 <script src="js/presets-cfx.js"></script>
 <script src="js/comic.js"></script>
+<script src="js/layout.js"></script>
+<script src="js/layout-canvas.js"></script>
+<script src="js/layout-ui.js"></script>
+<script src="js/agent-tools.js"></script>
+<script src="js/agent.js"></script>
 <script src="js/init.js"></script>
 </body>
 </html>

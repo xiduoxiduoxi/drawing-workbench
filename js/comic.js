@@ -13,15 +13,15 @@ const CM_SLIDE_WINDOW = 2;
 const CM_MALE_RULES = {
   avoid_shadow: {
     label: '策略：按画框所见（推荐）',
-    rule: '按当前题材与「画框所见」分流（无男主绝不硬塞，框外绝不提名字，四边严格同侧防 3P）：① 仅含男主的双人画面：只写镜头真正拍到的部位——男主头在画框外时彻底不写 head / face / bangs / hair / shadowed face；拍第一人称 POV 时明确写 first-person POV，男主仅保留入画双手/小臂与边缘腰胯；仅自然拍到肩膀以上时才写 his face hidden in shadow under thick messy dark bangs（不写五官、表情或 His face...）；仅当结合处/口交/乳交/足交在画框内可见时，shot.action 与男主 character 两边同步实写具体接触实体、双手陷肉与腰胯贴合（腰胯在框外的脸/耳畔特写彻底不写下半身实体词）；男主入画边缘（left / right / top / bottom）必须与女主正在被接触的部位完全同侧（口交在脸侧，足交/腿交/结合在脚与下体侧，绝不左右上下错位变 3P）。② 触手/宝箱怪/魔物题材：绝不硬塞男主，近景本体在框外时彻底删掉本体词，只写从画框边缘伸入的光滑无指触手（不写人手/手指/人腿）。③ 单人/百合/纯道具题材：只写真实入画的角色与道具，不凭空添人。'
+    rule: '严格按分镜中实际入画的人物和道具写。只描述裁切范围内可见部分，越肩或第一人称镜头说明入画边缘和朝向，手和持物保持同侧。多人互动时在 shot.action 与对应角色项中保持动作、视线和接触点一致。保留指定角色的面容与神态。'
   },
   pov_only: {
     label: '策略：优先 POV / 越肩',
-    rule: '仅含男主题材适用（触手/宝箱怪/单人/百合绝不塞男主；近景触手不写框外本体、不写人手人腿）：含男主时优先第一人称贴近 POV 或越肩俯拍，男主头在画框外彻底不写 head / face / bangs / hair / shadowed face；仅当结合处在画框内可见时，shot.action 与男主 character 同步实写具体接触实体与双手陷肉，入画边缘（left / right / top / bottom）必须与被接触部位完全同侧。'
+    rule: '有互动对象时优先采用第一人称或越肩机位，说明视点属于谁，前景只保留实际入画的部分，接触点与入画边缘同侧。分镜明确指定的构图优先。单人镜头不额外添加角色。'
   },
   shadow_free: {
     label: '策略：实景无脸',
-    rule: '仅含男主题材适用（触手/宝箱怪/单人/百合绝不塞男主；近景触手不写框外本体、不写人手人腿）：含男主时按机位实景写——头在画框外彻底不写 head / face / bangs / hair / shadowed face，自然拍到肩膀以上才写 his face hidden in shadow under thick messy dark bangs（绝不写五官）；仅结合处在画框内可见时两边同步实写实体与贴合面，入画边缘（left / right / top / bottom）必须与被接触部位完全同侧。'
+    rule: '按分镜机位实写互动。男主面部未入画时省略头部信息，头部自然入画时以发丝和阴影遮住五官。其他角色的表情按分镜保留。镜头只包含指定人物与道具。'
   }
 };
 
@@ -62,7 +62,7 @@ function cmNormChar(c) {
 function cmNormPanel(p) {
   const o = (p && typeof p === 'object') ? p : {};
   const imgs = Array.isArray(o.imgs)
-    ? o.imgs.filter(x => x && (x.full || x.url)).slice(-CM_MAX_IMGS)
+    ? o.imgs.filter(x => x && (x.full || x.url || x.savedPath)).slice(-CM_MAX_IMGS)
     : [];
   let imgAt = Number.isInteger(o.imgAt) ? o.imgAt : (imgs.length ? imgs.length - 1 : 0);
   if (imgAt < 0 || imgAt >= imgs.length) imgAt = Math.max(0, imgs.length - 1);
@@ -78,6 +78,9 @@ function cmNormPanel(p) {
     pose,
     camera,
     mood,
+    dialogue: String(o.dialogue || ''),
+    planChanged: !!o.planChanged,
+    promptChanged: !!o.promptChanged,
     prompt: String(o.prompt || ''),
     neg: String(o.neg || ''),
     fixNote: String(o.fixNote || ''),
@@ -118,6 +121,7 @@ function cmNormData(raw) {
   return {
     id: String(o.id || cmUid('pr')),
     name: String(o.name || ''),
+    brief: String(o.brief || ''),
     outline: String(o.outline || ''),
     maleRule,
     count,
@@ -125,6 +129,7 @@ function cmNormData(raw) {
     rh: Math.max(1, +o.rh || defRh),
     rbase: Math.max(1, +o.rbase || defRb),
     charLora: cmNormCharLora(o.charLora),
+    book: o.book?.pages?.length ? clone(o.book) : null,
     chars: Array.isArray(o.chars) ? o.chars.map(cmNormChar) : [],
     panels: Array.isArray(o.panels) ? o.panels.map(cmNormPanel) : []
   };
@@ -137,7 +142,9 @@ function cmLoadStore() {
 function cmHasContent(data) {
   if (!data || typeof data !== 'object') return false;
   return !!(String(data.name || '').trim()
+    || String(data.brief || '').trim()
     || String(data.outline || '').trim()
+    || data.book?.pages?.length
     || (Array.isArray(data.chars) && data.chars.length)
     || (Array.isArray(data.panels) && data.panels.length));
 }
@@ -146,7 +153,7 @@ function cmStoryTitle(data) {
   const d = data || COMIC;
   const nm = String(d.name || '').trim();
   if (nm) return nm;
-  const ol = String(d.outline || '').trim();
+  const ol = String(d.outline || '').trim() || String(d.brief || '').trim();
   if (ol) {
     const first = ol.split(/\r?\n/).map(s => s.trim()).find(Boolean) || '';
     const cleaned = first.replace(/^【[^】]{1,24}】\s*/, '').trim() || first;
@@ -205,6 +212,7 @@ function cmSlimData(data, dropRefImg, singleImgOnly) {
   return {
     id: String(d.id || cmUid('pr')),
     name: String(d.name || ''),
+    brief: String(d.brief || ''),
     outline: String(d.outline || ''),
     maleRule: CM_MALE_RULES[d.maleRule] ? d.maleRule : 'avoid_shadow',
     count: Math.max(1, Math.min(999, Math.round(+d.count || 6))),
@@ -212,6 +220,7 @@ function cmSlimData(data, dropRefImg, singleImgOnly) {
     rh: Math.max(1, +d.rh || 16),
     rbase: Math.max(1, +d.rbase || 80),
     charLora: cmNormCharLora(d.charLora),
+    book: d.book || null,
     chars: (d.chars || []).map(c => ({
       id: c.id,
       name: c.name,
@@ -235,6 +244,9 @@ function cmSlimData(data, dropRefImg, singleImgOnly) {
         pose: p.pose,
         camera: p.camera,
         mood: p.mood,
+        dialogue: p.dialogue,
+        planChanged: !!p.planChanged,
+        promptChanged: !!p.promptChanged,
         prompt: p.prompt,
         neg: p.neg,
         fixNote: p.fixNote,
@@ -343,6 +355,7 @@ function cmAssignComic(nextData) {
   const norm = cmNormData(nextData);
   COMIC.id = norm.id;
   COMIC.name = norm.name;
+  COMIC.brief = norm.brief;
   COMIC.outline = norm.outline;
   COMIC.maleRule = norm.maleRule;
   COMIC.count = norm.count;
@@ -350,6 +363,7 @@ function cmAssignComic(nextData) {
   COMIC.rh = norm.rh;
   COMIC.rbase = norm.rbase;
   COMIC.charLora = norm.charLora;
+  COMIC.book = norm.book;
   COMIC.chars = norm.chars;
   COMIC.panels = norm.panels;
 }
@@ -361,6 +375,7 @@ function cmLoadRecord(recId) {
   const rec = recs.find(x => x.id === recId);
   if (!rec) return false;
   cmAssignComic(rec.data);
+  cmStoryId = '';
   cmRt.clear();
   cmOpenPrompts.clear();
   cmSetMsg('');
@@ -476,6 +491,16 @@ function cmPanelImg(p) {
   return p.imgs[i] || null;
 }
 
+function cmSetPrompt(p, text) {
+  if (p.prompt !== text) {
+    // 精简存档省略了与旧正文相同的版本提示词，改写前先还原。
+    for (const im of p.imgs) if (!im.pos) im.pos = p.prompt;
+    p.prompt = text;
+    p.promptChanged = !!p.imgs.length && cmPanelImg(p)?.pos !== text;
+  }
+  p.planChanged = false;
+}
+
 function cmPanelLabel(p, idx) {
   const n = (idx >= 0 ? idx : cmIdxOf(p.id)) + 1;
   return `第 ${n} 张${p.stage ? ' · ' + p.stage : ''}${p.title ? ' · ' + p.title : ''}`;
@@ -485,12 +510,31 @@ function cmPanelHasPlan(p) {
   return !!(p && (p.pose.trim() || p.camera.trim() || p.mood.trim()));
 }
 
+// 同一份任务清单驱动按钮和队列。手写 JSON 可以直接出图，改过分镜的旧 JSON 不再入队。
+function cmNeedsJson(p) {
+  return p.planChanged || !p.prompt.trim();
+}
+function cmWork() {
+  const plans = [], prompts = [], compiled = [], images = [];
+  for (const p of COMIC.panels) {
+    const planned = cmPanelHasPlan(p);
+    if (planned) plans.push(p);
+    if (cmNeedsJson(p)) {
+      if (planned) prompts.push(p);
+    } else {
+      compiled.push(p);
+      if (!p.imgs.length || p.promptChanged) images.push(p);
+    }
+  }
+  return { plans, prompts, compiled, images };
+}
+
 function cmPanelPlanText(p) {
   if (!p) return '';
   return [
     p.stage ? `阶段：${p.stage.trim()}` : '',
     `着装：${cmWearLabel(p.wear)}`,
-    p.pose.trim() ? `体位与互动：${p.pose.trim()}` : '',
+    p.pose.trim() ? `画面与动作：${p.pose.trim()}` : '',
     p.camera.trim() ? `机位与构图：${p.camera.trim()}` : '',
     p.mood.trim() ? `情绪与光影：${p.mood.trim()}` : ''
   ].filter(Boolean).join('\n');
@@ -545,30 +589,93 @@ function cmPaintPipeStatus() {
   if (bits.length) cmSetMsg(esc(bits.join(' ｜ ')), 'info');
 }
 
-function cmSyncRunBtn() {
-  const btn = $('#btnCmRun');
-  if (!btn) return;
-  if (cmPipeBusy || cmImgDraining) {
-    btn.className = 'btn danger cm-run-btn';
-    btn.disabled = cmAbort;
-    btn.innerHTML = cmAbort ? '<span class="spin"></span> 中断中…' : '■ 中断';
-  } else {
-    btn.className = 'btn go cm-run-btn';
-    btn.disabled = false;
-    btn.textContent = '开始生成';
+let cmStep = 1;
+let cmStoryId = '';
+function cmShowStep(step, refresh = true) {
+  if (step >= 5) { layoutEditor.pages(step); return; }
+  cmStep = step;
+  $('#mainComic').dataset.step = step;
+  $$('#cmSteps button').forEach(btn => {
+    const current = +btn.dataset.step === step;
+    btn.setAttribute('aria-current', current ? 'step' : 'false');
+    if (current) $('#cmStepTitle').textContent = btn.textContent;
+  });
+  $$('#mainComic [data-show]').forEach(el => el.hidden = !el.dataset.show.includes(String(step)));
+  $('#cmWriting').hidden = step > 1;
+  $('#cmPanels').hidden = step < 2;
+  $('#cmStat').hidden = step < 2;
+  if (refresh) {
+    if (!cmPipeBusy && !cmHelperBusy && !cmImgDraining) cmSetMsg('');
+    if (step >= 2) {
+      cmRenderPanels();
+      $('#cmPanels').scrollTop = 0;
+    } else cmSyncStat();
+    cmSyncRunBtn();
   }
-  const bp = $('#btnCmPromptsOnly');
-  const bi = $('#btnCmImgsOnly');
-  if (bp) bp.disabled = cmPipeBusy || cmHelperBusy;
-  if (bi) bi.disabled = cmPipeBusy || cmHelperBusy || cmImgDraining;
+}
+
+function cmShowPanel(step, p) {
+  cmShowStep(step);
+  const card = $('#cmPanels').children[cmIdxOf(p.id)];
+  if (!card) return;
+  card.classList.add('cm-target');
+  card.scrollIntoView({block:'nearest'});
+  if (step !== 4) card.querySelector(step === 2 ? '[data-pnf=pose]' : '[data-pnf=prompt]').focus({preventScroll:true});
+}
+
+function cmSyncWriting() {
+  const expanded = !!COMIC.outline.trim();
+  const expand = $('#btnCmAiOutline');
+  expand.textContent = expanded ? '重新扩写' : 'AI 扩写需求';
+  expand.classList.toggle('primary', !expanded);
+  $('#btnCmAiStory').classList.toggle('primary', expanded);
+}
+
+function cmSyncRunBtn() {
+  const busy = cmPipeBusy || cmHelperBusy || cmImgDraining;
+  if (!busy) cmSyncWriting();
+  $('#btnCmStop').hidden = !busy;
+  $('#btnCmStop').disabled = cmAbort;
+  $$('#mainComic .cm-bar button:not(#btnCmStop), #btnCmFresh, #btnCmAiOutline, #btnCmAiChars, #cmSteps button').forEach(el => {
+    if (el.closest('#cmMenu') && el.id !== 'btnCmRun') return;
+    el.disabled = busy;
+  });
+  $('#cmOutline').readOnly = busy;
+  $('#cmBrief').readOnly = busy;
+  $('#cmCount').disabled = busy;
+  // 排队期间锁定编辑操作，已出图的分格仍可滚动、放大。
+  $$('#cmPanels .cm-card-head, #cmPanels .cm-card-edit, #cmPanels .cm-shot-nav').forEach(el => el.inert = busy);
+  cmSyncBatchActions(cmWork());
+}
+
+function cmSyncBatchActions(work) {
+  const hasP = work.compiled.length;
+  const hasI = COMIC.panels.some(p => p.imgs.length);
+  const pending = work.prompts.length + work.images.length;
+  const json = $('#btnCmPromptsOnly'), img = $('#btnCmImgsOnly');
+  const finish = $('#btnCmFinish'), pages = $('#btnCmPages');
+  const join = cmPipeBusy && !cmAbort && !!cmPipeState.startImages;
+  json.hidden = cmPipeBusy || (cmStep !== 2 && !(cmStep === 3 && work.prompts.length));
+  json.textContent = work.prompts.length ? '仅生成 JSON' : hasP ? '查看 JSON' : '生成 JSON';
+  json.classList.toggle('primary', !pending);
+  img.hidden = cmPipeBusy || cmStep !== 3 || !!work.prompts.length || (!work.images.length && !hasI);
+  img.textContent = work.images.length ? `逐格出图 · ${work.images.length} 格` : '查看成图';
+  finish.hidden = !join && (cmPipeBusy || !pending || cmStep === 1 || (cmStep === 3 && !work.prompts.length));
+  finish.disabled = !join && (cmPipeBusy || cmImgDraining || cmHelperBusy);
+  finish.textContent = join ? '同时出图' : (work.prompts.length ? '边写词边出图' : hasI ? '补画' : '逐格出图') + ` · ${pending} 格`;
+  pages.classList.toggle('primary', !pending);
+  $('#btnCmRun').hidden = !!pending || !work.plans.length;
+  $('#btnCmRecompile').hidden = !work.plans.length || !hasP;
+  $('#btnCmRedraw').hidden = !hasI || !hasP;
 }
 
 function cmSyncStat() {
   const total = COMIC.panels.length;
-  const hasP = COMIC.panels.filter(p => p.prompt.trim()).length;
+  const work = cmWork();
   const hasI = COMIC.panels.filter(p => p.imgs.length > 0).length;
   const st = $('#cmStat');
-  if (st) st.textContent = total ? `共 ${total} 张 · 已编译 ${hasP} · 已出图 ${hasI}` : '还没有分镜';
+  if (st) st.textContent = total ? `共 ${total} 格 · 待编译 ${total - work.compiled.length} · 已出图 ${hasI}` : '还没有分镜';
+  cmSyncBatchActions(work);
   const cn = $('#cmCharN');
   if (cn) cn.textContent = COMIC.chars.length ? `${COMIC.chars.length} 人` : '';
   const rd = $('#btnCmRead');
@@ -576,7 +683,7 @@ function cmSyncStat() {
   const exImg = $('#btnCmExportImgs');
   if (exImg) exImg.disabled = hasI === 0;
   const ex = $('#btnCmExportTxt');
-  if (ex) ex.disabled = hasP === 0;
+  if (ex) ex.disabled = !COMIC.panels.some(p => p.prompt.trim());
   cmSyncRecBtn();
 }
 
@@ -670,6 +777,7 @@ function cmSyncLeftForm() {
   cmSyncSizeUI();
   const nm = $('#cmName');
   if (nm && document.activeElement !== nm) nm.value = COMIC.name || '';
+  if (document.activeElement !== $('#cmBrief')) $('#cmBrief').value = COMIC.brief;
   const ol = $('#cmOutline');
   if (ol && document.activeElement !== ol) ol.value = COMIC.outline;
   const ct = $('#cmCount');
@@ -718,24 +826,66 @@ function cmBadgeOf(p) {
   if (r.phase === 'img') return { cls: 'img', card: 'st-img', html: '<span class="spin"></span> ' + esc(r.status || '出图中…') };
   if (r.phase === 'queued') return { cls: 'img', card: 'st-img', html: '排队出图' };
   if (r.err) return { cls: 'err', card: 'st-err', html: '失败' };
+  if (p.planChanged && p.prompt) return { cls: '', card: '', html: '分镜已改' };
+  if (p.promptChanged && p.imgs.length) return { cls: '', card: '', html: '提示词已改' };
   if (p.imgs.length) return { cls: 'done', card: 'st-done', html: '已完成' };
   if (p.prompt.trim()) return { cls: '', card: '', html: '待出图' };
   return { cls: '', card: '', html: '待编译' };
+}
+
+// 旧存档中的 ComfyUI 服务地址可能失效。优先用本机副本，再试原地址和当前服务。
+const cmResolvedImages = new WeakMap();
+function cmImageSources(im) {
+  if (!im) return [];
+  const saved = /[\\/]/.test(im.savedPath || '') ? shotImgUrl('', im.savedPath, true) : '';
+  const url = String(im.url || '');
+  const live = url.startsWith('/view?') ? comfyUrl() + url : url;
+  return [...new Set([cmResolvedImages.get(im), saved, im.full, live].filter(Boolean))];
+}
+
+function cmLoadPreview(img, im, item) {
+  const urls = cmImageSources(im);
+  let at = 0, retried = false;
+  img.onload = () => {
+    cmResolvedImages.set(im, urls[at]);
+    img.onerror = img.onload = null;
+  };
+  img.onerror = function nextSource() {
+    if (++at >= urls.length) {
+      // 生成期间服务可能短暂繁忙。只重试一次，切图后不能再写回上张图。
+      if (!retried && urls.some(src => /\/(?:view|__wb_img)\?/.test(src))) {
+        retried = true;
+        at = 0;
+        setTimeout(() => {
+          if (!img.isConnected || img.onerror !== nextSource) return;
+          if (item) item.full = urls[at];
+          img.src = urls[at];
+        }, 700);
+        return;
+      }
+      img.onerror = img.onload = null;
+      cmResolvedImages.delete(im);
+      return;
+    }
+    if (item) item.full = urls[at];
+    img.src = urls[at];
+  };
+  img.src = urls[0];
 }
 
 function cmShotHtml(p) {
   const r = cmRtOf(p.id);
   const im = cmPanelImg(p);
   let body = '';
-  if (r.phase === 'img') {
+  if (im) {
+    body = `<button type="button" class="cm-zoom" data-cm-zoom="${esc(p.id)}" aria-label="放大查看"><img alt="${esc(p.title || '分镜图')}"></button>`;
+  } else if (r.phase === 'img') {
     body = `<div class="cm-shot-ph"><span class="spin"></span><span>${esc(r.status || '生成中…')}</span></div>`;
-  } else if (im) {
-    const src = im.full || (im.url ? shotImgUrl(im.url, im.savedPath) : '');
-    body = `<img src="${esc(src)}" data-cm-zoom="${esc(p.id)}" alt="${esc(p.title || '分镜图')}">`;
   } else if (r.phase === 'queued') {
     body = '<div class="cm-shot-ph"><span>等待前一张出完…</span></div>';
   } else {
-    body = '<div class="cm-shot-ph"><span>尚未出图</span></div>';
+    const excerpt = [p.pose, p.camera].filter(Boolean).join(' · ');
+    body = `<div class="cm-shot-ph"><span class="cm-excerpt">${esc(excerpt || p.title || '尚未出图')}</span></div>`;
   }
   const n = p.imgs.length;
   const nav = n > 1
@@ -747,12 +897,26 @@ function cmShotHtml(p) {
   return `<div class="cm-shot-box">${body}</div><div class="cm-shot-foot">${meta}<span class="sp"></span>${nav}</div>`;
 }
 
+// 编译和出图进度会频繁刷新。只有选图发生变化时才替换已加载的图片。
+const cmDisplayedShots = new WeakMap();
+function cmRenderShot(card, p) {
+  const shot = card.querySelector('[data-cm-shot]');
+  const im = cmPanelImg(p);
+  if (cmStep < 3 || (cmStep === 3 && !im)) return;
+  if (im && cmDisplayedShots.get(shot) === im) return;
+  shot.innerHTML = cmShotHtml(p);
+  cmDisplayedShots.set(shot, im);
+  if (im) cmLoadPreview(shot.querySelector('img'), im);
+  const nav = shot.querySelector('.cm-shot-nav');
+  if (nav) nav.inert = cmPipeBusy || cmHelperBusy || cmImgDraining;
+}
+
 function cmCardHtml(p, i) {
   const b = cmBadgeOf(p);
   const r = cmRtOf(p.id);
   const busy = !!r.phase;
   const hasP = !!p.prompt.trim();
-  const isOpen = cmOpenPrompts.has(p.id);
+  const isOpen = cmStep === 3 || cmOpenPrompts.has(p.id);
   const wearOpts = CM_WEAR_OPTS.map(w => `<option value="${esc(w.id)}"${p.wear === w.id ? ' selected' : ''}>${esc(w.label)}</option>`).join('');
   return `
     <article class="cm-card ${b.card}" data-pnid="${esc(p.id)}">
@@ -773,21 +937,29 @@ function cmCardHtml(p, i) {
       <div class="cm-card-body">
         <div class="cm-card-edit">
           <div class="cm-f-row">
-            <span class="cm-f-lbl">体位与互动</span>
-            <textarea data-pnf="pose" rows="2" placeholder="直接定准具体姿势、身体朝向、受力借力与入画范围">${esc(p.pose)}</textarea>
+            <span class="cm-f-lbl">画面与动作</span>
+            <textarea data-pnf="pose" rows="2" placeholder="人物动作、互动与关键道具">${esc(p.pose)}</textarea>
           </div>
           <div class="cm-f-row">
             <span class="cm-f-lbl">机位与构图</span>
-            <textarea data-pnf="camera" rows="2" placeholder="视角/景别/满框裁边；双人标明女主头与下体在哪侧、男主从哪条边入画及露到哪（同侧防错边）">${esc(p.camera)}</textarea>
+            <textarea data-pnf="camera" rows="2" placeholder="景别、视角、站位与留白">${esc(p.camera)}</textarea>
           </div>
           <div class="cm-f-row">
             <span class="cm-f-lbl">情绪与光影</span>
-            <textarea data-pnf="mood" rows="2" placeholder="1～2 个视觉看点、表情细节、着衣反差或立体水光">${esc(p.mood)}</textarea>
+            <textarea data-pnf="mood" rows="2" placeholder="神态、光源与色温">${esc(p.mood)}</textarea>
+          </div>
+          <div class="cm-f-row">
+            <span class="cm-f-lbl">对白与旁白</span>
+            <textarea data-pnf="dialogue" rows="2" placeholder="角色名：台词&#10;旁白：文字">${esc(p.dialogue)}</textarea>
           </div>
           <div class="cm-card-acts">
             <button class="btn mini" data-cm-act="aireq" ${busy ? 'disabled' : ''}>AI 帮写</button>
+            <button class="btn mini" data-cm-act="editPlan">改分镜</button>
+            <button class="btn mini" data-cm-act="editJson">改 JSON</button>
             <button class="btn mini" data-cm-act="prompt" ${busy ? 'disabled' : ''}>编译 JSON</button>
-            <button class="btn mini" data-cm-act="img" ${busy || !hasP ? 'disabled' : ''}>生图</button>
+            <button class="btn mini" data-cm-act="layout" ${busy ? 'disabled' : ''}>${cmStep===4?'构图':'构图编辑'}</button>
+            <button class="btn mini" data-cm-act="sample" ${busy || (cmNeedsJson(p) && !cmPanelHasPlan(p)) ? 'disabled' : ''}>试画这格</button>
+            <button class="btn mini" data-cm-act="img" ${busy || (cmNeedsJson(p) && !cmPanelHasPlan(p)) ? 'disabled' : ''}>${cmImageLabel(p)}</button>
           </div>
           <div class="cm-fix-note ${p.fixNote ? '' : 'hidden'}" data-cm-fix>${p.fixNote ? '已校对修正：' + esc(p.fixNote) : ''}</div>
           <div class="msg err cm-err ${r.err ? '' : 'hidden'}" data-cm-err>${esc(r.err)}</div>
@@ -798,10 +970,10 @@ function cmCardHtml(p, i) {
               <span class="sp"></span>
               <button type="button" class="btn-link" data-cm-act="copy" ${hasP ? '' : 'disabled'}>复制</button>
             </summary>
-            <textarea class="cm-prompt" data-pnf="prompt" rows="4" spellcheck="false" placeholder="由物理校对编译器生成（可手改后再点「生图」）">${esc(p.prompt)}</textarea>
+            <textarea class="cm-prompt" data-pnf="prompt" rows="4" spellcheck="false" placeholder="点「生成 JSON」或在这里粘贴本格的 MOSS JSON。">${esc(p.prompt)}</textarea>
           </details>
         </div>
-        <div class="cm-shot" data-cm-shot>${cmShotHtml(p)}</div>
+        <div class="cm-shot" data-cm-shot></div>
       </div>
     </article>`;
 }
@@ -810,27 +982,40 @@ function cmRenderPanels() {
   const box = $('#cmPanels');
   if (!box) return;
   if (!COMIC.panels.length) {
-    box.innerHTML = '<div class="cm-empty" style="padding:48px 16px">还没有分镜：可在左侧写剧情大纲后点「AI 规划分镜」，或点上方「＋ 加一张」手写</div>';
+    box.innerHTML = '';
     cmSyncStat();
     return;
   }
   box.innerHTML = COMIC.panels.map((p, i) => cmCardHtml(p, i)).join('');
+  COMIC.panels.forEach((p, i) => cmRenderShot(box.children[i], p));
   cmSyncStat();
 }
 
 /* 局部更新单张分镜卡片：绝不打断用户在其它格里的输入焦点 */
+function cmImageLabel(p) {
+  return cmNeedsJson(p) ? '编译并画' : p.imgs.length ? '重画' : '出图';
+}
+
+function cmPatchBadge(el, p) {
+  const b = cmBadgeOf(p);
+  const target = el.classList.contains('cm-target');
+  el.className = 'cm-card' + (b.card ? ' ' + b.card : '') + (target ? ' cm-target' : '');
+  const badge = el.querySelector('[data-cm-badge]');
+  if (badge) { badge.className = 'cm-badge' + (b.cls ? ' ' + b.cls : ''); badge.innerHTML = b.html; }
+  const img = el.querySelector('[data-cm-act=img]');
+  img.textContent = cmImageLabel(p);
+  img.disabled = el.querySelector('[data-cm-act=sample]').disabled =
+    !!cmRtOf(p.id).phase || (cmNeedsJson(p) && !cmPanelHasPlan(p));
+}
+
 function cmPatchCard(id) {
   const p = cmFind(id);
   const el = $(`#cmPanels .cm-card[data-pnid="${id}"]`);
   if (!p || !el) { cmSyncStat(); return; }
-  const b = cmBadgeOf(p);
+  cmPatchBadge(el, p);
   const r = cmRtOf(id);
   const busy = !!r.phase;
   const hasP = !!p.prompt.trim();
-
-  el.className = 'cm-card' + (b.card ? ' ' + b.card : '');
-  const badge = el.querySelector('[data-cm-badge]');
-  if (badge) { badge.className = 'cm-badge' + (b.cls ? ' ' + b.cls : ''); badge.innerHTML = b.html; }
 
   const fixEl = el.querySelector('[data-cm-fix]');
   if (fixEl) {
@@ -854,6 +1039,7 @@ function cmPatchCard(id) {
   syncInp('[data-pnf="pose"]', p.pose);
   syncInp('[data-pnf="camera"]', p.camera);
   syncInp('[data-pnf="mood"]', p.mood);
+  syncInp('[data-pnf="dialogue"]', p.dialogue);
   syncInp('[data-pnf="prompt"]', p.prompt);
 
   const plen = el.querySelector('[data-cm-plen]');
@@ -865,11 +1051,10 @@ function cmPatchCard(id) {
   };
   setDis('aireq', busy);
   setDis('prompt', busy);
-  setDis('img', busy || !hasP);
+  setDis('layout', busy);
   setDis('copy', !hasP);
 
-  const shot = el.querySelector('[data-cm-shot]');
-  if (shot) shot.innerHTML = cmShotHtml(p);
+  cmRenderShot(el, p);
   cmSyncStat();
 }
 
@@ -941,6 +1126,13 @@ function cmRenderAiOpts() {
 }
 
 function comicOnOpen() {
+  if (cmStoryId !== COMIC.id) {
+    cmStoryId = COMIC.id;
+    cmStep = COMIC.panels.length
+      ? COMIC.panels.some(p=>p.imgs.length) ? 4 : COMIC.panels.some(p=>p.prompt.trim()) ? 3 : 2
+      : 1;
+  }
+  cmShowStep(cmStep, false);
   cmSyncLeftForm();
   cmRenderChars();
   cmRenderPanels();
@@ -1120,8 +1312,8 @@ async function cmCallAiJob(userContent, rawLabel, opt, onTick) {
   const timer = setInterval(paint, 1000);
   const prevOv = revOv;
   const runOpt = Object.assign({}, opt || {});
-  revOv = cmOverrideOf(runOpt.role || 'director');
   try {
+    revOv = runOpt.role === 'main' ? null : runOpt.role === 'reverse' ? revOverrideOf() : cmOverrideOf(runOpt.role || 'director');
     if (typeof runOpt.sysBuilder === 'function') {
       runOpt.sys = runOpt.sysBuilder();
       delete runOpt.sysBuilder;
@@ -1183,16 +1375,11 @@ async function cmRunHelperBtn(btn, label, runFn) {
 /* ---------------- 导演阶段规则文本 ---------------- */
 function cmDirectorPlanRule() {
   return [
-    '你是 MOSS-Image 剧情连图的首席视觉导演。你规划的是一组**按剧情阶段推进的独立单张插图**（非多格漫画页），每张图都在讲故事的推进与张力变化。',
-    '核心导演法则：',
-    '1. 严格遵守大纲中指定的阶段顺序与张数配额（未写明配额时拆为指定张数）；情绪在克制铺垫、羞耻挑逗、半脱反差、主动迎合与激烈失控之间自然拉开节奏。',
-    '2. 每张只抓 1～2 个最狠的视觉看点写透，绝不每张堆料或重复单一姿态/单一机位；第一人称 POV、纯侧颜、仰拍、倒置、越肩、大前景纵深平级择优。',
-    '3. 着衣反差优先：未明令全裸时优先保留角色穿搭或半脱凌乱（掀衣、滑肩、拨开局部），wear 标为 outfit / partial / custom；明确全裸的阶段 wear 标为 nude。',
-    '4. 每张必须产出可直接落地的 3 短行（写实不留空白让编译阶段瞎猜）：',
-    '   - pose（体位与互动）：直接写清具体姿势、身体朝向、受力借力、进度与入画范围（是否含男主、是否拍到脚、结合/接触部位是否在框内；只写这一张定格瞬间的可见状态，禁跨时间连续动作和心理台词）。',
-    '   - camera（机位与构图）：主体撑满画框 75%～90% 自然裁边；保留女主头部与神态（露脸角度自由）；**双人画面必须写死三件事：① 女主头与下体分别在画面哪一侧（viewer\'s left/right/top/bottom）；② 男主从画框哪条边入画；③ 男主只露到哪里（仅双手/腰胯/阴影刘海头）——男主入画边必须与被接触部位同侧，绝不左右上下错位变 3P！** 禁写 45° 等数字角度与 never cover / unobstructed 等退镜废话；近中景不写大场所总称词。',
-    '   - mood（情绪与光影）：抓 1～2 个情绪微表情、水光反差与侧逆光方向（常闭眼角色尊重闭眼设定但给足眉眼泪光与微喘活气）。',
-    '5. 严禁质量词（masterpiece / best quality / 8k 等）、画师名与漫画线/符号描写。'
+    '你是漫画分镜导演。按用户确认的扩写稿拆分镜，每格独立生成一张无字插画，之后统一拼版、嵌字。',
+    '按指定格数分配情节，每格一个可见瞬间。交替使用环境、动作、反应和关键细节，保持视线、屏幕方向和道具连贯。忠于角色、事件顺序与结尾，不加固定题材或情节。',
+    'stage 写情节阶段，title 写该格焦点，wear 继承服装状态，除非情节明确改变。',
+    'pose 描述人物朝向、支撑关系和动作落点。camera 写景别、机位、左右站位、明确裁切下边界；主体居于安全区，适合裁剪。局部特写只写框内细节。mood 用可见神态、主光方向和色温表达情绪。同场景保持一致。',
+    'dialogue 是独立嵌字稿。保留指定台词，其余按剧情写自然简短的中文对白，每格零至两句，不复述画面。每句独占一行，格式为 角色名：台词 或 旁白：文字。无声格和用户要求无字时填空字符串。有对白时在 camera 指定上方自然留白，避开脸、手与关键道具。视觉字段不写台词、气泡、排版、质量词或画师名。'
   ].join('\n');
 }
 
@@ -1206,29 +1393,28 @@ function cmCharLockRule() {
 
 /* ---------------- 导演阶段 AI 作业（全部走 role: 'director'） ---------------- */
 async function cmAiOutline() {
-  const rawSeed = COMIC.outline.trim();
-  const seed = cmLooksRefusal(rawSeed) ? '' : rawSeed;
+  const seed = COMIC.brief.trim() || COMIC.outline.trim();
   const chars = cmCharLines();
   if (!seed && !chars.length) {
     toast('先写一句剧情想法，或先添加角色');
-    const el = $('#cmOutline'); if (el) el.focus();
+    $('#cmBrief').focus();
     return;
   }
   const tool = {
     type: 'function',
     function: {
       name: 'finish',
-      description: '提交按阶段推进的单张连图剧情大纲',
+      description: '提交可编辑的中文漫画扩写稿',
       parameters: {
         type: 'object',
         properties: {
           outline: {
             type: 'string',
-            description: '按剧情阶段分段编排的中文单张图大纲（自行决定总张数与各阶段张数配额，标明阶段名、张数配额与每张的视觉焦点、着装变化与情绪递进；只写可入画的静止瞬间，不写台词与心理独白）'
+            description: '按情节分段的中文扩写稿，保留指定对白，不提前拆镜。'
           },
           panel_count: {
             type: 'integer',
-            description: '根据剧情体量与阶段节奏自行设定的建议分镜总张数（须与大纲各阶段张数配额之和一致）'
+            description: '建议分镜总数，用户指定数量时严格遵守'
           },
           characters: {
             type: 'array',
@@ -1250,23 +1436,20 @@ async function cmAiOutline() {
     }
   };
   const roleDesc =
-    '你是 AI 绘图剧情连图策划。请根据用户的构思体量、剧情跨度与情绪递进，自行判断并设定合适的分镜总张数与各阶段配额（若用户想法中已明确写明张数则按用户要求），整理为按阶段推进的单张图中文大纲。\n'
-    + '硬要求：\n'
-    + '1. 自行设定合理的阶段划分与每阶段张数配额（例如【阶段一 · 开场铺垫（2张）】【阶段二 · 半脱挑逗（3张）】【阶段三 · 激烈正戏（4张）】），情绪与穿着/亲密程度逐段递进，并在 panel_count 填各阶段张数之和。\n'
-    + '2. 全程面向单张定格出图：只写画面看得见的姿势、空间、表情与衣着变化，不写台词、声音或心理独白。\n'
-    + '3. 若用户还没建角色卡，可顺带输出 characters（含 perm 英文永久外观串与 outfit 英文原装串），严禁质量词和画师名。';
+    '你是漫画编剧。将原始需求扩写为可编辑的中文故事稿，供分镜导演使用。保留指定角色、关系、事件顺序、台词、气氛、结局及限制。'
+    + '用动作、视线、环境和物件变化补足动机与因果，让起因、转折、结果在画面中成立。按节奏分自然段，保留必要短对白和无声停顿。'
+    + '避免无关支线、强行转折和新增人物。故事中不写镜号、JSON、提示词或版式。panel_count 单独返回建议分镜数。'
+    + '没有角色卡时按故事提供 characters。' + cmCharLockRule();
   const userParts = [
-    seed ? '当前想法 / 大纲草稿：\n' + seed : '（大纲为空，请围绕下面角色构思一段按阶段推进的连图大纲）',
-    chars.length ? '已有角色：\n' + chars.join('\n') : '',
-    '请根据剧情体量与节奏自行设定合适的分镜总张数与阶段配额，按阶段编排并给出每张视觉焦点。'
+    seed ? '原始需求：\n' + seed : '围绕以下角色构思一段漫画故事。',
+    chars.length ? '已有角色：\n' + chars.join('\n') : ''
   ];
   const replayArgs = {
-    outline: '【阶段一 · 试探（2张）】1. 书房门口平视中景，她单手扶门框回望；2. 靠近窗边书桌，手背轻触。\n【阶段二 · 升温（2张）】3. 午后逆光下他半跪靠近，她微侧脸避开视线；4. 依偎长椅边沿，呼吸微乱。',
-    panel_count: 4,
-    reply: '上一版'
+    outline: '末班车进站。她在站台捡到一张老照片，抬头望向窗内，照片上的人正隔着玻璃向她挥手。',
+    panel_count: 4, reply: '上一版'
   };
 
-  await cmRunHelperBtn($('#btnCmAiOutline'), 'AI 帮写大纲', async onTick => {
+  await cmRunHelperBtn($('#btnCmAiOutline'), 'AI 扩写需求', async onTick => {
     const res = await cmCallAiJob(
       () => cmAttachCharRefs(cmHelperUser(userParts)),
       '连图·AI写大纲',
@@ -1294,12 +1477,13 @@ async function cmAiOutline() {
     saveComic();
     cmSyncLeftForm();
     cmRenderChars();
-    cmSetMsg(esc(repTxt || '大纲已生成'), 'ok');
+    $('#cmOutline').scrollTop = 0;
+    cmSetMsg('');
   });
 }
 
 async function cmAiLockChars() {
-  const ol = COMIC.outline.trim();
+  const ol = COMIC.outline.trim() || COMIC.brief.trim();
   const existing = cmCharLines();
   const hasRef = COMIC.chars.some(c => c.refImg);
   if (!ol && !existing.length && !hasRef) {
@@ -1382,23 +1566,23 @@ const cmAiChars = cmAiLockChars;
 
 function cmPanelSchemaProps() {
   return {
-    stage: { type: 'string', description: '所属剧情阶段名（如 铺垫 / 半脱 / 正戏）' },
-    title: { type: 'string', description: '简短分镜小标题（2～10字）' },
+    stage: { type: 'string', description: '情节阶段' },
+    title: { type: 'string', description: '简短分镜小标题' },
+    dialogue: { type: 'string', description: '嵌字稿。每句单独一行，角色名：台词 或 旁白：文字。无声时填空字符串。' },
     wear: { type: 'string', enum: ['outfit', 'partial', 'nude', 'custom'], description: '着装档位：outfit原装 / partial半脱掀衣 / nude全裸 / custom换装' },
-    pose: { type: 'string', description: '体位与互动：具体姿势、身体朝向、受力借力、进度与入画范围（是否拍到脚/接触部位是否在框内；禁跨时间动作）' },
-    camera: { type: 'string', description: '机位与构图：景别视角满框裁边；双人必写死女主头与下体在哪侧、男主从哪条边入画及露到哪（同侧防错边）；禁数字角度与退镜废话' },
-    mood: { type: 'string', description: '情绪与光影：1～2个情绪/微表情/水光/侧逆光看点，不堆料' }
+    pose: { type: 'string', description: '画面与动作，写一个可见瞬间' },
+    camera: { type: 'string', description: '景别、角度、人物位置、裁切及留白' },
+    mood: { type: 'string', description: '神态、情绪与光影' }
   };
 }
 
 async function cmAiStoryboard() {
-  const ol = COMIC.outline.trim();
+  const ol = COMIC.outline.trim() || COMIC.brief.trim();
   if (!ol) {
-    toast('先填写剧情与阶段规划');
-    const el = $('#cmOutline'); if (el) el.focus();
+    $('#cmBrief').focus();
     return;
   }
-  if (COMIC.panels.length && !confirm(`当前已有 ${COMIC.panels.length} 张分镜，重新规划将替换现有分镜列表。继续？`)) return;
+  if ((COMIC.panels.length || COMIC.book) && !confirm('重新生成会替换现有分镜、选图和漫画排版。继续？')) return;
   const n = Math.max(1, Math.min(999, Math.round(+COMIC.count || 6)));
   const chars = cmCharLines();
   const tool = {
@@ -1427,7 +1611,7 @@ async function cmAiStoryboard() {
             items: {
               type: 'object',
               properties: cmPanelSchemaProps(),
-              required: ['stage', 'title', 'wear', 'pose', 'camera', 'mood']
+              required: ['stage', 'title', 'wear', 'pose', 'camera', 'mood', 'dialogue']
             }
           },
           reply: { type: 'string', description: '一句中文说明' }
@@ -1439,8 +1623,8 @@ async function cmAiStoryboard() {
   const roleDesc = cmDirectorPlanRule() + '\n\n' + cmCharLockRule();
   const mr = CM_MALE_RULES[COMIC.maleRule || 'avoid_shadow'];
   const userParts = [
-    `请按大纲的阶段顺序与张数配额规划分镜（若大纲未写明配额，则拆成正好 ${n} 张）。`,
-    '剧情与阶段规划：\n' + ol,
+    `将确认后的扩写稿拆成正好 ${n} 格，每格一张独立画面。`,
+    '用户确认的扩写稿：\n' + ol,
     chars.length ? '已录入角色：\n' + chars.join('\n') : '（尚未录入角色，请在 characters 中补全 perm 与 outfit）',
     `当前互动对象策略：${mr ? mr.label : ''}`
   ];
@@ -1451,12 +1635,13 @@ async function cmAiStoryboard() {
       wear: 'outfit',
       pose: '女主站在室内门口微侧身单手扶着门框，肩线轻斜，上半身与脸入画（脚在框外），单人无男主。',
       camera: '平视近中景满框构图，主体占幅约80%，女主位于画面偏左、视线望向画面右侧，门框沿左缘纵向裁切。',
-      mood: '窗外斜射暖侧逆光勾出轮廓光，眼神微挑带着克制试探与柔和唇色高光。'
+      mood: '窗外暖光勾出肩线，她微微抬眉。',
+      dialogue: '旁白：她听见了熟悉的脚步声。'
     }],
     reply: '上一版'
   };
 
-  await cmRunHelperBtn($('#btnCmAiStory'), 'AI 规划分镜', async onTick => {
+  await cmRunHelperBtn($('#btnCmAiStory'), 'AI 生成分镜', async onTick => {
     const res = await cmCallAiJob(
       () => cmAttachCharRefs(cmHelperUser(userParts)),
       '连图·AI规划分镜',
@@ -1466,9 +1651,15 @@ async function cmAiStoryboard() {
     const d = res.type === 'finish' ? res.data : cmExtractJsonText(res.text);
     const repTxt = String((d && d.reply) || '').trim();
     const list = d && Array.isArray(d.panels)
-      ? d.panels.filter(x => x && (x.pose || x.camera || x.mood || x.req || x.title) && !cmLooksRefusal(x.pose || x.req))
+      ? d.panels.filter(x => x && [x.pose,x.camera,x.mood,x.req].some(v=>typeof v==='string' && v.trim()) && !cmLooksRefusal(x.pose || x.req))
       : null;
     if (!list || !list.length) throw new Error(repTxt || String((res && res.text) || 'AI 没返回分镜列表'));
+    if (list.length !== n && (COMIC.panels.length || COMIC.book)) {
+      if (!confirm(`需要 ${n} 格，AI 实际返回 ${list.length} 格。使用这份分镜替换现有作品的分镜和排版吗？`)) {
+        cmSetMsg('已保留原分镜和排版。', 'info');
+        return;
+      }
+    }
 
     if (Array.isArray(d.characters) && d.characters.length) {
       d.characters.forEach(item => {
@@ -1481,25 +1672,28 @@ async function cmAiStoryboard() {
         if (hit) {
           if (!hit.perm.trim() && perm) hit.perm = perm;
           if (!hit.outfit.trim() && outfit) hit.outfit = outfit;
-        } else if (!COMIC.chars.length) {
+        } else if (!chars.length) {
           COMIC.chars.push(cmNormChar({ name, perm, outfit }));
         }
       });
     }
 
     cmRt.clear();
+    cmOpenPrompts.clear();
+    COMIC.book = null;
     COMIC.panels = list.map(x => cmNormPanel({
       stage: String((x && x.stage) || '').trim(),
       title: String((x && x.title) || '').trim(),
       wear: cmNormWear(x && x.wear),
       pose: String((x && (x.pose || x.req)) || '').trim(),
       camera: String((x && x.camera) || '').trim(),
+      dialogue: String(x.dialogue || '').trim(),
       mood: String((x && x.mood) || '').trim()
     })).filter(p => cmPanelHasPlan(p) || p.title);
     saveComic();
     cmRenderChars();
-    cmRenderPanels();
-    cmSetMsg(esc(repTxt || `已规划 ${COMIC.panels.length} 张分镜`), 'ok');
+    cmShowStep(2);
+    cmSetMsg(list.length === n ? '' : `要求 ${n} 格，实际生成 ${list.length} 格，可用「＋ 分镜」或「AI 续写」补充。`, 'info');
   });
 }
 
@@ -1538,7 +1732,7 @@ async function cmAiNextBatch(batchN) {
             items: {
               type: 'object',
               properties: cmPanelSchemaProps(),
-              required: ['stage', 'title', 'wear', 'pose', 'camera', 'mood']
+              required: ['stage', 'title', 'wear', 'pose', 'camera', 'mood', 'dialogue']
             }
           },
           reply: { type: 'string', description: '一句中文说明' }
@@ -1565,7 +1759,8 @@ async function cmAiNextBatch(batchN) {
       wear: (lastP && lastP.wear) || 'outfit',
       pose: (lastP && lastP.pose) ? lastP.pose.slice(0, 180) : '室内近景，顺着上一张姿态继续贴近。',
       camera: (lastP && lastP.camera) ? lastP.camera.slice(0, 140) : '略微仰拍满框构图，主体占幅80%。',
-      mood: (lastP && lastP.mood) ? lastP.mood.slice(0, 120) : '侧逆光勾勒肩颈高光与微喘潮红。'
+      mood: (lastP && lastP.mood) ? lastP.mood.slice(0, 120) : '柔光映在眼睛里。',
+      dialogue: ''
     }],
     reply: '上一版'
   };
@@ -1589,6 +1784,7 @@ async function cmAiNextBatch(batchN) {
     let lastAdded = null;
     list.slice(0, k).forEach(x => {
       lastAdded = cmAddPanel({
+        dialogue: String(x.dialogue || '').trim(),
         stage: String((x && x.stage) || '').trim(),
         title: String((x && x.title) || '').trim(),
         wear: cmNormWear(x && x.wear),
@@ -1598,6 +1794,7 @@ async function cmAiNextBatch(batchN) {
       });
     });
     if (lastAdded) {
+      if (cmStep !== 2) cmShowStep(2);
       const el = $(`#cmPanels .cm-card[data-pnid="${lastAdded.id}"]`);
       if (el && el.scrollIntoView) el.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
     }
@@ -1628,13 +1825,13 @@ async function cmAiOnePanel(panelId) {
     type: 'function',
     function: {
       name: 'finish',
-      description: '提交单张分镜的完整三短行设计',
+      description: '提交一格画面与分离的嵌字稿',
       parameters: {
         type: 'object',
         properties: Object.assign({}, cmPanelSchemaProps(), {
           reply: { type: 'string', description: '一句中文说明' }
         }),
-        required: ['pose', 'camera', 'mood', 'reply']
+        required: ['pose', 'camera', 'mood', 'dialogue', 'reply']
       }
     }
   };
@@ -1645,7 +1842,8 @@ async function cmAiOnePanel(panelId) {
     chars.length ? '角色外观锁定：\n' + chars.join('\n') : '',
     prev ? '前序分镜：\n' + prev : '',
     next,
-    cmPanelHasPlan(p) ? `当前第 ${idx + 1} 张已有草稿（在此基础上完善三短行与方位约束）：\n${planNow}` : `请写出第 ${idx + 1} 张的完整分镜规划。`
+    p.dialogue ? '本格指定嵌字：' + p.dialogue : '',
+    cmPanelHasPlan(p) ? `当前第 ${idx + 1} 张已有草稿：\n${planNow}` : `请写出第 ${idx + 1} 张的完整分镜规划。`
   ];
   const prevP = idx > 0 ? COMIC.panels[idx - 1] : null;
   const replayArgs = {
@@ -1655,6 +1853,7 @@ async function cmAiOnePanel(panelId) {
     pose: (prevP && prevP.pose) ? prevP.pose.slice(0, 180) : '室内近中景，单人或双人顺着剧情推进。',
     camera: (prevP && prevP.camera) ? prevP.camera.slice(0, 140) : '满框贴近构图，主体占幅80%。',
     mood: (prevP && prevP.mood) ? prevP.mood.slice(0, 120) : '侧逆光勾出高光与神态细节。',
+    dialogue: p.dialogue,
     reply: '上一版'
   };
 
@@ -1678,8 +1877,10 @@ async function cmAiOnePanel(panelId) {
     if (d.title) p.title = String(d.title).trim();
     if (d.wear) p.wear = cmNormWear(d.wear);
     p.pose = poseTxt;
+    p.planChanged = !!p.prompt;
     if (d.camera !== undefined) p.camera = String(d.camera || '').trim();
     if (d.mood !== undefined) p.mood = String(d.mood || '').trim();
+    if (d.dialogue !== undefined) p.dialogue = String(d.dialogue || '').trim();
     r.phase = ''; r.status = ''; r.err = '';
     saveComic();
     cmPatchCard(p.id);
@@ -1716,11 +1917,11 @@ function cmCompileFinishTool() {
           },
           fix_note: {
             type: 'string',
-            description: '若对分镜进行了物理/入画边缘/框外鞋靴/接触器官纠偏，用半句中文简述修正点；未作修正则留空字符串 ""'
+            description: '分镜物理关系或裁切有冲突时简述修正，未改留空'
           },
           state: {
             type: 'string',
-            description: '本帧结束时的视觉连续性账本（供后续分镜硬继承，4~6行简明英文或中英短条）：1) 场景空间与材质 + 主光源方向与色温；2) 各角色衣物当前穿/掀/脱/破位置与鞋袜状态；3) 角色发丝/汗湿/潮红/痕迹累计状态；4) 男主/配角固定外观衣着与已出场关键道具材质位置。本张未变化项（哪怕因特写未入画）必须原样保留，严禁清空。'
+            description: '场景、光源、角色外观与服装、空间方位、道具状态。继承未改变的条目并更新变化。'
           },
           reply: { type: 'string', description: '简短汇报画布与看点' }
         },
@@ -1733,15 +1934,12 @@ function cmCompileFinishTool() {
 function cmCompilerSystem(extra) {
   const mr = CM_MALE_RULES[COMIC.maleRule || 'avoid_shadow'] || CM_MALE_RULES.avoid_shadow;
   const roleDesc = [
-    '## 角色定位：物理校对官 → 高保真 MOSS-Image 英文 JSON 编译器',
-    '你是 MOSS-Image（CFG 1.5，Qwen3.5-9B 编码器）的物理校对官与高保真英文 JSON 编译器。必须先执行内部物理校对，再编译出合法单行英文 JSON 并通过 finish 工具提交。',
-    '',
-    '### 第一步 · 内部物理校对（你有物理与构图纠错权，发现硬伤必纠偏并在 fix_note 用半句说明，无硬伤则 fix_note 留空）',
-    '1. 姿势与入画边缘冲突校对：核对分镜中女主姿态（跪/躺/趴/坐/站、头与下体在哪侧）与男主入画边缘（left/right/top/bottom）在真实 3D 空间里是否打架——例如写正跪却把男主放 top edge 导致悬空吊脑门，或口交/足交/结合时男主放到了反侧边，必须自动纠偏至同侧边缘（口交在脸侧，足交/腿交/结合在脚与下体侧），严防错边变 3P。',
-    '2. 着装档位与框外鞋靴裁切校对：全套每张逐字复用永久外观串；仅原装/半脱档位按可见性复用原装串，**全裸或换装档位绝不写入任何原装衣物名词**；**脚在画框外的上半身/脸部/口交特写，必须自动裁掉原装串末尾的鞋靴词（boots / shoes / heels）**，避免逼退镜头挤掉互动空间；拍到脚（足交/全身）则照常保留鞋袜。',
-    '3. 实际接触器官与三处同步补全校对：凡涉及口交、插入、近距离贴合或破口衣物互动时，必须在 shot.action、女主 character、男主 character **三处同步写实实际接触部位**（撕破衣物/丝袜结合严禁只写 through the hole，须写出破口下露出的皮肤与湿润部位；口交/结合禁用 works / above her mouth / the join 等含糊词）；腰胯在画框外的纯上半身/耳畔特写彻底不塞下半身器官词。',
-    '4. 跨分镜视觉连续性硬约束：除本张分镜明确要求变化的姿态、机位、情绪推进、换场景或进一步脱衣外，**必须直接沿用上一张「视觉连续性账本」与前序对话 JSON 中已确立的英文锚点**——包括同一场景的墙面/床铺/家具材质、主光源方向与色温、衣物实时穿/掀/脱/破落点（已脱或已破绝不凭空复原）、男主/配角的固定外貌衣着、已出场关键道具的材质颜色与落点、以及累计的汗湿/潮红/发丝凌乱/痕迹；若本张为特写/近景，JSON 正文仍严守「出框不写」，但必须在返回的 `state` 账本中完整保留未变化的场景/光源/衣物/道具条目防止后续切回中全景时漂移；同时参考「下一张分镜预告」保持空间与左右方位自然顺接（勿把下一张动作提前画进本张）。',
-    '',
+    '你负责把一格分镜编译为一张可独立生图的 MOSS 英文 JSON。只交付当前格；漫画拼版和嵌字在出图后完成。以本格分镜为准，扩写稿仅用于理解前因后果。',
+    '### 第一步 · 构图与连续性',
+    '1. 核对人物数量、站位、目光、受力和接触点，实际动作与角色描述一致。只修正无法成立的空间关系，若有纠偏用 fix_note 简述。',
+    '2. 沿用角色卡，按本格着装和裁切保留可见部分。出框或完全遮挡的细节全部省略。局部特写不额外引入整个人物。保持关键动作在裁剪安全区内。',
+    '3. 同场景继承上格的主光、背景材质、物件位置、人物造型与服装变化，预告仅用于确定空间，后续情节不提前画。state 记录这些要素，保留本格未拍到但后续仍需延续的设定。',
+    '4. 台词、旁白、气泡、拟声词、边框及分格均由后期处理，不能进入画面。需要嵌字时在 shot.composition 写出安静且低细节的自然留白，避开面部、手势和关键道具。仅原设明确可见的招牌等实物文字可写 text。',
     '### 第二步 · 单行 MOSS JSON 契约与工作台规范',
     '格式：{"summary":{"meta":["anime illustration"],"canvas":"single","caption":"..."},"shot":{"camera":"...","composition":"...","action":"..."},"items":[{"label":"character","caption":"..."},{"label":"object","caption":"..."},{"label":"photo_background","caption":"..."}]}',
     '- 顶层仅 summary / shot / items（仅当任一项带 bbox 时补 "bbox_coord_space":"abs_centralized","bbox_format":"yxyx"；单主体常规构图一律不写 bbox）。',
@@ -1751,20 +1949,14 @@ function cmCompilerSystem(extra) {
     '- shot.camera 写明景别 + 显式裁剪下边界（或完整全身留白）+ 视角 + 标准机位高度（low/waist-level/chest-level/eye-level/high）+ 同向距离；**严禁数字角度（如 45 degrees）与防御退镜废话（never cover / without visual overlap / fully unobstructed / reads clearly）**。',
     '- 中分/偏分/露额发型严禁照抄 bangs / curtain bangs / parted bangs / wispy / hair between eyes / front hair / single sidelock，必须在 summary.caption 带出 center-parted / side-parted 与 bare forehead，并在 items[character] 写清对称分缝露出额头；不对称发饰或单侧鬓发拆至短句2。',
     '- 近中景（特写/近景/中景）严禁出现 bedroom / room / classroom / bathroom / office 等大场所总称词，背景只写紧贴身下或身后的 1～2 块材质表面。',
-    '- 立体侧逆光 + clean bright anime specular highlights；常闭眼角色尊重闭眼设定并用眉心/睫毛/泪光与微喘表现活气；仅当腿部高抬悬空或大幅扭转时自然交代膝弯与脚朝向。',
+    '- 按分镜的时间与场景表现光影。summary.caption 给出主光和全局色调，items 分别写明局部材质、受光与表情。',
     '- 禁词黑名单：严禁质量词（masterpiece/best quality/8k/score_9 等）、画师名、权重 (x:1.2)、BREAK、下划线 booru tag 串（summary.caption 开头身份 tag 除外）、漫画线/符号（!?、速度线、放射线、气泡、心形）、3D 真人毛孔与油腻皮肤词、复古发黄词。',
     '- 画风由生图侧预设 LoRA 承担：不强加固定画风首句与固定收尾句，summary.caption 直接从身份 tag 与画面主体起笔，结合本张分镜自由描写昼夜光影与氛围。',
     '',
     '### 互动对象策略',
     mr.rule,
     '',
-    '### 英语语感校准（戒掉说明书腔）',
-    '- ❌ kneels upright with both knees supporting her weight, hands resting palms-down for balance',
-    '  ✅ sinks between his knees, leaning in close as her slim fingers press into his bare thighs',
-    '- ❌ medium shot from 45 degrees to her left, her face completely unobstructed so he never covers her',
-    '  ✅ tight low-angle close-up filling the frame, his torso cropped along the right edge while her flushed face glances over her shoulder',
-    '- ❌ lips parted into a neat circular O-shape, neat beads of perspiration',
-    '  ✅ glossy lips parted in a soft gasp with a faint thread of saliva, sweat glistening along her collarbone'
+    'shot 只写摄影与调度。每个角色单独一项，背景放在 photo_background 末项，不给背景框。多人或需要定位时，bbox 为画布中心原点的整数 [y0,x0,y1,x1]。'
   ].join('\n');
 
   return cmHelperSystem(roleDesc, extra);
@@ -1895,6 +2087,7 @@ function cmBuildPromptUser(p, idx, opt) {
     prevCtx.length ? '前序分镜承接：\n' + prevCtx.join('\n') : '',
     prevAnchor ? '上一张（第 ' + (prevAnchorIdx + 1) + ' 张）完整已编译画面参考（直接沿用场景材质、光影色温、衣物进度与用词口径）：\n' + prevAnchor : '',
     `本张导演分镜卡：\n${cmPanelPlanText(p)}`,
+    p.dialogue.trim() ? '本格后期嵌字，画面上部保留自然留白，输出干净单幅插画。' : '',
     nextPreview,
     `目标画布：${cmCurrentSize().w}x${cmCurrentSize().h}（单主体常规构图不写 bbox；仅多主体或强定位文字/道具时按此画布中心原点换算，JSON 内不写 width/height）`
   ].filter(Boolean);
@@ -1929,6 +2122,14 @@ function cmBuildCompileHistory(p, idx, extraTail) {
   if (extraTail) curUser += extraTail;
   history.push({ role: 'user', content: curUser });
   return history;
+}
+
+// 只检查新编译的分镜，已有存档、手写提示词和模型触发词仍沿用原有发送逻辑。
+function cmJsonError(cap) {
+  const j = mossJsonOf(cap);
+  if (!j.ok) return j.why || '分镜需要 MOSS JSON，收到了普通文本';
+  if (!j.shot) return '缺少 shot 镜头描述';
+  return mossCapBad(cap, '');
 }
 
 async function cmGenPromptOne(p, opt) {
@@ -1981,7 +2182,7 @@ async function cmGenPromptOne(p, opt) {
     let cap = mossPickCaption(res.data);
     const fx0 = mossCapFix(cap);
     cap = fx0.cap;
-    let bad = mossCapBad(cap, '');
+    let bad = cmJsonError(cap);
     if (bad && !cmAbort) {
       const fixTail = '\n\n【上一次交稿不合格：' + bad + '】重交一次：'
         + '只交单行合法英文 JSON（顶层仅 summary / shot / items；shot 的 camera / composition / action 齐全），整段 JSON 放进 finish 的 caption 参数里、caption 不得留空，并同步提交 state 连续性账本；不要代码块、不要解释、不要缩进换行。';
@@ -1993,7 +2194,7 @@ async function cmGenPromptOne(p, opt) {
       );
       if (again && again.type === 'finish') {
         const fx2 = mossCapFix(mossPickCaption(again.data));
-        const bad2 = mossCapBad(fx2.cap, '');
+        const bad2 = cmJsonError(fx2.cap);
         if (fx2.cap && !bad2) { res = again; cap = fx2.cap; bad = ''; }
         else if (fx2.cap) { cap = fx2.cap; bad = bad2 || bad; }
       }
@@ -2001,7 +2202,7 @@ async function cmGenPromptOne(p, opt) {
     if (bad) throw new Error(bad);
     if (!cap) throw new Error('AI 没交正文');
     const finalPos = mossSendText(cap);
-    p.prompt = finalPos;
+    cmSetPrompt(p, finalPos);
     p.neg = cmNegForPrompt(finalPos, res.data && res.data.negative);
     p.fixNote = String((res.data && res.data.fix_note) || '').trim();
     const nextState = String((res.data && res.data.state) || '').trim();
@@ -2073,6 +2274,7 @@ async function cmGenImageOne(p, opt) {
       req: cmPanelPlanText(p)
     };
     p.imgs.push(shot);
+    p.promptChanged = false;
     if (p.imgs.length > CM_MAX_IMGS) p.imgs = p.imgs.slice(-CM_MAX_IMGS);
     p.imgAt = p.imgs.length - 1;
     r.phase = ''; r.status = ''; r.err = '';
@@ -2180,42 +2382,32 @@ function cmEnqueueImg(panelId) {
   });
 }
 
-async function cmRunPipeline(mode) {
-  if (cmPipeBusy || cmImgDraining) { cmStopAll(); return; }
-  if (cmHelperBusy) { toast('AI 帮写正在运行，请稍候'); return; }
-  if (!COMIC.panels.length) { toast('还没有分镜'); return; }
+async function cmRunPipeline(mode, rerun = false) {
+  if (cmPipeBusy || cmImgDraining || cmHelperBusy) return;
+  if (!COMIC.panels.length) { cmShowStep(2); return; }
 
-  const valid = COMIC.panels.filter(p => cmPanelHasPlan(p) || (mode === 'images' && p.prompt.trim()));
-  if (!valid.length) { toast('请先填写分镜内容'); return; }
-
-  let promptTargets = [];
-  let preImgTargets = [];
-
-  if (mode === 'prompts') {
-    promptTargets = valid.filter(p => !p.prompt.trim());
-    if (!promptTargets.length) {
-      if (!confirm('所有分镜都已编译 JSON，是否按顺序全部重新编译？')) return;
-      promptTargets = valid.slice();
-    }
-  } else if (mode === 'images') {
-    const withP = COMIC.panels.filter(p => p.prompt.trim());
-    if (!withP.length) { toast('还没有可出图的提示词'); return; }
-    preImgTargets = withP.filter(p => !p.imgs.length);
-    if (!preImgTargets.length) {
-      if (!confirm('所有分镜都已出图，是否全部重新生图？')) return;
-      preImgTargets = withP.slice();
-    }
-  } else {
-    const unfinished = valid.filter(p => !p.prompt.trim() || !p.imgs.length);
-    if (!unfinished.length) {
-      if (!confirm('所有分镜都已完成，是否从头重新编译并出图？')) return;
-      promptTargets = valid.slice();
+  const { plans, prompts, compiled, images } = cmWork();
+  let promptTargets = mode === 'images' ? [] : prompts;
+  let preImgTargets = mode === 'prompts' ? [] : images;
+  if (rerun) {
+    if (mode === 'prompts') {
+      if (!plans.length || !confirm(`按分镜重新编译 ${plans.length} 格？对应的手改 JSON 会被替换。`)) return;
+      promptTargets = plans;
+    } else if (mode === 'images') {
+      if (!compiled.length || !confirm(`按现有 JSON 重新出图 ${compiled.length} 格？`)) return;
+      preImgTargets = compiled;
     } else {
-      unfinished.forEach(p => {
-        if (p.prompt.trim() && !p.imgs.length) preImgTargets.push(p);
-        else promptTargets.push(p);
-      });
+      if (!plans.length || !confirm(`重新编译并出图 ${plans.length} 格？对应的手改 JSON 会被替换。`)) return;
+      promptTargets = plans;
+      preImgTargets = [];
     }
+  }
+  if (!promptTargets.length && !preImgTargets.length) {
+    if (mode === 'prompts' && compiled.length) cmShowStep(3);
+    else if (mode === 'images' && prompts.length) cmShowStep(3);
+    else if (compiled.length) cmShowStep(4);
+    else cmShowPanel(2, COMIC.panels[0]);
+    return;
   }
 
   if ((promptTargets.length && aiBusy) || ((mode !== 'prompts') && (genBusy || cmImgDraining))) {
@@ -2223,27 +2415,44 @@ async function cmRunPipeline(mode) {
     return;
   }
 
+  cmShowStep(mode === 'prompts' ? 3 : 4);
   cmPipeBusy = true;
   cmAbort = false;
   cmPipeState = { promptText: '', imgText: '', lastErr: '' };
-  cmSyncRunBtn();
-  cmSetMsg('准备开始…', 'info');
-
   const imgQueue = [];
   cmPipeImgQueue = (mode === 'prompts') ? null : imgQueue;
-  preImgTargets.forEach(p => {
+  const queueImage = p => {
     imgQueue.push(p.id);
     const r = cmRtOf(p.id);
     r.phase = 'queued'; r.status = '排队出图'; r.err = '';
     cmPatchCard(p.id);
-  });
+    cmSignalImgWorker();
+  };
 
-async function cmWaitAbortable(ms) {
-  const end = Date.now() + ms;
-  while (!cmAbort && Date.now() < end) {
-    await sleep(Math.min(150, end - Date.now()));
+  // 仅写词时也可以中途开启出图。只排入已就绪的格，正在重写的格不能使用旧稿。
+  const ready = mode === 'prompts' ? images.filter(p => !rerun || !cmPanelHasPlan(p)) : [];
+  if (mode === 'prompts') {
+    cmPipeState.startImages = () => {
+      if (cmAbort || mode !== 'prompts') return;
+      if (genBusy || cmImgDraining) { toast('当前有任务正在运行'); return; }
+      mode = 'both';
+      cmPipeState.startImages = null;
+      cmPipeImgQueue = imgQueue;
+      cmShowStep(4);
+      ready.forEach(queueImage);
+      cmSignalImgWorker();
+    };
   }
-}
+  cmSyncRunBtn();
+  cmSetMsg('准备开始…', 'info');
+  preImgTargets.forEach(queueImage);
+
+  async function cmWaitAbortable(ms) {
+    const end = Date.now() + ms;
+    while (!cmAbort && Date.now() < end) {
+      await sleep(Math.min(150, end - Date.now()));
+    }
+  }
 
   let promptDone = (mode === 'images' || promptTargets.length === 0);
   let pOk = 0, iOk = 0;
@@ -2269,12 +2478,8 @@ async function cmWaitAbortable(ms) {
       if (cmAbort) break;
       if (ok) {
         pOk++;
-        if (mode === 'both') {
-          imgQueue.push(p.id);
-          const r = cmRtOf(p.id);
-          if (!r.phase) { r.phase = 'queued'; r.status = '排队出图'; cmPatchCard(p.id); }
-          cmSignalImgWorker();
-        }
+        if (mode === 'both') queueImage(p);
+        else ready.push(p);
       } else {
         pFails.push('#' + (idx + 1));
       }
@@ -2286,12 +2491,11 @@ async function cmWaitAbortable(ms) {
   };
 
   const imageWorker = async () => {
-    if (mode === 'prompts') return;
     while (true) {
       if (cmAbort) break;
       if (!imgQueue.length) {
         if (promptDone) break;
-        cmPipeState.imgText = '等待下一条提示词…';
+        cmPipeState.imgText = mode === 'prompts' ? '' : '等待下一条提示词…';
         cmPaintPipeStatus();
         await cmWaitImgSignal();
         continue;
@@ -2326,9 +2530,10 @@ async function cmWaitAbortable(ms) {
   } finally {
     COMIC.panels.forEach(p => {
       const r = cmRtOf(p.id);
-      if (r.phase === 'queued') { r.phase = ''; r.status = ''; cmPatchCard(p.id); }
+      if (r.phase === 'queued' || (cmAbort && r.phase)) { r.phase = ''; r.status = ''; cmPatchCard(p.id); }
     });
     const wasAbort = cmAbort;
+    cmPipeState.startImages = null;
     cmPipeBusy = false;
     cmPipeImgQueue = null;
     cmAbort = false;
@@ -2367,12 +2572,16 @@ async function cmRunOnePanel(panelId, act) {
   if (cmPipeBusy || cmHelperBusy) { toast('流水线正在运行'); return; }
   if ((act === 'prompt' || act === 'both') && aiBusy) { toast('AI 接口正忙'); return; }
   cmAbort = false;
-  if (act === 'prompt') {
-    await cmGenPromptOne(p, { fromPipe: false });
-  } else if (act === 'both') {
-    const ok = await cmGenPromptOne(p, { fromPipe: false });
-    if (ok && !cmAbort) await cmEnqueueImg(p.id);
+  cmPipeBusy = true;
+  cmSyncRunBtn();
+  let ok;
+  try {
+    ok = await cmGenPromptOne(p, { fromPipe: false }) && !cmAbort;
+  } finally {
+    cmPipeBusy = false; cmAbort = false;
+    cmSyncRunBtn();
   }
+  if (act === 'both' && ok) await cmEnqueueImg(p.id);
 }
 
 /* ---------------- 灯箱连看全篇 & 导出 ---------------- */
@@ -2383,9 +2592,9 @@ function cmOpenLightbox(panelId) {
     const im = cmPanelImg(p);
     if (!im) return;
     if (panelId && p.id === panelId) at = items.length;
-    const full = im.full || (im.url ? shotImgUrl(im.url, im.savedPath) : '');
+    const full = cmImageSources(im)[0];
     items.push({
-      full,
+      full, comicShot: im,
       meta: {
         pos: im.pos || p.prompt,
         neg: im.neg || p.neg,
@@ -2431,7 +2640,7 @@ async function cmExportImages() {
       subfolder: q.get('subfolder') || '',
       type: q.get('type') || 'output',
       saveAs: stem,
-      full: im.full || (im.url ? shotImgUrl(im.url, im.savedPath) : '')
+      full: cmImageSources(im)[0]
     });
   });
   if (!entries.length) {
@@ -2481,11 +2690,12 @@ function cmExportTxt() {
 }
 
 function cmExportMd() {
-  if (!COMIC.outline.trim() && !COMIC.chars.length && !COMIC.panels.length) {
+  if (!COMIC.brief.trim() && !COMIC.outline.trim() && !COMIC.chars.length && !COMIC.panels.length) {
     toast('当前没有可导出的内容');
     return;
   }
   const out = ['# 剧情连图分镜', ''];
+  if (COMIC.brief.trim()) out.push('## 原始需求', '', COMIC.brief.trim(), '');
   if (COMIC.outline.trim()) out.push('## 剧情与阶段规划', '', COMIC.outline.trim(), '');
   if (COMIC.chars.length) {
     out.push('## 角色外观锁定', '');
@@ -2500,11 +2710,12 @@ function cmExportMd() {
     out.push('## 分镜列表', '');
     COMIC.panels.forEach((p, i) => {
       out.push(`### #${i + 1}${p.stage ? ' [' + p.stage + ']' : ''}${p.title ? ' ' + p.title : ''}（${cmWearLabel(p.wear)}）`, '');
-      if (p.pose.trim()) out.push('- **体位与互动**：' + p.pose.trim());
+      if (p.pose.trim()) out.push('- **画面与动作**：' + p.pose.trim());
       if (p.camera.trim()) out.push('- **机位与构图**：' + p.camera.trim());
       if (p.mood.trim()) out.push('- **情绪与光影**：' + p.mood.trim());
       if (p.fixNote.trim()) out.push('- **物理校对修正**：' + p.fixNote.trim());
       out.push('');
+      if (p.dialogue.trim()) out.push('**对白与旁白**', '', p.dialogue.trim(), '');
       if (p.prompt.trim()) out.push('```json', p.prompt.trim(), '```', '');
     });
   }
@@ -2513,10 +2724,15 @@ function cmExportMd() {
 
 /* ---------------- 事件绑定 ---------------- */
 (function bindComicUI() {
+  $('#cmBrief').addEventListener('input', e => { COMIC.brief = e.target.value; saveComic(); });
+  $('#cmSteps').addEventListener('click', e => {
+    const btn = e.target.closest('button[data-step]');
+    if (btn) cmShowStep(+btn.dataset.step);
+  });
   const nm = $('#cmName');
   if (nm) nm.addEventListener('input', e => { COMIC.name = e.target.value; saveComic(); });
   const ol = $('#cmOutline');
-  if (ol) ol.addEventListener('input', e => { COMIC.outline = e.target.value; saveComic(); });
+  if (ol) ol.addEventListener('input', e => { COMIC.outline = e.target.value; cmSyncWriting(); saveComic(); });
   const ct = $('#cmCount');
   if (ct) ct.addEventListener('change', e => {
     COMIC.count = Math.max(1, Math.min(999, Math.round(+e.target.value || 6)));
@@ -2686,6 +2902,12 @@ function cmExportMd() {
     document.addEventListener('click', () => moreMenu.classList.remove('on'));
   }
 
+  bind('#btnCmFresh', cmNewStory);
+  bind('#btnCmBack', () => cmShowStep(cmStep - 1));
+  bind('#btnCmStop', () => {
+    if (cmHelperBusy) aiStopNow('comic_helper');
+    else cmStopAll();
+  });
   bind('#btnCmAiOutline', cmAiOutline);
   bind('#btnCmAiChars', cmAiLockChars);
   bind('#btnCmAiStory', cmAiStoryboard);
@@ -2695,10 +2917,17 @@ function cmExportMd() {
     if (inp) inp.focus();
   });
   bind('#btnCmCharLib', () => openCharPicker(cmAddCharFromLib));
-  bind('#btnCmRun', () => cmRunPipeline('both'));
+  bind('#btnCmRun', () => cmRunPipeline('both', true));
+  bind('#btnCmRecompile', () => cmRunPipeline('prompts', true));
+  bind('#btnCmRedraw', () => cmRunPipeline('images', true));
+  bind('#btnCmFinish', () => {
+    if (cmPipeState.startImages) cmPipeState.startImages();
+    else cmRunPipeline('both');
+  });
   bind('#btnCmPromptsOnly', () => cmRunPipeline('prompts'));
   bind('#btnCmImgsOnly', () => cmRunPipeline('images'));
   bind('#btnCmAddPanel', () => {
+    if (cmStep !== 2) cmShowStep(2);
     const p = cmAddPanel();
     const ta = $(`#cmPanels .cm-card[data-pnid="${p.id}"] textarea[data-pnf="pose"]`);
     if (ta) { ta.scrollIntoView({ block: 'nearest' }); ta.focus(); }
@@ -2725,12 +2954,14 @@ function cmExportMd() {
   bind('#btnCmExport', cmExportMd);
   bind('#btnCmClearPanels', () => {
     if (!COMIC.panels.length) return;
-    if (cmPipeBusy || cmImgDraining) { toast('正在生成中，请先中断'); return; }
-    if (!confirm(`清空全部 ${COMIC.panels.length} 张分镜？（剧情大纲与角色锁定会保留）`)) return;
+    if (cmPipeBusy || cmHelperBusy || cmImgDraining) { toast('正在生成中，请先中断'); return; }
+    if (!confirm(`清空全部 ${COMIC.panels.length} 格分镜${COMIC.book ? '及对应漫画排版' : ''}？原始需求、扩写稿与角色会保留。`)) return;
     COMIC.panels = [];
+    COMIC.book = null;
     cmRt.clear();
+    cmOpenPrompts.clear();
     saveComic();
-    cmRenderPanels();
+    cmShowStep(1);
   });
 
   const fileInp = $('#cmCharImgFile');
@@ -2797,14 +3028,18 @@ function cmExportMd() {
       if (!card) return;
       const p = cmFind(card.dataset.pnid);
       if (!p) return;
-      p[f] = f === 'wear' ? cmNormWear(e.target.value) : e.target.value;
+      if (f === 'prompt') cmSetPrompt(p, e.target.value);
+      else {
+        if (['wear','pose','camera','mood'].includes(f) && p[f] !== e.target.value && p.prompt) p.planChanged = true;
+        p[f] = f === 'wear' ? cmNormWear(e.target.value) : e.target.value;
+      }
       saveComic();
+      cmPatchBadge(card, p);
+      if (f !== 'prompt') cmSyncStat();
       if (f === 'prompt') {
         const plen = card.querySelector('[data-cm-plen]');
         if (plen) plen.textContent = p.prompt.trim() ? p.prompt.length + ' 字' : '未编译';
         const hasP = !!p.prompt.trim();
-        const bi = card.querySelector('[data-cm-act="img"]');
-        if (bi && !cmRtOf(p.id).phase) bi.disabled = !hasP;
         const bc = card.querySelector('[data-cm-act="copy"]');
         if (bc) bc.disabled = !hasP;
         cmSyncStat();
@@ -2877,7 +3112,18 @@ function cmExportMd() {
         return;
       }
       if (act === 'aireq') { cmAiOnePanel(id); return; }
-      if (act === 'prompt' || act === 'img' || act === 'both') { cmRunOnePanel(id, act); return; }
+      if (act === 'layout') { layoutEditor.panel(cmFind(id)); return; }
+      if (act === 'editPlan' || act === 'editJson') { cmShowPanel(act === 'editPlan' ? 2 : 3, p); return; }
+      if (act === 'sample' || act === 'img') {
+        if (cmPipeBusy || cmImgDraining || cmHelperBusy || genBusy || (cmNeedsJson(p) && aiBusy)) {
+          toast('当前有任务正在运行'); return;
+        }
+        if (cmNeedsJson(p) && !cmPanelHasPlan(p)) { cmShowPanel(2, p); return; }
+        if (cmStep !== 4) cmShowPanel(4, p);
+        cmRunOnePanel(id, cmNeedsJson(p) ? 'both' : 'img');
+        return;
+      }
+      if (act === 'prompt') { cmRunOnePanel(id, act); return; }
     });
   }
 

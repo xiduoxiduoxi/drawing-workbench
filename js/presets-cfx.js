@@ -693,20 +693,20 @@ const CFX_MOSS_STACK_LORAS = [
 ];
 /* 图本身按当前配置现搭（底模 / LoRA 栈 / 步数 / CFG / 尺寸全跟着面板走）：
    面板加一个 LoRA 就往链上多接一颗，不用手改 JSON。 */
-function cfxMossSftGraph(pos, neg, seed, batch, opts) {
-  const accel = cfg.comfy.accel !== false;
+function cfxMossSftGraph(pos, neg, seed, batch, opts, profile = cfg) {
+  const accel = profile.comfy.accel !== false;
   const sz = (opts && +opts.w > 0 && +opts.h > 0)
     ? { w: Math.max(1, Math.round(+opts.w)), h: Math.max(1, Math.round(+opts.h)) }
     : currentSize();
-  const m = selMode();
+  const m = selMode(profile.comfy.sel);
   const wf = {
     '1': { class_type: 'UNETLoader', inputs: {
       unet_name: m.mode === 'unet' ? m.name : 'moss_image_sft_int8_convrot.safetensors', weight_dtype: 'default' } },
     '2': { class_type: 'ModelSamplingAuraFlow', inputs: { model: ['1', 0], shift: 5, sampling: 'flow' } },
     '3': { class_type: 'CLIPLoader', inputs: {
-      clip_name: cfg.comfy.clip || 'qwen3.5_9b_int8_convrot.safetensors',
-      type: cfg.comfy.clipType || 'moss_image', device: 'default' } },
-    '4': { class_type: 'VAELoader', inputs: { vae_name: cfg.comfy.vae || 'flux2-vae.safetensors' } }
+      clip_name: profile.comfy.clip || 'qwen3.5_9b_int8_convrot.safetensors',
+      type: profile.comfy.clipType || 'moss_image', device: 'default' } },
+    '4': { class_type: 'VAELoader', inputs: { vae_name: profile.comfy.vae || 'flux2-vae.safetensors' } }
   };
   let modelRef = ['2', 0];
   /* 原速档：作者把 SLG 放在「不走 DMD」那条分支上，负向跳层 22、只在前 50% 生效 */
@@ -721,7 +721,7 @@ function cfxMossSftGraph(pos, neg, seed, batch, opts) {
   const cl = (opts && opts.skipCharLora) ? null
     : (opts && opts.charLora !== undefined ? opts.charLora : charLoraActive());
   const clKey = cl ? String(cl.name).replace(/\\/g, '/').toLowerCase() : '';
-  const stack = (cfg.comfy.loras || []).filter(l => l && l.name && !l.off && (!clKey || String(l.name).replace(/\\/g, '/').toLowerCase() !== clKey)).map(l => {
+  const stack = (profile.comfy.loras || []).filter(l => l && l.name && !l.off && (!clKey || String(l.name).replace(/\\/g, '/').toLowerCase() !== clKey)).map(l => {
     const w = (l.w != null && l.w !== '' && Number.isFinite(+l.w)) ? +l.w : 1;
     const c = (l.c === 0 || (l.c != null && l.c !== '' && Number.isFinite(+l.c))) ? +l.c : w;
     return { name: l.name, w, c };
@@ -747,13 +747,44 @@ function cfxMossSftGraph(pos, neg, seed, batch, opts) {
   wf['8'] = { class_type: 'EmptyFlux2LatentImage', inputs: {
     width: sz.w, height: sz.h, batch_size: Math.max(1, Math.min(8, +(batch || 1))) } };
   wf['9'] = { class_type: 'KSampler', inputs: {
-    seed, steps: (+cfg.params.steps >= 1 ? +cfg.params.steps : (accel ? 8 : 50)),
-    cfg: (cfg.params.cfg !== '' && cfg.params.cfg != null && Number.isFinite(+cfg.params.cfg) && +cfg.params.cfg >= 0) ? +cfg.params.cfg : (accel ? 1 : 3),
-    sampler_name: cfg.comfy.sampler || 'euler', scheduler: cfg.comfy.scheduler || 'sgm_uniform', denoise: 1,
+    seed, steps: (+profile.params.steps >= 1 ? +profile.params.steps : (accel ? 8 : 50)),
+    cfg: (profile.params.cfg !== '' && profile.params.cfg != null && Number.isFinite(+profile.params.cfg) && +profile.params.cfg >= 0) ? +profile.params.cfg : (accel ? 1 : 3),
+    sampler_name: profile.comfy.sampler || 'euler', scheduler: profile.comfy.scheduler || 'sgm_uniform', denoise: 1,
     model: modelRef, positive: ['6', 0], negative: ['7', 0], latent_image: ['8', 0] } };
   wf['10'] = { class_type: 'VAEDecode', inputs: { samples: ['9', 0], vae: ['4', 0] } };
   wf['11'] = { class_type: 'SaveImage', inputs: { filename_prefix: 'wb_moss', images: ['10', 0] } };
+  if (profile.comfy.krea2 === true) cfxAppendKrea2(wf, pos, seed);
   return wf;
+}
+/* Workflow-54：MOSS 与 Krea 2 的潜空间不同，先解码成像素，再用 Qwen VAE 编码。
+   二采单独编码相同正向，负向置零；首采 LoRA 和角色 LoRA 不跨模型。 */
+function cfxAppendKrea2(wf, pos, seed) {
+  const add = (id, class_type, inputs) => {
+    wf[id] = { class_type, inputs };
+    return [id, 0];
+  };
+  const model = add('k2_model', 'UNETLoader', {
+    unet_name: 'krea2turbo_INT8_comfyfixed.safetensors', weight_dtype: 'default'
+  });
+  const standard = 'qwen3vl_4b_int8_convrot.safetensors';
+  const heretic = 'qwen3vl_4b_heretic_int8_convrot.safetensors';
+  const clip = add('k2_clip', 'CLIPLoader', {
+    clip_name: comfy.clips.includes(heretic) && !comfy.clips.includes(standard) ? heretic : standard,
+    type: 'krea2', device: 'default'
+  });
+  const vae = add('k2_vae', 'VAELoader', { vae_name: 'qwen_image_vae.safetensors' });
+  const encoded = add('k2_encode', 'VAEEncode', { pixels: wf['11'].inputs.images, vae });
+  const latent_image = add('k2_up', 'LatentUpscaleBy', {
+    samples: encoded, upscale_method: 'bicubic', scale_by: 1.5
+  });
+  const positive = add('k2_pos', 'CLIPTextEncode', { clip, text: pos });
+  const negative = add('k2_neg', 'ConditioningZeroOut', { conditioning: positive });
+  const samples = add('k2_sample', 'KSamplerAdvanced', {
+    model, positive, negative, latent_image, noise_seed: seed, add_noise: 'enable',
+    steps: 8, start_at_step: 2, end_at_step: 8, cfg: 1, sampler_name: 'euler',
+    scheduler: 'beta', return_with_leftover_noise: 'disable'
+  });
+  wf['11'].inputs.images = add('k2_decode', 'VAEDecode', { samples, vae });
 }
 function cfxMossSftPreset(name, accel) {
   return {
@@ -787,6 +818,7 @@ function cfxSnap() {
       clipType: cfg.comfy.clipType || '', vae: cfg.comfy.vae || '',
       sampler: cfg.comfy.sampler || '', scheduler: cfg.comfy.scheduler || '',
       workflow: cfg.comfy.workflow || '',
+      ...(cfg.comfy.krea2 === true ? { krea2: true } : {}),
       loras: clone(cfg.comfy.loras || []),
       arch: cfg.comfy.arch || '', accel: cfg.comfy.accel !== false
     },
@@ -896,6 +928,7 @@ function cfxCur() {
 }
 function cfxBrief(p) {
   const c = (p && p.comfy) || {}, q = (p && p.params) || {};
+  if (c.arch === 'workflowReplay' && c.workflow) return '原参数复刻 · ' + cfxWfLoras(c.workflow).length + ' LoRA';
   const model = String(c.sel || '未选模型').replace(/^(unet|ckpt):/, '');
   const n = (c.loras || []).length;
   const off = (c.loras || []).filter(l => l && l.off).length;
@@ -932,12 +965,11 @@ function cfxApply(name, quiet) {
   /* 内置图架构：不跟着预设走的话，从 MOSS 切回 Anima 会继续用 Flux2 latent 那套图 */
   cfg.comfy.arch = c.arch || '';
   cfg.comfy.accel = c.accel !== false;
+  cfg.comfy.krea2 = c.krea2 === true;
   if (q.steps) cfg.params.steps = +q.steps;
   if (q.cfg != null && q.cfg !== '') cfg.params.cfg = +q.cfg;
   saveCfg();
   syncCfxForm();
-  const u = $('#usage');
-  if (u && cfg.comfy.sel && typeof usageText === 'function') u.textContent = usageText(selMode());
   $('#steps').value = cfg.params.steps; $('#cfg').value = cfg.params.cfg;
   renderFinal();
   if (!quiet) toast(`已切到「${p.name}」：${cfxBrief(p)}`, 3200);
@@ -965,7 +997,12 @@ function cfxMovePreset(from, to) {
   saveCfg();
   renderCfxPresets();
 }
+function syncKrea2Control() {
+  $('#cfxK2Row').classList.toggle('hidden', cfg.comfy.arch !== 'mossSft' || !!(cfg.comfy.workflow || '').trim());
+  $('#cfxK2').checked = cfg.comfy.krea2 === true;
+}
 function renderCfxStat() {
+  syncKrea2Control();
   const p = cfxCur();
   const n = cfxList().length;
   const st = $('#cfxStat');
@@ -1170,6 +1207,7 @@ function cfxNormPreset(p) {
       clipType: String(c.clipType || ''), vae: String(c.vae || ''),
       sampler: String(c.sampler || ''), scheduler: String(c.scheduler || ''),
       workflow: String(c.workflow || ''),
+      ...(c.krea2 === true ? { krea2: true } : {}),
       arch: String(c.arch || ''), accel: c.accel !== false,
       loras: Array.isArray(c.loras) ? c.loras.filter(l => l && l.name).map(l => {
         const wn = (l.w != null && l.w !== '' && Number.isFinite(+l.w)) ? +l.w : 1;
@@ -1287,8 +1325,6 @@ async function onModelPick(val) {
   const targetPreset = cfg.cfx && cfg.cfx.current;
   const targetSel = cfg.comfy.sel;
   if (typeof renderModelSelects === 'function') renderModelSelects();
-  const u = $('#usage');
-  if (u && typeof usageText === 'function') u.textContent = usageText(selMode());
   cfxSaveNow();
   const ok = await applyModelSel();      /* 体检 + 定 CLIP/VAE + 刷新现况 */
   if (ok !== false && (cfg.cfx && cfg.cfx.current) === targetPreset && cfg.comfy.sel === targetSel) {
@@ -1299,8 +1335,6 @@ async function onModelPick(val) {
 function onClipPick(val) {
   cfg.comfy.clip = val;
   if (typeof renderClipSelects === 'function') renderClipSelects();
-  const u = $('#usage');
-  if (u && typeof usageText === 'function') u.textContent = usageText(selMode());
   cfxSaveNow();
 }
 /* 步数 / CFG 变更：左栏（#steps / #cfg）与生图配置抽屉（#cfxSteps / #cfxCfg）共用，双向同步并立即写入当前预设与 localStorage */
@@ -1349,11 +1383,14 @@ const saveCfx = makeSaver(() => { cfxStash(); saveCfg(); renderCfxPresets(); ren
 /* 看这套参数最终提交给 ComfyUI 的是什么图（纯预览，不提交） */
 $('#btnWfView').addEventListener('click', () => {
   let wf, custom = false;
+  let size = currentSize();
   try {
-    wf = parseCustomWorkflow();
+    const replay = cfxReplayShot();
+    if (replay) size = replay;
+    wf = replay ? replay.wf : parseCustomWorkflow();
     custom = !!wf;
     if (!wf) wf = defWorkflow('（正面提示词会填在这里）', '（负面提示词会填在这里）', 0, 1);
-    else { cfxSyncModelNode(wf); if (typeof cfxInjectCharLora === 'function') cfxInjectCharLora(wf); }
+    else if (!replay) { cfxSyncModelNode(wf); if (typeof cfxInjectCharLora === 'function') cfxInjectCharLora(wf); }
   } catch (e) { toast(String((e && e.message) || e), 4200); return; }
   const ids = Object.keys(wf);
   const lines = ids.map(id => {
@@ -1384,7 +1421,7 @@ $('#btnWfView').addEventListener('click', () => {
   const body = [
     custom ? '===== 用的是「自定义工作流」框里的 JSON =====' : '===== 用的是内置最简图（框里留空就是它）=====',
     `预设：${cfg.cfx.current} · ${cfxBrief(cfxCur())}`,
-    `共 ${ids.length} 个节点 · 尺寸 ${currentSize().w}×${currentSize().h}`,
+    `共 ${ids.length} 个节点 · 尺寸 ${size.w}×${size.h}`,
     '',
     '节点清单：',
     ...lines,
@@ -1888,7 +1925,8 @@ $('#setComfyBase').addEventListener('change', async e => {
   saveCfg();
   if (cfg.comfy.base && await comfyPing()) loadComfyMeta();
 });
-$('#setWorkflow').addEventListener('input', e => { cfg.comfy.workflow = e.target.value; saveCfg(); });
+$('#cfxK2').addEventListener('change', e => { cfg.comfy.krea2 = e.target.checked; saveCfg(); });
+$('#setWorkflow').addEventListener('input', e => { cfg.comfy.workflow = e.target.value; syncKrea2Control(); saveCfg(); });
 $('#setNsfw').addEventListener('change', e => { cfg.nsfw = e.target.checked; saveCfg(); renderTplNav(); renderTplList(); });
 $('#setTheme').addEventListener('change', e => { cfg.theme = e.target.value; applyTheme(); saveCfg(); });
 $('#setSampler').addEventListener('change', e => { cfg.comfy.sampler = e.target.value; saveCfg(); });

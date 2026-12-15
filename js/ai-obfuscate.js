@@ -707,7 +707,7 @@ function ctxVars() {
     req: ((reqEl && reqEl.value) || '').trim(),
     follow: ((foEl && foEl.value) || '').trim(),
     style: String(cfg.style || ''),
-    lock: uniqJoin(charLockList()).join(', '),
+    lock: uniqJoin(aiCharLockList()).join(', '),
     date: `${d.getFullYear()}-${p2(d.getMonth() + 1)}-${p2(d.getDate())}`,
     nsfw: cfg.nsfw ? '允许' : '禁止'
   };
@@ -843,9 +843,10 @@ function buildSystem(opt) {
   return ctxFillMarkers(out);
 }
 function buildUserText(req, follow, isFollow) {
+  const size = aiJob?.agent?.size || currentSize();
   const g = ctxGroup();
   const pre = (cfg.ctx.on && cfg.ctx.user && g.usr) ? `【参考上下文】\n${g.usr}\n\n` : '';
-  const lock = uniqJoin(charLockList());
+  const lock = uniqJoin(aiCharLockList());
   if (pdMoss()) {
     const curCap = String(ST.override || ST.caption || '').trim();
     /* 追问改稿：以「当前正文」（含手改）为唯一主基准，不再把可能已过时或无关的左栏「需求」原样混进去打架 */
@@ -856,7 +857,7 @@ function buildUserText(req, follow, isFollow) {
         lock.length ? (mossJson()
           ? '角色锚点（与修改要求冲突时以修改要求为准；summary.caption 开头仅原样保留角色名+作品名，其余按可见性写入 items[character]；若含 center parting/center-parted/中分，须在 summary.caption 叠写 center-parted 与 open bare forehead，items[character] 写清头顶正中分缝对称分向两侧并露出中间额头，严禁照抄 bangs/curtain bangs/parted bangs/wispy/hair between eyes/single sidelock，发饰与单侧鬓发另起短句且只写纯 viewer\'s left/right）：'
           : '角色锚点（与修改要求冲突时以修改要求为准）：') + lock.join(', ') : '',
-        mossJson() ? `目标画布：${currentSize().w}x${currentSize().h}（单主体常规构图不写 bbox；仅多主体或强定位文字/道具时按此画布中心原点换算，JSON 内不写 width/height）` : '',
+        mossJson() ? `目标画布：${size.w}x${size.h}（单主体常规构图不写 bbox；仅多主体或强定位文字/道具时按此画布中心原点换算，JSON 内不写 width/height）` : '',
         cfg.style ? '风格倾向：' + cfg.style : '',
         '当前正文：\n' + curCap
       ].filter(Boolean).join('\n'));
@@ -872,7 +873,7 @@ function buildUserText(req, follow, isFollow) {
         : '角色锚点（这些是库里的 tag，用来确定是谁/长什么样；正文最前面按下面的顺序逗号分隔贴出：英文原写法、不翻译、不改写、不重排、不合并。贴之前逐条判「这一帧看不看得见」——看不见的整条删掉：头不在画内就连瞳色、眼型、刘海、发色发型、兽耳与角一起删，躯干出框删体型，整件服装出框删那件；永远不删的只有角色名＋作品名括号）：') + lock.join(', ') : '',
       draft ? '已锁定要素（规则底稿 · 事实来源；换款、换色、换人都不许，画面里看不见的条目直接不写）：\n' + draft : '',
       /* 结构化预设才需要画布尺寸：与单主体禁 bbox 规则对齐，避免无条件诱导模型算框 */
-      mossJson() ? `目标画布：${currentSize().w}x${currentSize().h}（单主体常规构图不写 bbox；仅多主体或强定位文字/道具时按此画布中心原点换算，JSON 内不写 width/height）` : '',
+      mossJson() ? `目标画布：${size.w}x${size.h}（单主体常规构图不写 bbox；仅多主体或强定位文字/道具时按此画布中心原点换算，JSON 内不写 width/height）` : '',
       cfg.style ? '风格倾向：' + cfg.style : '',
       isFollow && follow ? '在上一版正文基础上修改：' + follow : '',
       curCap && isFollow ? '当前正文：\n' + curCap : ''

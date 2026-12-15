@@ -9,15 +9,15 @@
      ① 追问成功 → 把那句话并进需求，需求始终＝当前结果对应的描述；
      ② 每次生成 / 追问都留一条历史 → 能看当时写了什么、追问了什么、结果是什么，并能一键载回。 */
 
-/* 「需求」默认骨架：刷新后预填这一份，省得每次从头打字（不持久化，改完刷新就回到骨架，
-   要留着就存进「需求历史」；整段选中最方便按「情景 / 镜头 / 角色 / 动作」改字） */
+/* 可直接选词出图的分行示例，仅在空框预填，不持久化。 */
 const REQ_TPL = [
-  '场景：办公室中',
-  '镜头：男性第一视角',
-  '角色1：男性，裸体',
-  '角色1动作：坐在椅子上',
-  '角色2：fleurdeIys',
-  '角色2动作：跪在角色1的胯下，给角色1XX'
+  '场景：雨后水榭，远山隐入薄雾',
+  '镜头：平视半身，前景白梅虚化',
+  '角色：蓝发金瞳的年轻女子',
+  '服饰：月牙银簪，霜白广袖罗裙',
+  '动作：倚栏回眸，向镜头浅笑',
+  '光影：夕阳勾亮发梢，湖面碎金',
+  '画风：日系水彩插画，青蓝暖金'
 ].join('\n');
 /* 只在需求为空时预填：不覆盖任何已有内容（历史载回、追问改写、灯箱回填都不受影响） */
 function fillReqTpl() {
@@ -306,14 +306,14 @@ let aiBusy = false;
 /* 「选词 + 出图」靠它判定这一轮是否真的交了稿：只看 ST.pos 会在 MOSS 流派误判，
    只看「函数跑完了没」又会把失败 / 中断 / 取消当成成功，拿上一轮的旧词去出图。 */
 let lastPromptOk = false;
-async function genPrompt(isFollow) {
+async function genPrompt(isFollow, agent = false) {
   lastPromptOk = false;
   if (aiBusy) {
     toast('提示词正在生成中，先等这轮跑完或点「中断」');
     return;
   }
   const req = $('#req').value.trim();
-  const follow = $('#follow').value.trim();
+  const follow = agent && isFollow ? agent.requirement : $('#follow').value.trim();
   if (isFollow) {
     if (!follow) {
       toast('先输入要修改的内容');
@@ -334,6 +334,7 @@ async function genPrompt(isFollow) {
       $('#req').focus(); return;
     }
     if (ST.override) {
+      if (agent) throw new Error('manual_prompt_pending');
       ST.prevShot = composeShot();
       if (!confirm('右边有手改过的提示词，重新生成会覆盖它。继续？')) return;
     }
@@ -342,11 +343,11 @@ async function genPrompt(isFollow) {
      失败 / 中断则一个字都不动 —— 只有真的交了稿才算数 */
   const reqBefore = req;
   const reqNext = (isFollow && follow && ST.reqLinked) ? mergeFollowIntoReq(req, follow) : req;
-  reqUndo = null;
+  if (!agent?.temporary) reqUndo = null;
   aiBusy = true;
   aiOwner = 'main';
   /* 这一轮选词的工牌：中断、自动重试、过程显示都挂在它上面（定义见 AI_TIMEOUT_MS 下面那段） */
-  aiJob = { kill: false, ctl: null, tries: 0 };
+  aiJob = { kill: false, ctl: null, tries: 0, agent };
   aiAct = { what: '等模型回话', why: '', round: 1, roundMax: 8 };
   aiLiveReset();          /* 上一轮的流式残留不能带进这一轮 */
   const tStart = Date.now();
@@ -382,7 +383,7 @@ async function genPrompt(isFollow) {
   aiPaint = paintWait;
   paintWait();
   const waitTick = setInterval(paintWait, 1000);
-  ST.prevShot = composeShot() || ST.prevShot;
+  if (!agent?.temporary) ST.prevShot = composeShot() || ST.prevShot;
   /* MOSS 一次到位：底稿在 buildUserText 里自动附上 → 模型写 caption → 自动配负向（跟底稿语言）。
      先算好底稿留着，交稿体检查「是不是把底稿原样贴回来了」要用它比对 */
   const draftIn = (pdMoss() && !isFollow) ? mossDraft(mossLang()) : '';
@@ -406,7 +407,7 @@ async function genPrompt(isFollow) {
       /* 没走交稿：AI 回什么就显示什么（拒答、接口把报错当正文回都算），不加前缀、不加后缀 */
       if (res.type !== 'finish') {
         setLeftMsg(esc(rawOf(res.text) || 'AI 没返回内容'), 'err');
-        return;
+        return { error: res.text || 'AI 没返回内容' };
       }
       let cap = mossPickCaption(res.data);
       /* 宽松修复：格式歪了先修（围栏 / 尾逗号 / bbox / label / 缺 summary），
@@ -434,20 +435,26 @@ async function genPrompt(isFollow) {
               ? '只交单行合法 JSON（summary.caption 与各 item 的 caption 用' + L + '句子，items 照规矩写；shot 的 camera / composition / action 三个键必须齐全），整段 JSON 放进 finish 的 caption 参数里、caption 不得留空；不要代码块、不要解释、不要缩进换行。'
               : '只交完整的' + L + '连贯段落，不得把底稿原样贴回，不得写成清单。') }], runLabel, chatOpt);
         } catch (err) {
-          if ((err && err.name === 'UserAbort') || aiKilled()) { setLeftMsg('已中断 · 已等 ' + mmss((Date.now() - tStart) / 1000), 'info'); return; }
+          if ((err && err.name === 'UserAbort') || aiKilled()) { setLeftMsg('已中断 · 已等 ' + mmss((Date.now() - tStart) / 1000), 'info'); return { cancelled: true }; }
           againErr = String((err && err.message) || err || '未知错误');
         }
-        if (againErr) { setLeftMsg(esc(againErr), 'err'); return; }
+        if (againErr) { setLeftMsg(esc(againErr), 'err'); return { error: againErr }; }
         const fx2 = (again && again.type === 'finish') ? mossCapFix(mossPickCaption(again.data)) : null;
         const cap2 = fx2 ? fx2.cap : '';
         const bad2 = (again && again.type === 'finish') ? mossCapBad(cap2, draftIn) : '';
         if (cap2 && !bad2) { res = again; cap = cap2; bad = ''; capNote = fx2.note; }
         else if (cap2) { cap = cap2; bad = bad2 || bad; capNote = fx2.note; }
       }
-      if (bad) { setLeftMsg(esc(bad) + tail(bad, cap), 'err'); return; }
-      if (!cap) { setLeftMsg('AI 没交正文', 'err'); return; }
+      if (bad) { setLeftMsg(esc(bad) + tail(bad, cap), 'err'); return { error: bad }; }
+      if (!cap) { setLeftMsg('AI 没交正文', 'err'); return { error: 'AI 没交正文' }; }
       const dm = res.data || {};
       const aiNeg = dm.negative;
+      if (agent && ST.override) throw new Error('manual_prompt_pending');
+      if (agent?.temporary) {
+        setLeftMsg('写词完成', 'ok');
+        return { caption: cap, neg: mossNegMerge(aiNeg, cap) };
+      }
+      agent?.checkRevision?.();
       ST.caption = cap;
       ST.pos = []; ST.texts = [];
       ST.reply = String(dm.reply || '');
@@ -455,7 +462,7 @@ async function genPrompt(isFollow) {
       /* 负向合并：AI 按当前画面定制的负向排最前 + 精简画质/水印底词追加并按正文自动避让冲突（原速档读负向；加速档 CFG=1 不读） */
       ST.neg = mossNegMerge(aiNeg, cap);
       rewriteResetVer();
-      const sized = applyAiSize(dm.size) ? ` · 画布 ${currentSize().w}×${currentSize().h}` : '';
+      const sized = !agent?.size && applyAiSize(dm.size) ? ` · 画布 ${currentSize().w}×${currentSize().h}` : '';
       const cutM = dm.__cut ? ` · 反截断：${dm.__cut}` : '';
       /* 追问成功且当前正文与左栏需求关联：把这句话并进「需求」，再留一条历史 */
       if (isFollow) {
@@ -468,20 +475,21 @@ async function genPrompt(isFollow) {
         req: (!isFollow || ST.reqLinked) ? $('#req').value.trim() : '',
         prev: (isFollow && ST.reqLinked) ? reqBefore : '',
         follow: isFollow ? follow : '', out: `已写 ${cap.length} 字正文`, res: cap,
-        lock: cfg.charLock, dialect: 'moss'
+        lock: agent?.lock ?? cfg.charLock, dialect: 'moss'
       });
       setLeftMsg(`完成：${cap.length} 字正文 · ${ST.neg.length} 负向${sized}${cutM}${capNote ? ' · ' + esc(capNote) : ''}${reqNoteHtml()}`, 'ok');
-      if (isFollow) $('#follow').value = '';
+      if (isFollow && !agent) $('#follow').value = '';
       renderMoss(); renderChips(); renderFinal(); saveWork();
       lastPromptOk = true;
       toast('写词完成');
-      return;
+      return true;
     }
 
     if (res.type !== 'finish') {
       setLeftMsg(esc(res.text || '模型只回了文字，没交稿'), 'err');
-      return;
+      return { error: res.text || '模型只回了文字，没交稿' };
     }
+    if (agent && ST.override) throw new Error('manual_prompt_pending');
     const d = res.data;
     const cut = d.__cut ? ` · 反截断：${d.__cut}` : '';
     ST.pos = uniqJoin((d.positive || []).map(x => normTag(x)));
@@ -505,20 +513,22 @@ async function genPrompt(isFollow) {
       res: ST.pos.join(', '), lock: cfg.charLock, dialect: 'anima'
     });
     setLeftMsg(`完成：${ST.pos.length} 正向 · ${ST.neg.length} 负面 · ${ST.texts.length} 补充${cut}${reqNoteHtml()}`, 'ok');
-    if (isFollow) $('#follow').value = '';
+    if (isFollow && !agent) $('#follow').value = '';
     renderChips(); renderFinal();
     lastPromptOk = true;
     toast('选词完成');
+    return true;
   } catch (e) {
     const msg = String((e && e.message) || '未知错误');
     /* 用户按了中断：不覆盖正文。abort 落在读响应体那一步时拿到的是原生 AbortError，
        所以除了 UserAbort 还要看 aiKilled() */
     if ((e && e.name === 'UserAbort') || aiKilled()) {
       setLeftMsg('已中断 · 已等 ' + mmss((Date.now() - tStart) / 1000), 'info');
-      return;
+      return { cancelled: true };
     }
     /* 没 Key / 网络断 / 接口报错：原样显示错误，不兜底、不碰正文、不加前缀（2026-11-18） */
     setLeftMsg(esc(msg), 'err');
+    return { error: msg };
   } finally {
     aiBusy = false;
     aiOwner = '';
@@ -578,28 +588,31 @@ function revPaintImg() {
 }
 /* 读进来先落到 canvas：统一转 JPEG（PNG 透明底垫白），长边压到 REV_MAX。
    原图直接发也行，但手机照片动辄 4000px，token 与上传时间都不值当。 */
-function revLoadSrc(src, name) {
+async function revDecode(src, name) {
   const im = new Image();
-  im.onload = () => {
-    const w0 = im.naturalWidth || im.width, h0 = im.naturalHeight || im.height;
-    if (!w0 || !h0) { revMsg('这张图读不出尺寸', 'err'); return; }
-    const k = Math.min(1, REV_MAX / Math.max(w0, h0));
-    const w = Math.max(1, Math.round(w0 * k)), h = Math.max(1, Math.round(h0 * k));
-    const cv = document.createElement('canvas');
-    cv.width = w; cv.height = h;
-    const c2 = cv.getContext('2d');
-    if (!c2) { revMsg('浏览器不支持 canvas，换一张普通的 JPG/PNG 试试', 'err'); return; }
-    c2.fillStyle = '#ffffff';
-    c2.fillRect(0, 0, w, h);
-    c2.drawImage(im, 0, 0, w, h);
-    revImg = { url: cv.toDataURL('image/jpeg', REV_Q), name: String(name || '粘贴的图片'), w: w0, h: h0 };
+  im.src = src;
+  try { await im.decode(); } catch { throw new Error('这张图解不开（格式不支持或文件损坏）'); }
+  const w0 = im.naturalWidth || im.width, h0 = im.naturalHeight || im.height;
+  if (!w0 || !h0) throw new Error('这张图读不出尺寸');
+  const k = Math.min(1, REV_MAX / Math.max(w0, h0));
+  const w = Math.max(1, Math.round(w0 * k)), h = Math.max(1, Math.round(h0 * k));
+  const cv = document.createElement('canvas');
+  cv.width = w; cv.height = h;
+  const c2 = cv.getContext('2d');
+  if (!c2) throw new Error('浏览器不支持 canvas，换一张普通的 JPG/PNG 试试');
+  c2.fillStyle = '#ffffff';
+  c2.fillRect(0, 0, w, h);
+  c2.drawImage(im, 0, 0, w, h);
+  return { url: cv.toDataURL('image/jpeg', REV_Q), name: String(name || '粘贴的图片'), w: w0, h: h0 };
+}
+async function revLoadSrc(src, name) {
+  try {
+    revImg = await revDecode(src, name);
     revLast = null;
     revRewriteResetVer();
     revPaintImg();
     revMsg('');
-  };
-  im.onerror = () => revMsg('这张图解不开（格式不支持或文件损坏）', 'err');
-  im.src = src;
+  } catch (e) { revMsg(esc(e.message), 'err'); }
 }
 function revLoadFile(file) {
   if (!file) return;
@@ -620,7 +633,7 @@ function revTargetSize() {
   const r = sizeSnapRatio(revImg.w, revImg.h);
   return { w: r.w, h: r.h };
 }
-function revUserText(q) {
+function revUserText(q, image = revImg, size) {
   const ask = String(q || '').trim();
   const o = [];
   o.push('You are an image recaptioner. The attached image is the frame to register.');
@@ -632,12 +645,12 @@ function revUserText(q) {
   }
   if (pdMoss()) {
     if (mossJson()) {
-      const ts = revTargetSize();
-      const targetDim = (ts.w && ts.h) ? (ts.w + 'x' + ts.h) : (revImg.w + 'x' + revImg.h);
+      const ts = size || revTargetSize();
+      const targetDim = (ts.w && ts.h) ? (ts.w + 'x' + ts.h) : (image.w + 'x' + image.h);
       o.push('');
       o.push('Return exactly one finish tool call whose caption is a single-line JSON object following the system recaptioner rules (no <draft>, no search tools, no code block).');
       o.push('Omit bbox for single-subject or standard compositions (and never add overlapping full-frame bboxes for diagonal weapons). Only for multi-subject layouts or strongly positioned text/non-overlapping objects, include integer bbox ([y0,x0,y1,x1], canvas center origin, computed on the target '
-        + targetDim + ' canvas matching the attached ' + revImg.w + 'x' + revImg.h
+        + targetDim + ' canvas matching the attached ' + image.w + 'x' + image.h
         + ' aspect ratio) with top-level "bbox_coord_space":"abs_centralized","bbox_format":"yxyx" and put "'
         + targetDim + '" in finish\'s size field.');
       return o.join('\n');
@@ -1137,8 +1150,7 @@ function revShowJson(raw) {
 }
 /* 抽屉里单独选的接口 / 破甲：拼成这一轮的覆盖字段。没选、或选中的预设已被删 → null（跟工作台）。
    anti/mix/fill/think/meow 存归一化后的对象本身 —— aiAnti() 那一层直接返回这个引用，调用处有原地写。 */
-function revOverrideOf() {
-  const rv = cfg.rev || {};
+function revOverrideOf(rv = cfg.rev || {}) {
   const ov = {};
   let any = false;
   const ap = rv.api ? aiPresetList().find(p => p && p.name === rv.api) : null;
@@ -1201,10 +1213,12 @@ function revApplySize(aiSize) {
   applySizeRatioFromWH(w, h);
   return true;
 }
-async function revGo() {
+async function revGo(opts) {
+  const agent = opts?.image ? opts : null;
+  const image = agent?.image || revImg;
   if (aiBusy) { revMsg('AI 接口正忙：等这一轮结束，或先点按钮中断', 'err'); return; }
-  if (!revImg.url) { revMsg('先放一张图片：拖进来 / 点一下选文件 / Ctrl+V 粘贴', 'err'); return; }
-  const q = $('#revReq').value.trim();
+  if (!image.url) { revMsg('先放一张图片：拖进来 / 点一下选文件 / Ctrl+V 粘贴', 'err'); return; }
+  const q = agent ? agent.requirement : $('#revReq').value.trim();
   const btn = $('#btnRevGo'), btnRw = $('#btnRevRewrite'), btnVer = $('#btnRevVer');
   const old = btn.textContent;
   const oldTitle = btn.title;
@@ -1239,15 +1253,22 @@ async function revGo() {
   paint();
   const tick = setInterval(paint, 1000);
   /* 本轮用哪套接口 / 破甲：只挂在这一段请求上，finally 里摘掉，不碰 cfg */
-  revOv = revOverrideOf();
+  revOv = agent ? agent.override : revOverrideOf();
   try {
     const content = [
-      { type: 'text', text: revUserText(q) },
-      { type: 'image_url', image_url: { url: revImg.url, detail: 'high' } }
+      { type: 'text', text: revUserText(q, image, agent?.size) },
+      { type: 'image_url', image_url: { url: image.url, detail: 'high' } }
     ];
     /* MOSS 反推只挂 finish 工具，避免把 4 个检索工具与 96 族模板清单塞进请求和「禁调检索工具」打架 */
     const revTools = pdMoss() ? [finishToolMoss()] : undefined;
     const res = await chatWithTools([{ role: 'user', content }], q || '图片反推', { noReplay: true, noDraft: true, tools: revTools, actLabel: '等模型读图' });
+    if (agent) {
+      const d = res.type === 'finish' ? res.data : { caption: res.text };
+      const fx = mossCapFix(mossPickCaption(d));
+      if (!fx.ok || !fx.cap) throw new Error(res.text || 'invalid_caption');
+      revMsg('反推完成', 'ok');
+      return { caption: fx.cap, neg: mossNegMerge(d.negative, fx.cap) };
+    }
     if (res.type !== 'finish') {
       /* 没走交稿：正文原样给你看（可能就是一坨 JSON），不加前缀、不改写。
          2026-11-22：这坨 JSON 歪了也先修一遍再摆出来，能看懂就别让人自己拆 */
@@ -1303,6 +1324,7 @@ async function revGo() {
       + (d.__cut ? ` · 反截断：${esc(d.__cut)}` : ''), 'ok');
     lastPromptOk = true;
   } catch (e) {
+    if (agent) { revMsg(''); throw aiKilled() ? abortErr() : e; }
     if ((e && e.name === 'UserAbort') || aiKilled()) {
       revMsg('已中断 · 已等 ' + mmss((Date.now() - t0) / 1000), 'info');
       return;

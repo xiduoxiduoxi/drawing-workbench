@@ -1,0 +1,220 @@
+绘图工作台 V2 · Agent 接口使用说明
+================================
+
+Codex、agy 等本机 Agent 可以通过命令行或 HTTP 使用工作台。所有示例从仓库根目录执行。
+如果当前在 AI绘图 目录，先执行 cd 工作台V2。克隆仓库后，进入含有 index.html 和 tools 的目录。
+双击 启动工作台.bat，保持 http://127.0.0.1:8199/ 页面打开。更新旧版后请重启工作台并按 Ctrl+F5。
+读写正文、预检和临时出图需要在页面选择 MOSS 上下文。
+指令交给最近获得焦点且支持该操作的新版页面。多开时先点一下你要用的页面。
+
+一、第一次使用
+
+    python tools/agent.py --status
+    python tools/agent.py --capabilities
+    python tools/agent.py --state
+
+先看 --status。online 和 caption_ready 都为 true 时，新版页面已连接，可以运行 --state。
+ready 表示当前写词接口已配置凭据，reverse_ready 表示反推接口已配置凭据。
+busy、queued 和 active_id 分别表示是否有 Agent 任务在执行、排队数和当前任务 ID。
+--capabilities 列出所有模式、支持的字段、资源种类与参数范围。--state 返回当前需求、
+正文、可编辑负向、最终正负向、画幅、触发词、角色锁定、LoRA 和当前预设。
+查面板和直接改稿无需启动 ComfyUI，也不调用模型。预检和资源查询需要 ComfyUI。
+接口仅限本机使用。Agent 不需要拿到模型密钥或服务账号。不要把密钥写进任务文件。
+
+可以直接把这段话交给 Agent
+
+    阅读 Agent接口使用说明.txt。先查工作台状态和预设。以当前正文为基础，
+    把蓝色帆船改成红色，保持其余细节。先预检，再以 720×1280、种子 100 至 102
+    各出一张。全程使用临时模式，不要改动我的原稿。返回每张图片的路径和实际参数。
+
+二、常用命令
+
+每次都调用工作台模型重新写词并出图，共三轮。--temporary 保留当前正文和手填需求。
+    python tools/agent.py "清晨湖面上的蓝色帆船，水彩画" --temporary --repeat 3
+
+只写正文并回填，继续追问改稿，或追问后直接出图
+    python tools/agent.py "清晨湖面上的蓝色帆船，水彩画" --prompt-only
+    python tools/agent.py --follow "改为傍晚，保留帆船的位置"
+    python tools/agent.py --follow "把视角拉远" --draw --temporary
+
+读写当前 MOSS 正文、需求框和负向词，不调用写词模型
+    python tools/agent.py --read-caption
+    python tools/agent.py --set-requirement "傍晚湖畔，帆船靠岸"
+    python tools/agent.py --set-negative "watermark, blurry"
+    python tools/agent.py --replace "blue sailboat" "red sailboat" --if-revision 读取到的版本
+    python tools/agent.py --caption-file "正文.json"
+
+--replace 要求旧片段恰好出现一次。--set-caption 可直接传字符串。--caption-file - 读标准输入。
+正文文件用 UTF-8，放完整正文或 MOSS 的 summary、shot、items 对象。保留原有触发词。
+--read-caption 输出的 results[0].caption 是编辑器原文，positive 是拼好固定词的送图文本。
+写回时只传编辑后的 caption。negative_editable 是可编辑部分，negative 是最终负向。
+把读到的 revision 传给 --if-revision，可防止覆盖刚发生的正文或负向修改。切换页面后请重读。
+--set-requirement 只改页面上的需求框。模型写词时仍要明确传入这次需求。
+
+从当前正文局部改词并预检，再出三张。预检不写稿、不调用 AI、不提交出图。
+    python tools/agent.py --preview --replace "blue sailboat" "red sailboat" --size 720x1280 --seed 100
+    python tools/agent.py --draw --temporary --replace "blue sailboat" "red sailboat" --size 720x1280 --seed 100 --seed-step 1 --repeat 3
+
+用文件里的正文直接出图，不重新写词。指定保存名需要工作台已打开自动保存。
+    python tools/agent.py --draw --temporary --caption-file "正文.json" --subdir "湖景" --save-as "近景"
+    python tools/agent.py --draw --steps 20 --cfg 3 --sampler euler --scheduler normal --seed random
+
+--draw 不带正文时使用当前稿。带正文且省略 --temporary 会先写回页面。临时模式也能用于写词、
+追问和反推。临时结果从 results 中读取，下一次要沿用它时显式传 caption，或直接加 --draw。
+临时模式仍正常出图、记出图历史、按工作台设置保存。单独 edit 是有意修改页面，不接受临时模式。
+generate 和 draw 的 repeat 支持 1–20 轮，每轮一个工作流，不再乘面板张数。固定种子默认每轮相同。
+--seed random 每轮随机。若预检时使用随机种子，正式出图时传入预检返回的 settings.seed 即可复用。
+
+三、查询、复查和反推
+
+    python tools/agent.py --presets
+    python tools/agent.py --resources models
+    python tools/agent.py --resources loras --query 风景 --limit 10 --offset 0
+    python tools/agent.py --search moss --query 帆船
+    python tools/agent.py --comfy
+    python tools/agent.py --history --limit 5
+    python tools/agent.py --requests --query 湖面
+    python tools/agent.py --files --query 湖景
+    python tools/agent.py --inspect "原图.png"
+    python tools/agent.py --reverse "参考图.jpg" "保留构图，改成清晨" --temporary --draw
+
+--presets 给出生图预设摘要、AI 接口名与模型、引擎名和上下文名。上下文沿用当前页面。
+--resources 对应 models、loras、clips、clip_types、vaes、samplers、schedulers。
+--search 对应 moss、tags、characters，必须有 --query。--comfy 只读 ComfyUI 任务号。
+--history 查本页最近的出图记录，刷新后清空。--requests 查本地需求历史，excerpt 是最多 600
+字符的摘录。--files 查当前保存目录，最多扫描 2000 张，返回相对路径、原图和缩略图地址。
+列表用 --query 筛选，--limit 默认 20，最大 100，--offset 从 0 起。结果见 results[0].items。
+
+--inspect 从 PNG 内嵌的 ComfyUI prompt 提取正负向与可识别的节点参数，全程不调用模型。
+--reverse 会把参考图经工作台缩放转码后发给当前反推模型，可能计费。不带 --draw 时只写词。
+指定 --ai-preset 和 --engine-preset 可以临时改用其他已配置接口和引擎。文件最大 8 MiB。
+HTTP 请用 image 字段提交 data:image/png;base64,…，反推还支持 jpeg、webp。任务查询不会回显图片数据。
+单个 /jobs 或 /batch 请求体最多 12 MiB，包含 Base64 编码后的图片和其他字段。
+
+四、临时参数和实际结果
+
+    python tools/agent.py --preview --preset "已有生图预设名" --lora "文件名.safetensors" 0.6
+    python tools/agent.py --draw --temporary --options "参数.json"
+    python tools/agent.py "清晨帆船" --temporary --ai-preset "已有接口名" --preset "已有生图预设名"
+
+参数.json 只放 options 的内容。下面所有字段均为可选，未提供时使用工作台当前配置。
+    {
+      "width":720, "height":1280, "seed":100, "seed_step":1,
+      "steps":20, "cfg":3, "sampler":"euler", "scheduler":"normal",
+      "add_loras":[{"name":"文件名.safetensors","w":0.65,"c":0.4}],
+      "char_lora":null, "fixed_positive":"@example", "negative":"watermark",
+      "subdir":"湖景", "save_as":"近景"
+    }
+
+    preset / ai_preset / engine_preset   已有的预设名，生图参数在副本上生效，AI 和引擎仅限写词或反推。
+    model / clip / clip_type / vae      使用 --resources 返回的名称，底模保留 unet: 或 ckpt: 前缀。
+    width / height                      成对提供，各 256–4096，均为 16 的倍数。命令行用 --size 宽x高。
+    steps / cfg                         步数 1–150，CFG 0–30。sampler 和 scheduler 必须是有效枚举。
+    seed / seed_step                    种子为 random 或 0 到 9007199254740991 的整数。步长需要整数种子。
+    loras / add_loras                   替换普通栈 / 在末尾追加。空数组 loras 清空普通栈。--lora 可重复。
+    char_lora                           角色 LoRA 用 {"name":"文件名","w":0.8}，null 或 --no-char-lora 关闭。
+    w / c                               模型和文本编码器权重，范围 -3 到 3。w 默认 1，c 默认跟随 w。
+    char_lock / fixed_positive          临时角色锁定词 / 固定正向词。锁定词主要参与模型写词。
+    negative                            options 内覆盖最终负向。顶层 negative 对应 --set-negative，会编辑负向框。
+    accel / krea2                       内置 MOSS-SFT 的加速分支和 Krea 2 二采开关。不会自动增删 LoRA。
+    subdir / save_as                    当前保存目录下的单级子目录名 / 不含扩展名的文件名，重名自动加序号。
+
+预检返回 settings、自动修正项 fixes 和未能取得节点枚举的 unchecked。模型能否加载和显存是否
+足够需要实际出图才知道。自定义工作流保留其节点与普通 LoRA 栈，不能临时覆盖 loras、add_loras、
+accel、krea2、vae、clip_type。按原图复刻的预设不接受新正文，可用 --preset 改选可编辑的预设。
+出图每轮 results[i].settings 从提交的工作流中提取，优先读取首采。特殊节点可能缺少部分信息。
+images 中每张图有 url、path、prompt_id、seed、width、height、elapsed_ms。未落盘时 path 为 null，
+可立即从 url 取得原图。失败或中断会保留已完成的轮次，重试前先检查 results。
+
+五、批量提交和任务管理
+
+把以下数组存为 UTF-8 的 任务.json。每一项都是一个完整任务，可混合需求、正文、预检和出图。
+    [
+      {"mode":"generate","requirement":"晨雾中的湖面","temporary":true,"options":{"seed":101}},
+      {"mode":"draw","caption":"A small red sailboat on a calm lake.","temporary":true,
+       "repeat":2,"options":{"seed":102,"seed_step":1,"width":720,"height":1280}}
+    ]
+
+    python tools/agent.py --batch "任务.json" --submit
+    python tools/agent.py --jobs
+    python tools/agent.py --get 任务ID
+    python tools/agent.py --wait 任务ID
+    python tools/agent.py --cancel 任务ID
+
+--job 文件名 执行一个任务对象。--job - 或 --batch - 从标准输入读 JSON。
+默认等到结束，标准输出是 JSON，任务 ID 写到标准错误。--submit 立即返回 id，批量取 jobs[i].id。
+同一时间执行一个 Agent 任务，队列可等候 16 个。整批先检查格式和容量，失败时不入队，index 从 0 起。
+入队后逐项执行，正文结构、预设和 ComfyUI 资源在页面执行时检查，某一项失败后其他项继续。
+按 Ctrl+C 会请求取消本次等待的任务。取消只针对指定 Agent 任务。任务保存在代理内存，重启清空。
+--jobs 列出近期任务摘要，--get 可查看当前轮次、已完成结果和出图中的 ComfyUI 任务号。
+
+六、HTTP 接口
+
+本机根地址 http://127.0.0.1:8199/api/agent 。POST 使用 Content-Type: application/json。
+    GET  /status                连接和队列状态
+    GET  /capabilities          支持的模式、字段和参数
+    GET  /jobs                  任务摘要
+    POST /jobs                  一个任务对象，HTTP 202 返回 id
+    POST /batch                 {"jobs":[任务对象,...]}，HTTP 202 返回 jobs 数组
+    GET  /jobs/{id}             查询状态和 results
+    POST /jobs/{id}/cancel      请求取消，请求体为 {}
+
+POST /jobs 示例，每次选择一行。省略 mode 按 generate 执行。
+    {"mode":"state"}
+    {"mode":"presets"}
+    {"mode":"resources","kind":"loras","query":"landscape","limit":10}
+    {"mode":"search","kind":"tags","query":"sailboat"}
+    {"mode":"comfy"}
+    {"mode":"history","limit":5}
+    {"mode":"requests","query":"湖面"}
+    {"mode":"files","limit":5}
+    {"mode":"read"}
+    {"mode":"edit","requirement":"湖面日出","negative":"watermark"}
+    {"mode":"edit","replace":["blue sailboat","red sailboat"],"if_revision":"刚读到的版本"}
+    {"mode":"prompt","requirement":"清晨的湖面，水彩画","temporary":true}
+    {"mode":"follow","requirement":"船靠左一点","draw":true,"temporary":true}
+    {"mode":"preview","caption":"A sailboat at dawn.","options":{"seed":100}}
+    {"mode":"draw","repeat":2,"options":{"seed":100,"seed_step":1}}
+    {"mode":"generate","requirement":"清晨的湖面，水彩画","repeat":3}
+    {"mode":"inspect","image":"data:image/png;base64,替换为完整图片数据"}
+    {"mode":"reverse","image":"data:image/jpeg;base64,替换为完整图片数据","temporary":true}
+
+给 Agent 的 Python 调用示例。读取正文，预检一个临时修改，按预检种子出图并核对参数。
+    import json, subprocess, sys
+
+    def workbench(**job):
+        p = subprocess.run([sys.executable, "tools/agent.py", "--job", "-"],
+                           input=json.dumps(job), capture_output=True, encoding="utf-8")
+        if p.returncode:
+            raise RuntimeError(p.stdout or p.stderr)
+        return json.loads(p.stdout)["results"][0]
+
+    current = workbench(mode="read")
+    args = dict(replace=["blue sailboat", "red sailboat"], temporary=True,
+                if_revision=current["revision"], options=dict(width=720, height=1280, seed=100))
+    plan = workbench(mode="preview", **args)
+    result = workbench(mode="draw", **args)
+    assert result["settings"] == plan["settings"]
+    print(result["images"])
+
+七、返回值排查
+
+每秒查询一次任务，queued、caption、prompt、image、cancelling 表示尚未结束。
+done 表示成功，failed 时查看 error，cancelled 表示已取消。失败或取消后不自动重跑。
+
+    caption_changed              正文或负向已变，或已切换页面。重新读取后再改。
+    text_not_found / text_not_unique  目标片段不存在或出现多次，请指定更长的唯一片段。
+    moss_required                当前页面需要选择 MOSS 上下文。
+    manual_prompt_pending        有手改的最终出图串，任务未覆盖它。
+    workflow_replay              当前预设按原图复刻，换用可编辑的预设。
+    custom_workflow_override     自定义工作流不支持指定的临时覆盖。
+    preset_not_found             核对 --presets 中的生图预设名称。
+    ai_not_configured            核对当前或指定的模型接口是否配置了凭据。
+    png_prompt_missing           PNG 中缺少可读取的 ComfyUI prompt 信息。
+    save_disabled                指定文件名或子目录前，请先开启工作台自动保存并设置保存位置。
+    comfy_offline                预检或出图时无法连接到当前 ComfyUI。
+    queue_full                   排队任务加本次提交超过 16 个，等队列空出位置再提交。
+    workbench_busy               工作台有手动任务在运行。
+    page_update_required         页面仍是旧版，按 Ctrl+F5 刷新。
+    workbench_offline            本机代理没有连接到工作台页面。
+    worker_disconnected          执行期间页面关闭或失联。重试前先核对已出的图片。

@@ -95,12 +95,14 @@ if (sizePresetsEl) sizePresetsEl.addEventListener('click', e => {
 const batchEl = $('#batch');
 if (batchEl) {
   batchEl.addEventListener('input', e => {
+    if (cfg.seedLock) { e.target.value = 1; return; }
     const v = parseInt(e.target.value, 10);
     if (!Number.isFinite(v) || v < 1) return;
     cfg.params.batch = Math.min(8, v);
     saveCfg();
   });
   batchEl.addEventListener('change', e => {
+    if (cfg.seedLock) { e.target.value = 1; return; }
     const v = Math.max(1, Math.min(8, parseInt(e.target.value, 10) || cfg.params.batch || 1));
     cfg.params.batch = v;
     e.target.value = v;
@@ -116,16 +118,18 @@ $('#btnModels').addEventListener('click', async () => {
   const ok = await loadComfyMeta();
   toast(ok ? '模型已刷新' : '读取失败');
 });
-/* ---------------- 种子：显示 / 锁定 / 手改 ----------------
-   左栏「出图参数」里的 #seed 是唯一入口，中间栏那颗 #btnLockSeed 只是快捷开关，
-   两处文案都由 refreshSeedUI() 统一刷新，不会出现一个说锁了一个说没锁。 */
+/* ---------------- 种子：显示 / 锁定 / 手改 ---------------- */
 function seedRand() { return Math.floor(Math.random() * 1e15); }
 function refreshSeedUI() {
-  const inp = $('#seed'), lb = $('#btnSeedLock'), top = $('#btnLockSeed'), hint = $('#seedHint');
+  const inp = $('#seed'), lb = $('#btnSeedLock'), hint = $('#seedHint');
   const locked = !!cfg.seedLock;
+  if (batchEl) {
+    batchEl.disabled = locked;
+    if (locked || document.activeElement !== batchEl) batchEl.value = genBatchCount();
+  }
   if (inp) {
     /* 正在输入时不要往回写，否则光标会被顶掉 */
-    if (document.activeElement !== inp) inp.value = cfg.seed ? String(cfg.seed) : '';
+    if (document.activeElement !== inp) inp.value = locked || cfg.seed ? String(cfg.seed) : '';
     inp.classList.toggle('locked', locked);
   }
   if (lb) {
@@ -133,11 +137,7 @@ function refreshSeedUI() {
     lb.classList.toggle('on', locked);
     lb.title = locked ? '已锁：出图固定用这个种子（点一下解锁）' : '未锁：每次出图随机（点一下锁住当前值）';
   }
-  if (hint) hint.textContent = locked ? (cfg.seed ? '已锁定' : '下张锁定') : '随机';
-  if (top) {
-    top.textContent = locked ? '🔒 已锁' : '🔓 未锁';
-    top.title = locked ? '已锁：出图固定用这个种子（点一下解锁）' : '未锁：点一下锁住当前种子，只改提示词对比效果';
-  }
+  if (hint) hint.textContent = locked ? '已锁定' : '随机';
 }
 function toggleSeedLock(force) {
   const next = force == null ? !cfg.seedLock : !!force;
@@ -173,11 +173,6 @@ function toggleSeedLock(force) {
     toast(`新 seed ${cfg.seed}（已锁定）`, 2200);
   });
 })();
-$('#btnLockSeed').addEventListener('click', () => toggleSeedLock());
-$('#btnSyncPrompt').addEventListener('click', () => {
-  if (!composeShot()) { toast('还没有提示词'); return; }
-  toast('出图会直接用右栏的最终提示词');
-});
 /* 选词中这颗按钮就是中断键（跟「出图 / ■ 中断」同一套语义）：忙的时候只掐主工作台自己发起的那一轮 */
 $('#btnGenPrompt').addEventListener('click', () => {
   if (aiBusy) {
@@ -320,6 +315,7 @@ function init() {
   // 自动探测 ComfyUI（静默）
   setTimeout(async () => {
     await adoptServedBase();
+    if (wbServerOk) agentStart();
     if (histMode === 'files') loadHistDays();   // 同源地址确定后再扫保存目录
     if (await comfyPing(true)) loadComfyMeta();
   }, 400);

@@ -302,7 +302,10 @@ function showLb() {
   const it = lbItems[lbAt];
   if (!it) return;
   const m = it.meta || {};
-  $('#lbImg').src = it.full;
+  const preview = $('#lbImg');
+  preview.onerror = preview.onload = null;
+  if (it.comicShot) cmLoadPreview(preview, it.comicShot, it);
+  else preview.src = it.full;
   const w = m.w || currentSize().w, h = m.h || currentSize().h;
   const fromHist = it.gi != null;   /* 来自「本次历史」的图才有组号 */
   if (it.file) {
@@ -989,7 +992,7 @@ function shotParamsText(clOverride) {
   return [
     '模型：' + (cfg.comfy.sel || cfg.comfy.unet || cfg.comfy.ckpt || '-'),
     '采样器：' + (cfg.comfy.sampler || '-') + ' / 调度器：' + (cfg.comfy.scheduler || '-'),
-    '步数：' + (+cfg.params.steps || '-') + ' · CFG：' + (+cfg.params.cfg || '-') + ' · 张数：' + (+cfg.params.batch || 1),
+    '步数：' + (+cfg.params.steps || '-') + ' · CFG：' + (+cfg.params.cfg || '-') + ' · 张数：' + genBatchCount(),
     'LoRA：' + (loras.length ? loras.map(l => `${l.name} ×${l.w}${l.off ? '（停用）' : ''}`).join(', ') : '无'),
     ...(cl ? [`角色 LoRA：${cl.name} ×${loraW0(cl.w == null ? 1 : cl.w)}${cl.off ? '（停用）' : ''}`] : []),
     '工作流：' + (cfg.comfy.workflow ? '自定义（已做占位符替换 + 枚举校正）' : '内置最简')

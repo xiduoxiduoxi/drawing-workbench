@@ -496,9 +496,22 @@ function toggleCharLock(c) {
 }
 /* 外部模块（如连续漫画）借用角色库抽屉时挂一个回调；抽屉关闭时自动清掉 */
 let charPickCb = null;
-function openCharPicker(cb) {
+function openCharPicker(cb, host) {
   charPickCb = typeof cb === 'function' ? cb : null;
-  renderCharNav(); renderCharGrid(); showDrawer('#drawerChar');
+  renderCharNav(); renderCharGrid();
+  if (!host) return showDrawer('#drawerChar');
+  // 构图编辑器是模态窗口。借用同一个角色库，保留编辑器下方已打开的抽屉。
+  const drawer = $('#drawerChar'), marker = document.createComment('drawerChar');
+  drawer.before(marker);
+  host.append(drawer);
+  drawer.classList.add('on');
+  host.addEventListener('close', () => {
+    drawer.classList.remove('on');
+    marker.replaceWith(drawer);
+    charPickCb = null;
+  }, {once:true});
+  host.showModal();
+  $('#charSearch').focus();
 }
 $('#charGrid').addEventListener('click', e => {
   if (e.target.closest('[data-more]')) { charLimit += 120; renderCharGrid(); return; }
@@ -536,6 +549,12 @@ function setMainView(v) {
   const w = $('#mainWork'), cm = $('#mainComic');
   if (w) w.classList.toggle('hidden', mainView !== 'work');
   if (cm) cm.classList.toggle('hidden', mainView !== 'comic');
+  // 共用同一套出图控件和事件，作品自己的角色 LoRA、画幅留在原位。
+  const params = $(mainView === 'comic' ? '#cmParams' : '#workParams');
+  if (params && $('#paramTitle').parentElement !== params) {
+    params.prepend($('#paramTitle'), $('#paramModels'));
+    params.append($('#paramSampling'), $('#paramSeed'));
+  }
   syncMainTabs();
   if (mainView === 'comic' && typeof comicOnOpen === 'function') comicOnOpen();
 }
@@ -551,6 +570,7 @@ function hideDrawers() {
 }
 /* 遮罩「按下」和「关闭」按钮两条路共用的关闭动作 */
 function closeDrawer(d) {
+  if (d.parentElement instanceof HTMLDialogElement) return d.parentElement.close();
   hideDrawers();
   /* 正文编辑器关掉时补一次同步：右栏预览 / 字数跟 caption 对齐后再离开 */
   if (d.id === 'drawerMoss') renderMoss();

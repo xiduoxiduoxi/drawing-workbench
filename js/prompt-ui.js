@@ -26,13 +26,13 @@ function uniqJoin(list) {
   return out;
 }
 /* 固定正面词原样保留下划线（如 @softglow_anime 这类触发词不能按旧 tag 惯例转空格） */
-function fixedPosList() {
-  return String((cfg && cfg.fixed && cfg.fixed.pos) || '')
+function fixedPosList(fixed = cfg.fixed) {
+  return String(fixed?.pos || '')
     .split(/[,，\n]/).map(s => String(s || '').trim()).filter(Boolean);
 }
-function fixedPosText() {
+function fixedPosText(fixed = cfg.fixed) {
   const seen = new Set(), out = [];
-  fixedPosList().forEach(x => {
+  fixedPosList(fixed).forEach(x => {
     const k = x.toLowerCase().replace(/\s+/g, ' ').trim();
     if (!k || seen.has(k)) return;
     seen.add(k);
@@ -40,12 +40,12 @@ function fixedPosText() {
   });
   return out.join(', ');
 }
-function attachFixedPos(body) {
+function attachFixedPos(body, fixed = cfg.fixed) {
   const b = String(body || '').trim();
-  const fx = fixedPosText();
+  const fx = fixedPosText(fixed);
   if (!fx) return b;
   if (!b) return pdMoss() ? '' : fx;
-  if (cfg.fixed.posAt === 'post') return b.endsWith(fx) ? b : `${b}, ${fx}`;
+  if (fixed.posAt === 'post') return b.endsWith(fx) ? b : `${b}, ${fx}`;
   return b.startsWith(fx) ? b : `${fx}, ${b}`;
 }
 function stripFixedPos(text) {
@@ -132,9 +132,9 @@ function negSep() {
 function negTextOf(list) {
   return (list || []).join(negSep());
 }
-function composeNeg(includeFixed) {
-  const fx = (includeFixed !== false && cfg.fixed.negOn) ? splitTags(cfg.fixed.neg) : [];
-  const list = uniqJoin(fx.concat(ST.neg));
+function composeNeg(includeFixed, fixed = cfg.fixed, negatives = ST.neg) {
+  const fx = (includeFixed !== false && fixed.negOn) ? splitTags(fixed.neg) : [];
+  const list = uniqJoin(fx.concat(negatives));
   /* MOSS 中文档的负向是「最差画质，低画质…」，用中文逗号接；英文档和 tag 流都是英文逗号 */
   return list.join(negSep());
 }
@@ -228,12 +228,26 @@ function renderMoss() {
   if (typeof renderCharLock === 'function') renderCharLock();
   renderMossEditStat();
 }
+function finalReplayText() {
+  if (cfg.comfy.arch !== 'workflowReplay') return null;
+  try { return cfxReplayShot()?.pos ?? null; } catch (e) { return null; }
+}
 function renderFinal() {
-  const shot = composeShot();
+  const replay = finalReplayText();
+  const shot = replay ?? composeShot();
   const ai = composeAI();
   const isShot = ST.mode === 'shot';
   const body = $('#finalBody');
   const text = isShot ? shot : ai;
+  $('#btnEditFinal').disabled = replay !== null;
+  if (isShot && replay !== null) {
+    body.classList.remove('edit');
+    body.removeAttribute('contenteditable');
+    body.textContent = replay;
+    $('#finalStat').textContent = `${replay.length} 字`;
+    $('#finalFlag').textContent = '';
+    return;
+  }
 
   if (!text) {
     body.innerHTML = '<span class="empty">还没有内容</span>';
@@ -304,7 +318,7 @@ $('#btnEditFinal').addEventListener('click', () => {
 });
 
 $('#btnCopyFinal').addEventListener('click', async () => {
-  const t = ST.mode === 'shot' ? composeShot() : composeAI();
+  const t = ST.mode === 'shot' ? (finalReplayText() ?? composeShot()) : composeAI();
   if (!t) { toast('还没有内容'); return; }
   try { await navigator.clipboard.writeText(t); toast('已复制'); }
   catch (e) { toast('复制失败，请手动选中'); }
@@ -314,7 +328,7 @@ $('#btnDiffFinal').addEventListener('click', () => {
   const body = $('#finalBody');
   if (body.dataset.diff === '1') { body.dataset.diff = ''; renderFinal(); return; }
   if (!ST.prevShot) { toast('还没有上一版可以对照'); return; }
-  const cur = composeShot();
+  const cur = finalReplayText() ?? composeShot();
   body.dataset.diff = '1';
   body.innerHTML = `<div style="color:var(--faint);margin-bottom:6px">上一版</div><div style="opacity:.65">${esc(ST.prevShot)}</div>
     <div style="color:var(--faint);margin:8px 0 6px">当前</div><div>${esc(cur)}</div>`;

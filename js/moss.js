@@ -198,10 +198,13 @@ function mossGuessGroup(en) {
    ⚠️ 以前每一项都当一个角色，于是 draft 会吐出「4girls: …」和「fox ears: a girl.」这种废稿；
       而且 extras 进不了 look 池，hasHair/hasEyes 判不出来，库里 seia 默认的
       white hair / blue eyes / nun 就会盖掉用户自己写的锚点 —— 这两件事一起修。 */
+function aiCharLockList() {
+  return aiJob?.agent?.lock != null ? splitTags(aiJob.agent.lock) : charLockList();
+}
 function mossLockSplit() {
   const L = mossLib(), cen = mossCharIndex();
   const chars = [], extras = [];
-  charLockList().forEach(raw => {
+  aiCharLockList().forEach(raw => {
     const k = mossKey(raw);
     if (!k) return;
     let zh = '', row = null;
@@ -259,7 +262,7 @@ function mossPool(chars, extras) {
   ST.pos.forEach(tag => {
     const k = mossKey(tag);
     if (taken.has(k) || taken.has(tag)) return;
-    if (mossKey(tag) && charLockList().some(l => mossKey(l) === k)) return;   /* 锚点已经在池里了，别重复 */
+    if (mossKey(tag) && aiCharLockList().some(l => mossKey(l) === k)) return;   /* 锚点已经在池里了，别重复 */
     const hit = mossLook(tag);
     if (!hit || hit.gi < 0 || hit.gi > 4) return;      /* 5 角色 / 6 风格 不进句子 */
     if (seen.has(hit.zh)) return;
@@ -374,7 +377,7 @@ function mossGuard(lang) {
     return (c.zh || c.name) + '=' + (bits.join(' / ') || '保持原文设定');
   });
   /* 用户自己锁的锚点排在库默认外观前面：库里的发色瞳色一旦和锁定串冲突，以锁定串为准 */
-  const lock = charLockList();
+  const lock = aiCharLockList();
   if (lock.length) {
     rows.unshift(en
       ? 'user-locked anchors (keep verbatim, never translate or rewrite)=' + lock.join(', ')
@@ -536,7 +539,43 @@ function mossTextCaption(txt) {
    只有正文以 { 开头才当 JSON 看，散文流派照旧走下面的老规则。
    解析借 jsonRepair：模型偶尔漏个右括号，能补就补，补不了才判不合规。 */
 const MOSS_JSON_LABELS = ['character', 'object', 'text', 'photo_background'];
-function mossJsonOf(cap) {
+/* 仅在没有可用分类时推断。文字看原文字段，人物和背景看描述的主体，
+   避免把人物句末提到的背景、道具后面的持有人当作主体。 */
+function mossInferLabel(it) {
+  if (String(it.text ?? '').trim()) return 'text';
+  const hint = [it.label, it.type].map(v => String(v || '').trim().toLowerCase());
+  if (hint.some(v => /^(background|backdrop|bg|scene|environment|背景)$/.test(v))) return 'photo_background';
+  if (hint.some(v => /^(person|human|male_character|female_character|角色|人物)$/.test(v))) return 'character';
+  if (hint.some(v => /^(prop|item|道具|物件)$/.test(v))) return 'object';
+  const head = String(it.caption || it.meta || it.desc || '')
+    .split(/[.,;:，。；：]|\b(?:held by|worn by|behind|against|in front of)\b/i, 1)[0];
+  const scene = head.search(/\b(?:background|backdrop|landscape|scenery|environment|skyline|sky(?![ -]blue)|mountains?)\b|背景|远景|天空|山峦/i);
+  const person = head.search(/\b(?:character|person|woman|man|girl|boy|nurse|figure|hair|eyes|wears|wearing)\b|人物|女子|男子|少女|青年|护士/i);
+  if (scene >= 0 && (person < 0 || scene < person)) return 'photo_background';
+  return person >= 0 ? 'character' : 'object';
+}
+/* 旧稿曾把缺失的 label 一律补成 character。明确的非人物分类优先，
+   两个非人物分类冲突时沿用标准字段 label。只处理解析副本里的 items。 */
+function mossNormalizeLabels(items, infer) {
+  let changed = false;
+  for (const it of items) {
+    if (!it || typeof it !== 'object' || Array.isArray(it)) continue;
+    let label = String(it.label || '').trim().toLowerCase();
+    const type = String(it.type || '').trim().toLowerCase();
+    if (!MOSS_JSON_LABELS.includes(label) || label === 'character') {
+      if (MOSS_JSON_LABELS.includes(type)) label = type;
+      else if (label !== 'character' && infer) label = mossInferLabel(it);
+    }
+    if (!MOSS_JSON_LABELS.includes(label)) continue;
+    if (it.label !== label || 'type' in it) {
+      it.label = label;
+      delete it.type;
+      changed = true;
+    }
+  }
+  return changed;
+}
+function mossJsonOf(cap, inferLabels = false) {
   const t = String(cap || '').trim();
   if (t.charAt(0) !== '{') return { is: false };
   const r = jsonRepair(t);
@@ -559,8 +598,8 @@ function mossJsonOf(cap) {
     if (miss.length) return { is: true, ok: false, why: 'shot 缺 ' + miss.join(' / ') + '（镜头、构图、人物动作三个都要写）' };
     shotOk = true;
   }
-  const badLb = items.find(it => !it || MOSS_JSON_LABELS.indexOf(String(it.label || '').toLowerCase()) < 0);
-  if (badLb) return { is: true, ok: false, why: 'items 的 label 只能是 character / object / text / photo_background' };
+  const labelsChanged = mossNormalizeLabels(items, inferLabels);
+  if (items.some(it => !it || !MOSS_JSON_LABELS.includes(it.label))) return { is: true, ok: false, why: 'items 的 label 只能是 character / object / text / photo_background' };
   const noTxt = items.find(it => String(it.label).toLowerCase() === 'text' && !String(it.text || '').trim());
   if (noTxt) return { is: true, ok: false, why: 'text 项没给 text 原文' };
   const badBb = items.find(it => it.bbox != null
@@ -570,7 +609,7 @@ function mossJsonOf(cap) {
   const revBb = items.find(it => it.bbox != null
     && !(+it.bbox[0] < +it.bbox[2] && +it.bbox[1] < +it.bbox[3]));
   if (revBb) return { is: true, ok: false, why: 'bbox 写反了：顺序是 [y0,x0,y1,x1]、先纵后横，必须 y0<y1 且 x0<x1' };
-  return { is: true, ok: true, obj: o, shot: shotOk, text: r.fixed ? JSON.stringify(o) : t, fixed: !!r.fixed };
+  return { is: true, ok: true, obj: o, shot: shotOk, text: r.fixed || labelsChanged ? JSON.stringify(o) : t, fixed: !!r.fixed };
 }
 /* ---- 交稿正文的「宽松修复」（2026-11-22，用户：「反推 加兼容，不要严格走格式」「生成提示词也一样」）----
    模型交结构化正文时的常见瑕疵：代码块围栏、前后带解释、尾巴被掐断、末尾多字符、
@@ -594,7 +633,7 @@ function mossPickCapSeg(seg) {
   }
   if (!caps.length) return null;
   const o = { summary: { caption: caps[0] }, items: [] };
-  caps.slice(1).forEach(v => o.items.push({ label: 'character', caption: v }));
+  caps.slice(1).forEach(caption => o.items.push({ caption }));
   return o;
 }
 /* 结构里所有「描述性文字」拼起来，用来判「救回来的内容够不够用」 */
@@ -611,7 +650,7 @@ function mossJsonText(o) {
   return out.join(' ').trim();
 }
 /* 结构归一：顶层只留 summary / shot / items；summary.caption 空就按顶层 caption、items 拼；
-   label 非法改 character；bbox 不合格（非 4 数 / 负数 / 坐标反）直接删 —— bbox 本来就是可选项。 */
+   统一分类；bbox 不合格（非 4 数 / 坐标反）直接删 —— bbox 本来就是可选项。 */
 function mossCapNorm(o) {
   const fix = [];
   const topCap = typeof o.caption === 'string' ? o.caption.trim() : '';
@@ -634,10 +673,9 @@ function mossCapNorm(o) {
   const items = o.items.filter(it => it && typeof it === 'object' && !Array.isArray(it));
   if (items.length !== o.items.length) fix.push('丢掉 ' + (o.items.length - items.length) + ' 个非对象 item');
   o.items = items;
-  let lb = 0, bb = 0, em = 0;
+  mossNormalizeLabels(items, true);
+  let bb = 0, em = 0;
   items.forEach(it => {
-    const k = String(it.label || '').toLowerCase();
-    if (MOSS_JSON_LABELS.indexOf(k) < 0) { it.label = 'character'; lb++; } else it.label = k;
     if (!String(it.caption == null ? '' : it.caption).trim() && !String(it.meta == null ? '' : it.meta).trim()) {
       const t = ['text', 'desc'].map(x => String(it[x] == null ? '' : it[x]).trim()).find(Boolean);
       if (t) it.caption = t; else em++;
@@ -650,7 +688,6 @@ function mossCapNorm(o) {
       if (!ok) { delete it.bbox; bb++; }
     }
   });
-  if (lb) fix.push(lb + ' 个 label 改成 character');
   if (bb) fix.push('丢掉 ' + bb + ' 个不合格 bbox');
   if (em) fix.push(em + ' 个 item 没写 caption');
   if (!String(s.caption == null ? '' : s.caption).trim() && items.length) {
@@ -695,12 +732,11 @@ function mossCapFix(cap) {
   const closed = /\}\s*$/.test(tail);
   if (!closed) notes.push('正文被截断');
   const seg = closed ? tail.slice(0, tail.lastIndexOf('}') + 1) : tail;
-  const good = mossJsonOf(seg);
+  const good = mossJsonOf(seg, true);
   const stray = (good.is && good.ok) ? Object.keys(good.obj).filter(k => MOSS_CAP_TOP.indexOf(k) < 0) : [];
   if (good.is && good.ok && !good.fixed && !stray.length) {
     const bbSynced = mossSyncBboxMeta(good.obj);
-    /* 本来就合规：只在剥过围栏 / 前缀或补齐 bbox 坐标系声明时回写成干净单行，其它一个字不动 */
-    const clean = (!notes.length && !bbSynced) ? t : JSON.stringify(good.obj);
+    const clean = (!notes.length && !bbSynced) ? good.text : JSON.stringify(good.obj);
     return { cap: clean, note: notes.join('；'), ok: true };
   }
   /* jsonRepair 能「剪尾巴 + 补闭合」装出来的成功（good.fixed）也算修过：
@@ -726,12 +762,32 @@ function mossCapFix(cap) {
   if (txt) return { cap: txt, note: '结构化正文解析不了，已按其中的描述当正文', ok: true };
   return { cap: t, note: notes.join('；'), ok: false };
 }
+/* 历史 PNG、手填提示词可能在 Layout 两端带 LoRA 触发词，与当前固定词无关。
+   仅识别完整的 JSON 对象，解析失败不得截掉损坏的尾部再回写。 */
+function mossLayoutParts(cap) {
+  const text = String(cap ?? '').trim();
+  const start = text.indexOf('{'), end = text.lastIndexOf('}');
+  if (start < 0) return { prefix: '', suffix: '', doc: null, text };
+  const doc = JSON.parse(text.slice(start, end < start ? undefined : end + 1));
+  if (doc?.summary && Array.isArray(doc.items)) mossNormalizeLabels(doc.items, true);
+  return { prefix: text.slice(0, start), suffix: text.slice(end + 1), doc, text };
+}
 /* 真正发给模型的那段正文：JSON 压成单行（换行缩进对文本编码器没好处，还白占长度）。
    散文原样返回。2026-11-22：发送形态固定整段 JSON，「只发正文」已下线（见 TECH §64）。 */
 function mossSendText(cap) {
   const t = String(cap || '').trim();
   if (!t) return '';
-  const j = mossJsonOf(t);
+  // 触发词可能在 JSON 两端，分类修复后原样拼回。
+  if (t.includes('{') && (!t.startsWith('{') || !t.endsWith('}'))) {
+    try {
+      const {doc, prefix, suffix} = mossLayoutParts(t);
+      if (doc?.summary && Array.isArray(doc.items) && (prefix || suffix)) {
+        mossSyncBboxMeta(doc);
+        return prefix + JSON.stringify(doc) + suffix;
+      }
+    } catch { /* 残缺 JSON 沿用原来的修复流程 */ }
+  }
+  const j = mossJsonOf(t, true);
   if (!j.ok) return t;
   mossSyncBboxMeta(j.obj);
   return JSON.stringify(j.obj);

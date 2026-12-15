@@ -4,8 +4,8 @@
 ========================================
 在浏览器里写提示词、管词库、配预设，一键把工作流提交给本机 ComfyUI 出图。
 
-前端是零构建的原生 HTML/CSS/JS，没有框架、没有 npm、没有打包器；后端只有一个
-几百行的 Python 标准库脚本，负责静态托管和同源反向代理。
+前端是零构建的原生 HTML/CSS/JS，无需安装 npm。后端用 Python 标准库提供静态托管、
+同源反向代理和本机 Agent 接口。
 
 
 特性
@@ -39,18 +39,37 @@
 ``python``，换一台机器不用改脚本。
 
 
+通过 Agent 使用工作台
+----------------------
+
+启动工作台并保持浏览器页面打开。在仓库根目录运行以下命令，检查连接并读取当前画面参数。
+这两步无需启动 ComfyUI，也不会调用模型。
+
+::
+
+    python tools/agent.py --status
+    python tools/agent.py --state
+
+本机 Agent 可以通过命令行或 HTTP 读写正文、预检工作流、反推图片和批量出图。
+完整示例、临时模式和任务管理见 `Agent 接口使用说明 <Agent接口使用说明.txt>`_ 。
+
+
 目录结构
 --------
 
 ::
 
     index.html  app.css             主界面与样式
-    js/                             前端逻辑（15 个零构建原生 JS 模块，按 index.html 顺序加载）
+    js/                             前端逻辑（原生 JS 模块，按 index.html 顺序加载）
+    assets/                         工作台日间与夜间背景、波纹图案
     启动工作台.bat                   启动入口（静态托管 + 反代 + 自动开浏览器）
     data/                           自动生成的词库（tags / templates / presets / characters …）
     tools/build_*.py                词库数据管线：改词库改这里，不要手改 data/*.js
     tools/zhsrc  tools/mosssrc      词库源数据（角色、版权、中文 tag 映射）
     tools/cors_proxy.py             本地服务（静态托管 ETag 304 + ComfyUI/外部接口反代 + SSE 流式透传）
+    tools/agent.py                  本机 Agent 命令行入口
+    tools/agent_api.py              本机 HTTP 接口与任务队列
+    tools/agent_schema.py           任务字段与参数校验
     configs/                        Colab 云端 ComfyUI 配置与工作台 LoRA 生图预设（可直接导入）
     使用说明.txt                     操作说明与常见问题
 
