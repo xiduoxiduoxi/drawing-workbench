@@ -142,7 +142,7 @@ function ccDefEditorHtml(m) {
     <div class="tip">${esc(m.tip || '「交稿格式」由程序自动拼在它后面。清空内容并收起＝恢复内置默认规则；关闭开关＝不发送默认提示词，仅发送其余启用条目。')}</div>
     <div class="row" style="gap:6px">
       ${over ? '<button class="btn mini" data-act="reset">恢复默认</button>' : ''}
-      ${m.append ? '<button class="btn mini" data-act="append" title="把右侧当前的正文追加到这个编辑框末尾，下次发送就带上">＋ 追加当前正文</button>' : ''}
+      ${m.append ? '<button class="btn mini" data-act="append" title="把当前正文追加到这个编辑框末尾，下次发送就带上">＋ 追加当前正文</button>' : ''}
       <button class="btn mini" data-act="dup">复制成普通条目</button>
       <span class="sp" style="margin-left:auto"></span>
       <span class="hint" data-f="stat" style="font-size:11px;color:var(--faint)">${txt.length} 字 · 约 ${tkEst(txt)} tokens${isPre && txt.length && txt.length < 10000 ? ' · 不足 1 万字（短前情会提高敏感密度）' : ''}</span>
@@ -428,7 +428,7 @@ function ccParseImport(data, filename) {
 /* ---------- 面板事件 ---------- */
 $('#ccPreset').addEventListener('change', e => {
   cfg.ctx.current = e.target.value; ccEditId = ''; saveCfg(); syncCcForm(); renderCcList(); renderCtxStat();
-  renderMoss(); renderFinal();      /* 每个预设各自记着流派，切过去右栏要跟着换版式 */
+  renderMoss(); renderFinal();      /* 每个预设各自记着流派，切过去提示词区要跟着换版式 */
 });
 $('#ccMenuBtn').addEventListener('click', e => {
   e.stopPropagation();
@@ -495,10 +495,10 @@ function ccEditorAction(id, act) {
       return;
     }
     if (act === 'append') {
-      /* 把右侧当前正文接到前置末尾：连着追加几次前置会自然累积成「多轮历史」，
+      /* 把当前正文接到前置末尾：连着追加几次前置会自然累积成「多轮历史」，
          越往后越像酒馆那种几十轮的真实会话（实测 1.5 万字连续叙事就能出 4000+ 字） */
       const body = String(ST.caption || '').trim() || String(composeShot() || '').trim();
-      if (!body) { toast('右边还没有正文可追加（先交一稿，或手写一段）'); return; }
+      if (!body) { toast('还没有正文可追加（先交一稿，或手写一段）'); return; }
       const cur = String(ctxCurPreset().preface || '').trim();
       ctxCurPreset().preface = (cur ? cur + '\n\n---\n\n' : '') + body;
       saveCfg(); ccEditId = id; renderCcList();

@@ -5,6 +5,9 @@ import re
 
 AI_MODES = ('generate', 'prompt', 'follow', 'reverse')
 QUERIES = ('state', 'presets', 'history', 'requests', 'resources', 'search', 'inspect', 'files', 'comfy')
+PRESET_WRITES = ('preset_create', 'preset_rename', 'preset_delete', 'preset_select')
+PRESET_OPTIONS = ('preset', 'model', 'clip', 'clip_type', 'vae', 'sampler', 'scheduler',
+                  'steps', 'cfg', 'accel', 'krea2', 'loras', 'add_loras', 'fixed_positive')
 EDIT = ('caption', 'replace', 'negative', 'if_revision')
 MODES = {
     'generate': ('requirement', 'options', 'temporary', 'if_revision'),
@@ -14,6 +17,8 @@ MODES = {
     'read': (), 'edit': EDIT + ('requirement',),
     'draw': EDIT + ('options', 'temporary'), 'preview': EDIT + ('options', 'temporary'),
     'state': (), 'presets': (), 'inspect': ('image',), 'comfy': (), 'files': ('query', 'limit', 'offset'),
+    'preset_create': ('name', 'options'), 'preset_rename': ('renames',),
+    'preset_delete': ('name',), 'preset_select': ('name',),
     'resources': ('kind', 'query', 'limit', 'offset'),
     'search': ('kind', 'query', 'limit', 'offset'),
     'history': ('query', 'limit', 'offset'), 'requests': ('query', 'limit', 'offset'),
@@ -37,8 +42,10 @@ MAX_SEED = 2**53 - 1
 def capabilities():
     return dict(version=2, modes=MODES, options=OPTIONS, kinds=KINDS, max_batch=MAX_BATCH,
                 max_repeat=20, max_image_bytes=MAX_IMAGE, repeat_modes=['generate', 'draw'],
-                ai_modes=AI_MODES, default_mode='generate', limit=100,
+                ai_modes=AI_MODES, default_mode='generate', limit=100, preset_options=PRESET_OPTIONS,
+                renames='[[old_name, new_name], ...] (1..256, atomic)',
                 required={'generate': ['requirement'], 'prompt': ['requirement'], 'follow': ['requirement'],
+                          **{mode: [MODES[mode][0]] for mode in PRESET_WRITES},
                           'reverse': ['image'], 'inspect': ['image'], 'resources': ['kind'], 'search': ['kind', 'query']})
 
 
@@ -62,6 +69,8 @@ def lora(value, key):
 
 def options(o, mode, repeat, draw):
     check(isinstance(o, dict) and not set(o) - OPTIONS.keys(), 'options')
+    if mode == 'preset_create':
+        check(set(o).issubset(PRESET_OPTIONS), 'preset_options')
     check(('width' in o) == ('height' in o), 'size')
     for k, v in o.items():
         if k in ('width', 'height'):
@@ -114,6 +123,16 @@ def validate(data):
         check(isinstance(v, str) and len(v) <= (512 if k == 'query' else 32000), k)
     if mode == 'edit':
         check(set(data) & {'caption', 'replace', 'negative', 'requirement'}, 'caption')
+    if mode in PRESET_WRITES:
+        def valid_name(v):
+            return string(v) and v == v.strip() and not re.search(r'[\x00-\x1f]', v)
+        if mode == 'preset_rename':
+            pairs = data.get('renames')
+            check(isinstance(pairs, list) and 1 <= len(pairs) <= 256 and
+                  all(isinstance(p, list) and len(p) == 2 and all(map(valid_name, p)) for p in pairs), 'renames')
+            check(len({p[0] for p in pairs}) == len(pairs), 'renames')
+        else:
+            check(valid_name(data.get('name')), 'preset_name')
     if 'if_revision' in data:
         check(string(data['if_revision'], 128), 'revision')
     if 'caption' in data:

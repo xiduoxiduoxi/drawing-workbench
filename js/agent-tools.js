@@ -1,4 +1,4 @@
-/* Agent 的只读查询和单次构图。在副本上叠加参数，绝不切换或保存面板预设。 */
+/* 查询与单次构图在副本上执行。只有明确的 preset_* 操作可持久化生图预设。 */
 'use strict';
 
 function agentPresetInfo(p) {
@@ -39,6 +39,63 @@ function agentProfile(o) {
   p.size = o.width ? { w: o.width, h: o.height } : currentSize();
   p.seed = o.seed ?? (cfg.seedLock ? cfg.seed : 'random');
   return p;
+}
+
+function agentPresetWrite({ mode, name, renames, options = {} }) {
+  // 先保存用户仍在编辑的旧面板，避免切换后防抖回写到另一套。
+  saveCfx.flush();
+  saveCfg.flush();
+  const old = cfg.cfx, list = old.presets;
+  const saved = store.get('cfg', null)?.cfx;
+  if (saved && JSON.stringify(saved) !== JSON.stringify(old)) throw new Error('preset_changed');
+  const names = new Set(list.map(p => p.name));
+  if (names.size !== list.length) throw new Error('preset_name_conflict');
+  let presets = list, current = old.current, apply = false;
+  if (mode === 'preset_rename') {
+    const changes = new Map(renames);
+    for (const from of changes.keys()) if (!names.has(from)) throw new Error('preset_not_found');
+    // 以原始列表同时计算所有新名字，支持互换和链式改名。
+    presets = list.map(p => changes.has(p.name) ? { ...p, name: changes.get(p.name) } : p);
+    current = changes.get(current) ?? current;
+  } else if (mode === 'preset_create') {
+    const source = options.preset ? list.find(p => p.name === options.preset) : cfxSnap();
+    if (!source) throw new Error('preset_not_found');
+    const copy = Object.keys(options).some(k => k !== 'preset') ? agentProfile(options) : source;
+    const { fixed, comfy, params } = copy;
+    presets = list.concat({ name, ...clone({ fixed, comfy, params }) });
+  } else {
+    const i = list.findIndex(p => p.name === name);
+    if (i < 0) throw new Error('preset_not_found');
+    if (mode === 'preset_delete') {
+      if (list.length === 1) throw new Error('last_preset');
+      presets = list.filter(p => p.name !== name);
+      if (current === name) current = presets[Math.max(0, i - 1)].name;
+    } else if (mode === 'preset_select') current = name;
+    else throw new Error('invalid_mode');
+    apply = current !== old.current;
+  }
+  if (new Set(presets.map(p => p.name)).size !== presets.length) throw new Error('preset_name_conflict');
+  const previous = apply ? { fixed: cfg.fixed, comfy: cfg.comfy, params: cfg.params } : {};
+  cfg.cfx = { ...old, presets, current };
+  try {
+    if (apply) {
+      Object.assign(cfg, clone(previous));
+      cfxApply(current, true);
+    }
+    saveCfg.cancel();
+    if (!store.set('cfg', cfg)) throw new Error('preset_save_failed');
+  } catch (e) {
+    saveCfg.cancel();
+    Object.assign(cfg, previous, { cfx: old });
+    if (apply) {
+      syncCfxForm();
+      $('#steps').value = cfg.params.steps; $('#cfg').value = cfg.params.cfg;
+      renderFinal();
+    }
+    throw e;
+  }
+  renderCfxPresets(); renderCfxStat();
+  return { current, names: presets.map(p => p.name) };
 }
 
 function agentGraphMeta(wf) {
@@ -108,7 +165,7 @@ async function agentQuery({ mode, kind, image, query = '', offset = 0, limit = 2
         seed: cfg.seedLock ? cfg.seed : 'random', char_lock: cfg.charLock, char_lora: charLoraActive() } };
   }
   if (mode === 'presets') return {
-    drawing: cfg.cfx.presets.map(agentPresetInfo), contexts: Object.keys(cfg.ctx.presets || {}),
+    current: cfg.cfx.current, drawing: cfg.cfx.presets.map(agentPresetInfo), contexts: Object.keys(cfg.ctx.presets || {}),
     ai: (cfg.ai.presets || []).map(({name, model, kind}) => ({name, model, kind})),
     engines: (cfg.eng.presets || []).map(({name, engine}) => ({name, engine}))
   };

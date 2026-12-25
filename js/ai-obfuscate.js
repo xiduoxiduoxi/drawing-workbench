@@ -56,7 +56,6 @@ function aiAnti() {
     const old = (cfg.ctx && typeof cfg.ctx.anti === 'object') ? cfg.ctx.anti : null;
     cfg.ai.anti = aiAntiNorm(old);
     if (cfg.ctx) delete cfg.ctx.anti;
-    if (old) { try { aiPresetStash(); saveCfg(); } catch (e) { } }   /* 迁移结果立即落到当前预设 */
   }
   /* 字段补全要原地改，不能换成新对象：调用处都是 `aiAnti().on = x`，换对象写了就丢 */
   const a = cfg.ai.anti, n = aiAntiNorm(a);
@@ -582,7 +581,10 @@ function stitchJson(head, tail) {
 /* 断点续写：不带工具、不碰主工具链，只让模型把剩下的 JSON 打完。
    走独立请求是因为「tool_calls 后面必须跟 tool 消息」，硬塞一个「继续」会 400 */
 async function antiResumeJson(prefix) {
-  const ask = [
+  const ask = mossJsonTask() ? [
+    { role: 'system', content: 'Complete the truncated JSON from the cutoff. Output only the remaining characters, with no repetition, commentary or code fences.' },
+    { role: 'user', content: String(prefix).slice(-4000) + '\n\nContinue from the cutoff.' }
+  ] : [
     { role: 'system', content: '你是 JSON 续写器。用户给你一段被截断的 JSON，你从断点继续输出剩余字符。'
       + '不要重复已有部分，不要解释，不要代码块围栏，只输出剩余内容。' },
     { role: 'user', content: String(prefix).slice(-4000) + '\n\n（上面这段在最后被掐断了，请接着往下输出剩余部分）' }
@@ -703,11 +705,12 @@ function ctxStripComments(t) {
 function ctxVars() {
   const reqEl = $('#req'), foEl = $('#follow'), d = new Date();
   const p2 = n => String(n).padStart(2, '0');
+  const reverse = mossJsonReverse();
   return {
-    req: ((reqEl && reqEl.value) || '').trim(),
-    follow: ((foEl && foEl.value) || '').trim(),
-    style: String(cfg.style || ''),
-    lock: uniqJoin(aiCharLockList()).join(', '),
+    req: reverse ? (aiJob?.revRequest || '') : ((reqEl && reqEl.value) || '').trim(),
+    follow: reverse ? '' : ((foEl && foEl.value) || '').trim(),
+    style: reverse ? '' : String(cfg.style || ''),
+    lock: reverse ? '' : uniqJoin(aiCharLockList()).join(', '),
     date: `${d.getFullYear()}-${p2(d.getMonth() + 1)}-${p2(d.getDate())}`,
     nsfw: cfg.nsfw ? '允许' : '禁止'
   };
@@ -737,7 +740,8 @@ function ctxHitWords(words, text) {
 function ctxResolve(extra) {
   if (!cfg.ctx.on) return [];
   const v = ctxVars();
-  const triggerText = [v.req, v.follow, v.lock, extra || '', ST.pos.join(' ')].filter(Boolean).join('\n');
+  const triggerText = mossJsonReverse() ? v.req
+    : [v.req, v.follow, v.lock, extra || '', ST.pos.join(' ')].filter(Boolean).join('\n');
   const out = [];
   ctxEntries().forEach(e => {
     if (!e || e.enabled === false) return;
@@ -803,7 +807,7 @@ function ctxAssistantMessages(extra) {
     const segs = splitPrefill(text, turns);
     segs.forEach((seg, i) => {
       out.push({ role: 'assistant', content: seg });
-      if (i < segs.length - 1) out.push({ role: 'user', content: '继续。' });
+      if (i < segs.length - 1) out.push({ role: 'user', content: mossJsonTask() ? 'Continue.' : '继续。' });
     });
   };
   /* ① 头部填充（位置改成对话时）：切段数按字数算（约 3600 字一段），4 段是 14460 字时的实测形态 */
@@ -823,19 +827,19 @@ function ctxAssistantMessages(extra) {
 function buildSystem(opt) {
   const o = opt || {};
   const g = ctxGroup();
-  const on = !!cfg.ctx.on;
+  const on = !!cfg.ctx.on, layout = pdMoss() && mossJson();
   const parts = [];
   /* 破甲词固定压在最前，连「用户上下文」的声明头都排在它后面 */
   if (ctxJailOn()) parts.push(ctxJailText());
-  if (on && g.sys && cfg.ctx.head) parts.push(CTX_HEAD_DECL + '\n' + g.sys);
+  if (on && g.sys && cfg.ctx.head) parts.push((layout ? 'User context takes precedence over the following defaults.' : CTX_HEAD_DECL) + '\n' + g.sys);
   if (!on || ctxDefOn()) parts.push(ctxDefText());
-  if (on && g.sys && cfg.ctx.tail) parts.push(CTX_TAIL_DECL + '\n' + g.sys);
+  if (on && g.sys && cfg.ctx.tail) parts.push((layout ? 'User context takes precedence over the preceding defaults.' : CTX_TAIL_DECL) + '\n' + g.sys);
   /* 默认提示词关掉后注入位置就没有参照物了：没勾位置的 system 条目也别静默丢掉 */
   if (on && !ctxDefOn() && g.sys && !cfg.ctx.head && !cfg.ctx.tail) parts.push(g.sys);
   const body = parts.filter(Boolean).join('\n\n');
   const tailParts = [];
   tailParts.push(o.finishBlock || finishBlock());
-  const tech = '【系统技术约定 · 自动附加】\n' + tailParts.join('\n\n');
+  const tech = (layout ? 'Output contract\n' : '【系统技术约定 · 自动附加】\n') + tailParts.join('\n\n');
   let out = body ? body + '\n\n' + tech : tech;
   /* 头部填充：位置在「对话」时由 ctxAssistantMessages 拼进消息，不在这里；只有老行为才塞 system 开头 */
   const fill = fillInChat() ? '' : ctxHeadFill();
@@ -845,19 +849,30 @@ function buildSystem(opt) {
 function buildUserText(req, follow, isFollow) {
   const size = aiJob?.agent?.size || currentSize();
   const g = ctxGroup();
-  const pre = (cfg.ctx.on && cfg.ctx.user && g.usr) ? `【参考上下文】\n${g.usr}\n\n` : '';
+  const layout = pdMoss() && mossJson();
+  const pre = cfg.ctx.on && cfg.ctx.user && g.usr
+    ? (layout ? 'Reference context:\n' : '【参考上下文】\n') + g.usr + '\n\n' : '';
   const lock = uniqJoin(aiCharLockList());
   if (pdMoss()) {
     const curCap = String(ST.override || ST.caption || '').trim();
+    if (layout) {
+      const draft = isFollow ? '' : mossDraft('en');
+      return ctxFillMarkers(pre + [
+        isFollow ? 'Local edit. Use the current caption as the baseline. Change only the requested details and dependent fields. Keep all other wording verbatim.\nEdit request: ' + follow
+          : 'Request: ' + (req || 'Build a complete frame from the locked elements.'),
+        lock.length ? 'Character anchors (subject to explicit edits): ' + lock.join(', ') : '',
+        draft && 'Locked elements (visible features only):\n' + draft,
+        'Target canvas: ' + size.w + 'x' + size.h + '. Omit bbox for ordinary single subjects. Keep width and height outside caption.',
+        cfg.style && 'Style preference: ' + cfg.style,
+        isFollow && curCap && 'Current caption:\n' + curCap
+      ].filter(Boolean).join('\n'));
+    }
     /* 追问改稿：以「当前正文」（含手改）为唯一主基准，不再把可能已过时或无关的左栏「需求」原样混进去打架 */
     if (isFollow && curCap) {
       return ctxFillMarkers(pre + [
         '【追问改稿】请以「当前正文」为唯一基准，严格按下面的修改要求做局部修改；未提及的设定、人物、场景与画风全部原样保留，不要回退旧设定或另起炉灶。若修改涉及景别、姿态、朝向、服装、外貌、人物或光影，须同步更新 summary / shot / items（含 bbox）中所有关联字段，确保无前后冲突。',
         '修改要求：' + follow,
-        lock.length ? (mossJson()
-          ? '角色锚点（与修改要求冲突时以修改要求为准；summary.caption 开头仅原样保留角色名+作品名，其余按可见性写入 items[character]；若含 center parting/center-parted/中分，须在 summary.caption 叠写 center-parted 与 open bare forehead，items[character] 写清头顶正中分缝对称分向两侧并露出中间额头，严禁照抄 bangs/curtain bangs/parted bangs/wispy/hair between eyes/single sidelock，发饰与单侧鬓发另起短句且只写纯 viewer\'s left/right）：'
-          : '角色锚点（与修改要求冲突时以修改要求为准）：') + lock.join(', ') : '',
-        mossJson() ? `目标画布：${size.w}x${size.h}（单主体常规构图不写 bbox；仅多主体或强定位文字/道具时按此画布中心原点换算，JSON 内不写 width/height）` : '',
+        lock.length ? '角色锚点（与修改要求冲突时以修改要求为准）：' + lock.join(', ') : '',
         cfg.style ? '风格倾向：' + cfg.style : '',
         '当前正文：\n' + curCap
       ].filter(Boolean).join('\n'));
@@ -866,14 +881,8 @@ function buildUserText(req, follow, isFollow) {
     const draft = isFollow ? '' : mossDraft(mossLang());
     return ctxFillMarkers(pre + [
       '需求：' + (req || '按已锁定的要素写一段完整正文'),
-      /* 2026-11-22：结构化 JSON 流派改为「summary 只贴身份」——锚点串里只有角色名＋作品名进 caption，
-         其余外观/服装按可见性筛过后写成自然语言进对应的 items[character]，不再整串堆在最前面。 */
-      lock.length ? (mossJson()
-        ? '角色锚点（summary.caption 开头仅原样保留角色名+作品名，其余按可见性筛后翻成自然英文写入 items[character]；若含 center parting/center-parted/中分，须在 summary.caption 叠写 center-parted 与 open bare forehead，items[character] 写清头顶正中分缝对称分向两侧并露出中间额头，严禁照抄 bangs/curtain bangs/parted bangs/wispy/hair between eyes/single sidelock，发饰与单侧鬓发另起短句且只写纯 viewer\'s left/right）：'
-        : '角色锚点（这些是库里的 tag，用来确定是谁/长什么样；正文最前面按下面的顺序逗号分隔贴出：英文原写法、不翻译、不改写、不重排、不合并。贴之前逐条判「这一帧看不看得见」——看不见的整条删掉：头不在画内就连瞳色、眼型、刘海、发色发型、兽耳与角一起删，躯干出框删体型，整件服装出框删那件；永远不删的只有角色名＋作品名括号）：') + lock.join(', ') : '',
+      lock.length ? '角色锚点（这些是库里的 tag，用来确定是谁/长什么样；正文最前面按下面的顺序逗号分隔贴出：英文原写法、不翻译、不改写、不重排、不合并。贴之前逐条判「这一帧看不看得见」——看不见的整条删掉：头不在画内就连瞳色、眼型、刘海、发色发型、兽耳与角一起删，躯干出框删体型，整件服装出框删那件；永远不删的只有角色名＋作品名括号）：' + lock.join(', ') : '',
       draft ? '已锁定要素（规则底稿 · 事实来源；换款、换色、换人都不许，画面里看不见的条目直接不写）：\n' + draft : '',
-      /* 结构化预设才需要画布尺寸：与单主体禁 bbox 规则对齐，避免无条件诱导模型算框 */
-      mossJson() ? `目标画布：${size.w}x${size.h}（单主体常规构图不写 bbox；仅多主体或强定位文字/道具时按此画布中心原点换算，JSON 内不写 width/height）` : '',
       cfg.style ? '风格倾向：' + cfg.style : '',
       isFollow && follow ? '在上一版正文基础上修改：' + follow : '',
       curCap && isFollow ? '当前正文：\n' + curCap : ''

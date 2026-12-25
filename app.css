@@ -118,22 +118,42 @@ button:focus-visible{outline:2px solid var(--accent);outline-offset:-2px}
 .icon-btn{width:32px;height:32px;border-radius:9px;border:1px solid var(--line);background:var(--panel);display:grid;place-items:center;font-size:14px;color:var(--muted)}
 .icon-btn:hover{color:var(--txt);border-color:var(--line2)}
 
-/* ---------- 三栏 ---------- */
-.main{--gutter:clamp(10px,.8vw,16px);flex:1;min-height:0;display:grid;padding:var(--gutter);gap:var(--gutter);
-  grid-template-columns:clamp(314px,21vw,398px) minmax(0,1fr) clamp(304px,20vw,384px)}
+/* ---------- 工作台：左侧写词，右侧预览和出图 ---------- */
+.main{--gutter:clamp(10px,.8vw,16px);--inset:clamp(10px,.85vw,16px);
+  flex:1;min-height:0;display:grid;padding:var(--gutter);gap:var(--gutter);
+  grid-template-columns:clamp(420px,30vw,628px) minmax(0,1fr)}
 .col{min-width:0;min-height:0;display:flex;flex-direction:column;gap:var(--gutter)}
 .col.mid{overflow:hidden;gap:0}
-.col.right,.work-fields{overflow:auto}
-.work-fields{display:flex;flex:1;flex-direction:column;gap:var(--gutter);min-height:0}
-.work-fields>.sec,.work-actions{flex:none}
-.main :is(.sec,.final,.stage,.hist-box){box-shadow:var(--lift)}
+.output-row{display:grid;grid-template-columns:minmax(0,1fr) clamp(532px,53%,774px);gap:var(--gutter);min-height:0}
+.col.right,.prompt-panel{background:var(--panel);border:1px solid var(--line);border-radius:var(--r);gap:0}
+.work-fields{display:flex;flex:1;flex-direction:column;gap:var(--gutter);min-height:0;overflow:auto}
+.request-panel,.work-actions{flex:none}
+.prompt-panel{display:flex;flex:1 0 auto;min-width:0;flex-direction:column}
+.prompt-panel:has(#finalBox:not(.hidden)){display:grid;grid-template-columns:repeat(2,minmax(0,1fr));grid-template-rows:1fr auto auto}
+.prompt-panel :is(#finalBox,#secNeg){grid-column:1/-1}
+.prompt-panel :is(#secText,#secPos) .empty{padding:0;text-align:left}
+.prompt-panel .chip{overflow-wrap:anywhere}
+#finalBox{display:grid;grid-template-columns:minmax(0,1fr) auto;grid-template-rows:auto 1fr;gap:7px}
+#finalBox>*{grid-column:1/-1;min-width:0;margin:0}
+#finalBox .ai-note{grid-column:1}
+#finalBox .rw-bar{grid-column:2;align-self:center}
+.main .prompt-panel>:is(.sec,.final){border:0;border-radius:0;background:none;padding:var(--inset)}
+.prompt-panel>:is(#secPos,#secText,#secNeg){position:relative}
+.prompt-panel>:is(#secPos,#secText,#secNeg)::before{content:"";position:absolute;top:0;inset-inline:var(--inset);border-top:1px solid var(--line)}
+.main :is(.request-panel,.prompt-panel,.work-actions.sec,.stage,.hist-box,.col.right){box-shadow:var(--lift)}
+.main .request-panel{padding:var(--inset);container:request / inline-size;min-width:0}
 .main .sec-head b,.main .stage-bar b,.main .hist-head b{color:var(--txt);font-size:14px;white-space:nowrap}
 :is(.sec-head,.stage-bar,.hist-head)>.ico{color:var(--sky);width:18px;height:18px}
 .main :is(textarea,select,input:not(#charLoraW),.moss-view){background-color:var(--field)}
 .main :is(textarea,select,input:not(#charLoraW),.moss-view):hover:not(:focus,:disabled){border-color:var(--line2)}
 .main :is(textarea,select,input):focus{background-color:var(--panel)}
 .main textarea{display:block}
-.work-actions .wide{border:0;min-width:0;padding:11px 4px;font-size:14px}
+.main .work-actions{padding:10px var(--inset)}
+.work-actions .row{align-items:stretch;gap:10px}
+.work-actions .wide{border:0;min-width:0;min-height:42px;padding:9px 4px;font-size:14px}
+#aiPresetQuick{flex:0 1 42%;min-width:0;font-size:12px;padding:0 9px;text-overflow:ellipsis}
+#btnBoth{flex:0 1 38%;color:var(--accent);border-color:var(--line2);font-weight:600}
+.col.right .work-actions{border-top:1px solid var(--line)}
 .work-actions .primary:not([data-abort]){background:var(--accent-soft);color:var(--accent)}
 .work-actions .btn.go{border-color:transparent;background:linear-gradient(115deg,#2673df,#5759d6);box-shadow:0 3px 9px #406ce733}
 .work-actions .wide:not(:disabled):hover{transform:translateY(-1px);filter:brightness(1.08)}
@@ -143,7 +163,7 @@ button:focus-visible{outline:2px solid var(--accent);outline-offset:-2px}
   mask:var(--symbol) center / contain no-repeat}
 .work-actions .primary{--symbol:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M10 2Q11 11 20 12Q11 13 10 22Q9 13 0 12Q9 11 10 2M19 0Q19 5 24 5Q19 5 19 10Q19 5 14 5Q19 5 19 0M19 15L20 18L23 19L20 20L19 23L18 20L15 19L18 18Z'/%3E%3C/svg%3E")}
 .work-actions .go{--symbol:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linejoin='round'%3E%3Cpath d='M3 3L22 12L3 21L6 12ZM6 12H21'/%3E%3C/svg%3E")}
-.ai-usage{overflow-wrap:anywhere}
+.ai-usage{overflow-wrap:anywhere;font-size:10.5px;color:var(--faint);margin-top:5px;text-align:center}
 .ai-usage:empty{display:none}
 
 .sec{border:1px solid var(--line);background:var(--panel);border-radius:var(--r);padding:12px}
@@ -163,17 +183,32 @@ label.fld{display:block;font-size:11.5px;color:var(--muted);margin-bottom:5px}
 .row{display:flex;gap:8px;align-items:center}
 .row.wrap{flex-wrap:wrap}
 /* 锁定角色框：多行、可拖高（和上面「需求」一样），长 tag 串不会被截成一行 */
-#charLock{margin-top:7px;font-size:13px;min-height:110px;line-height:1.55;resize:vertical}
-.follow-box{margin-top:8px;display:flex;flex-direction:column;gap:6px}
-#follow{min-height:48px;max-height:180px;padding:7px 10px;font-size:13px;line-height:1.5;resize:vertical}
-.follow-acts{justify-content:flex-end;gap:6px}
+.request-fields{display:grid;gap:10px;grid-template-columns:minmax(206px,1.07fr) minmax(0,1fr)}
+.character-fields{display:flex;flex-direction:column;gap:7px;min-width:0}
+.character-fields .row{gap:5px}
+#req{min-width:0;line-height:1.5}
+#charLock{flex:1 0 auto;font-size:13px;min-height:110px;line-height:1.55;resize:vertical}
+#charLockHint{flex:1;min-width:0;font-size:11px;color:var(--faint);line-height:1.45;text-wrap:balance}
+@container request (max-width:475px){
+  #req{font-size:13px;padding-inline:8px}
+  .character-fields .btn{padding:4px 7px}
+}
+@container request (max-width:382px){
+  .request-fields{grid-template-columns:minmax(0,1fr);gap:7px}
+  #charLock{min-height:64px;height:76px}
+}
+.follow-box{margin-top:8px;display:flex;gap:8px}
+#follow{flex:1;min-width:0;min-height:60px;max-height:180px;padding:7px 10px;font-size:13px;line-height:1.5;resize:vertical}
+.follow-acts{flex-direction:column;align-items:stretch;justify-content:center;gap:6px}
+#leftMsg,#rwMsg{overflow-wrap:anywhere}
 /* 种子：输入框吃掉剩余宽度，两颗小按钮固定在右；锁定时输入框描边变主色 */
 #seed{flex:1;min-width:0}
 #seed.locked{border-color:var(--accent);box-shadow:0 0 0 2px var(--accent-soft)}
 #batch:disabled{background:var(--panel2);color:var(--muted);cursor:not-allowed}
 #btnSeedLock.on{background:var(--accent);border-color:var(--accent);color:var(--accent-ink)}
-/* 左栏出图参数：底模与 CLIP 全宽排布，尺寸按比例×基础值实时换算 */
+/* 工作台和剧情连图共用的出图控件 */
 .param-sec .sec-head{margin-bottom:8px}
+#paramSampling,#paramSeed{margin-top:8px}
 .param-sec label.fld{margin-bottom:0;display:flex;flex-direction:column;gap:3px}
 .param-sec select,.param-sec input[type=number]{padding:6px 8px;font-size:12px}
 .param-stack{display:flex;flex-direction:column;gap:7px}
@@ -222,8 +257,7 @@ label.fld{display:block;font-size:11.5px;color:var(--muted);margin-bottom:5px}
 .btn-link{background:none;border:0;color:var(--accent);font-size:12px;padding:2px 4px;white-space:nowrap;flex:0 0 auto}
 .btn-link:hover{text-decoration:underline}
 
-/* MOSS 正文那排按钮（底稿/润色/中·EN/负向/复制）有 5 个，标题和统计要让位，
-   否则按钮被压成每行一个字 —— 标题截断，按钮不换行 */
+/* 正文工具栏 */
 #secMoss .sec-head{gap:6px}
 #secMoss .sec-head b{flex:0 0 auto}
 #secMoss .sec-head .hint{flex:0 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
@@ -321,7 +355,7 @@ label.fld{display:block;font-size:11.5px;color:var(--muted);margin-bottom:5px}
 .tag-flag.hand{background:var(--accent)}
 
 /* ---------- 出图区 ---------- */
-/* 中栏：出图 / 本次历史 各占一半（比例存在 cfg.midSplit，可上下拖动） */
+/* 预览与下方的历史、出图参数共用可拖动的分隔条 */
 .stage{flex:1 1 0;min-height:0;border:1px solid var(--line);border-radius:var(--r);background:var(--panel);
   display:flex;flex-direction:column;overflow:hidden}
 .mid-split{flex:0 0 var(--gutter);display:flex;align-items:center;justify-content:center;cursor:row-resize;
@@ -333,7 +367,23 @@ label.fld{display:block;font-size:11.5px;color:var(--muted);margin-bottom:5px}
 .hist-box .hist-head{padding:8px 12px;margin:0;border-bottom:1px solid var(--line);flex:0 0 auto;flex-wrap:wrap;row-gap:6px}
 .stage-bar{display:flex;align-items:center;gap:8px;padding:10px 14px;border-bottom:1px solid var(--line);font-size:12px;color:var(--muted)}
 .stage-bar .progress{margin:0;min-width:12px}
-#stageInfo{overflow-wrap:anywhere}
+#stageInfo{display:flex;flex-wrap:wrap;align-items:center;gap:4px 12px;min-width:0;overflow-wrap:anywhere;font-variant-numeric:tabular-nums}
+#stageInfo .stage-total,#stageInfo .stage-passes>span{white-space:nowrap}
+#stageInfo .stage-total strong{color:var(--txt);font-weight:600}
+#stageInfo .stage-passes{display:contents}
+#stageInfo .stage-passes>span{padding-left:12px;border-left:1px solid var(--line2)}
+#stageInfo .running{font-weight:600;color:var(--accent)}
+#stageInfo .stage-task{min-width:0;color:var(--txt)}
+#stageInfo .stage-task:empty{display:none}
+@media (min-width:641px){
+  .main .stage-bar:has(.stage-total){flex-wrap:nowrap}
+  #stageInfo:has(.stage-total){flex:none;max-width:calc(100% - 250px)}
+}
+@media (max-width:640px){
+  #stageInfo:has(.stage-total){flex:1 1 calc(100% - 65px);column-gap:7px}
+  #stageInfo .stage-passes>span{padding-left:7px}
+  #stageInfo .stage-task{flex-basis:100%}
+}
 .stage-body{flex:1;min-height:0;overflow:auto;padding:5px 12px;
   background:radial-gradient(circle,color-mix(in srgb,var(--line2) 55%,transparent) .8px,transparent 1px) center/18px 18px,var(--field)}
 .stage-body:has(#stagePh:not(.hidden)){padding:0}
@@ -351,6 +401,13 @@ label.fld{display:block;font-size:11.5px;color:var(--muted);margin-bottom:5px}
 .imgs figure:only-child .lbl{min-width:0;overflow:hidden;text-overflow:ellipsis}
 .imgs figure:only-child:has(.shot-wait){min-width:190px}
 .imgs figure:hover,.hist figure:hover{box-shadow:0 0 0 2px var(--accent-soft)}
+.sample-stage{position:absolute;top:7px;left:7px;display:inline-flex;align-items:center;justify-content:center;
+  padding:3px 9px;border:1px solid #ffffff75;border-radius:6px;box-shadow:0 1px 4px #08132c45;
+  color:white;background:#2457bd;font-size:12px;line-height:1.35;font-weight:700;white-space:nowrap;pointer-events:none}
+.sample-stage[data-pass="2"]{background:#b54009}
+.sample-stage[data-pass="direct"]{background:#4b596e}
+.hist .sample-stage{top:5px;left:5px;padding:2px 7px}
+.lightbox .sample-stage{position:fixed;top:18px;left:18px;z-index:2;font-size:15px;padding:5px 13px}
 
 /* 以人物眼睛为裁切锚点，拖动分隔条时保留面部 */
 #stagePh{height:100%;background:var(--mist) var(--lake) 66% 38% / cover}
@@ -436,6 +493,16 @@ label.fld{display:block;font-size:11.5px;color:var(--muted);margin-bottom:5px}
 .set-row .lab b{display:block;font-size:12.5px}
 .set-row .lab small{color:var(--faint);font-size:11px;line-height:1.4;display:block;margin-top:2px}
 .set-row .ctl{flex:1;min-width:0;display:flex;flex-direction:column;gap:7px}
+.pass2-on [data-first-label]::before{content:'一采 '}
+.pass2-quick{margin-top:10px;padding-top:9px;border-top:1px solid var(--line)}
+.pass2-quick>.row,.pass2-bar{align-items:center;justify-content:space-between;flex-wrap:wrap}
+#pass2QuickFields,#cfxPass2Fields{display:grid;gap:8px;grid-template-columns:minmax(0,1fr)}
+#pass2QuickFields{margin-top:6px}
+#cfxPass2Fields{background:var(--panel);border:1px solid var(--line);border-radius:9px;padding:11px}
+#cfxPass2Fields .fld,#pass2QuickFields .fld,#mossSlgRow .fld{min-width:0;margin:0}
+:is(#cfxPass2Fields,#mossSlgRow) .fld>:is(input,select){display:block;width:100%;min-width:0;margin-top:4px}
+#pass2Moss{display:grid;gap:8px;border-top:1px solid var(--line);padding-top:8px}
+@media(max-width:620px){:is(#cfxPass2Row,#mossSlgRow){flex-direction:column;gap:6px}:is(#cfxPass2Row,#mossSlgRow) .ctl{width:100%}}
 /* 服务账号 JSON：整份粘进来，等宽小字、别让一行挤成横滚 */
 #setAiSaJson{min-height:96px;font-family:var(--mono);font-size:11.5px;line-height:1.55;resize:vertical}
 .switch{display:inline-flex;align-items:center;gap:7px;font-size:12px;color:var(--muted);cursor:pointer}
@@ -510,22 +577,21 @@ label.fld{display:block;font-size:11.5px;color:var(--muted);margin-bottom:5px}
 /* 文字型小按钮（cc-btn 的文字变体，别处还在用） */
 .cc-btn.cc-txt{width:auto;min-width:40px;padding:0 9px;font-size:11.5px;font-family:inherit;display:inline-flex;align-items:center;justify-content:center}
 .cc-btn.cc-txt.on{color:var(--accent-ink);background:var(--accent);border-color:transparent;opacity:1}
-/* 右栏 MOSS 正文预览：不可编辑，点一下开抽屉编辑器；在 #secMoss 内自适应撑满剩余高度 */
-.moss-view{flex:1 1 0;min-height:120px;overflow:auto;white-space:pre-wrap;word-break:break-word;
+/* 预览保留独立滚动，长正文不挤走负面标签 */
+.moss-view{contain:size;min-height:clamp(104px,13vh,150px);overflow:auto;white-space:pre-wrap;word-break:break-word;
   line-height:1.75;font-size:12.5px;padding:9px 11px;border:1px solid var(--line);border-radius:9px;
   background:var(--panel);cursor:text;color:var(--txt)}
 .moss-view.empty{color:var(--muted);font-size:12.5px;cursor:pointer;text-align:left}
 #mossView:not(.empty){font-size:13.5px}
 #btnLayout,#btnFollowBoth{background:var(--accent-soft);color:var(--accent);border-radius:7px;border-color:transparent}
 #btnLayout{padding:4px 8px}
-.moss-meta{display:flex;flex-direction:column;gap:2px;flex:0 0 auto;font-size:11px;line-height:1.5;color:var(--faint)}
+.moss-meta{display:flex;flex-direction:column;gap:2px;overflow-wrap:anywhere;font-size:11px;line-height:1.5;color:var(--faint)}
 .moss-meta #mossStat{color:var(--muted)}
 .ai-note{flex:0 0 auto;padding:6px 9px;font-size:11.5px;line-height:1.5;max-height:76px;overflow:auto;
   white-space:pre-wrap;word-break:break-word}
-.final .ai-note{margin-top:7px}
 #secNeg{display:flex;flex-direction:column;gap:8px;flex:0 0 auto}
 #secNeg .sec-head{margin-bottom:0;gap:6px}
-.neg-text{min-height:108px;height:124px;max-height:240px;padding:8px 10px;border-radius:9px;
+.neg-text{min-height:64px;height:clamp(76px,9.5vh,118px);max-height:240px;padding:8px 10px;border-radius:9px;
   font-size:12.5px;line-height:1.65;resize:vertical}
 #drawerMoss textarea{min-height:54vh;font-size:13px;line-height:1.75}
 .cc-sw{position:relative;width:34px;height:19px;flex:none;display:inline-block}
@@ -636,6 +702,158 @@ label.fld{display:block;font-size:11.5px;color:var(--muted);margin-bottom:5px}
 #btnGenPrompt[data-abort],#btnRevGo[data-abort],#btnRewrite[data-abort],#btnRevRewrite[data-abort]{white-space:normal;font-size:11.5px;line-height:1.45;padding:4px 8px}
 #btnGenPrompt[data-abort] .ai-wait,#btnRevGo[data-abort] .ai-wait,#btnRewrite[data-abort] .ai-wait,#btnRevRewrite[data-abort] .ai-wait{min-width:0}
 @keyframes sp{to{transform:rotate(360deg)}}
+
+/* 出图参数和剧情连图共用表单。仅工作台按画幅、采样、CLIP 和角色 LoRA 分组。 */
+.col.right{container:params / size}
+.hist-box{container:history / inline-size}
+.sample-head,.model-field .pass-name{display:none}
+#workParams{--control-h:34px;--slot:clamp(8px,1.55cqw,13px);
+  flex:1;min-height:0;overflow:auto;padding:var(--inset);scroll-padding:10px;border-radius:var(--r) var(--r) 0 0}
+#workParams :is(.fld,.grid3,.seed-field,.size-box){min-width:0}
+#workParams select{min-width:0;text-overflow:ellipsis}
+#workParams :where(select,input[type=number]:not(#charLoraW),#charLoraPick,#btnSeedLock,#btnSeedDice){height:var(--control-h);padding-block:4px}
+#workParams .seed-field label::before{content:none}
+#workParams .grid3{grid-template-columns:repeat(3,minmax(0,1fr))}
+#workParams #paramTitle{gap:7px}
+#workParams #btnModels{color:var(--muted);border-color:transparent;background:none;padding:4px}
+#workParams #btnModels:hover{color:var(--accent);background:var(--accent-soft)}
+#workParams .size-box{margin:0;border:0;padding:0}
+#workParams .size-live{color:var(--accent);font-size:13px}
+#workParams .size-pres{gap:2px;align-items:stretch;background:var(--panel2);border-radius:9px;padding:3px;height:var(--control-h)}
+#workParams .size-pres .btn{display:inline-flex;align-items:center;justify-content:center;gap:5px;
+  color:var(--muted);min-width:34px;padding:0 6px;border:0;background:none;font-variant-numeric:tabular-nums}
+#workParams .size-pres .btn:hover{color:var(--accent);background:var(--panel)}
+#workParams .size-pres .on{background:var(--panel);color:var(--accent);box-shadow:0 1px 4px #23396920}
+#workParams .switch{gap:7px;cursor:pointer;font-weight:600;color:var(--txt)}
+#workParams #pass2On{appearance:none;width:30px;height:17px;padding:2px;margin:0;border-radius:12px;
+  background:var(--line2);border:0;cursor:pointer;transition:background-color .15s}
+#workParams #pass2On::before{content:"";display:block;border-radius:50%;width:13px;height:13px;
+  background:var(--panel);box-shadow:0 1px 3px #12274d2b;transition:transform .15s}
+#workParams #pass2On:checked{background:var(--accent)}
+#workParams #pass2On:checked::before{transform:translateX(13px)}
+#workParams #pass2On:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+#workParams #pass2Edit{font-size:12px;border:0;border-radius:6px;color:var(--accent);padding:4px 7px;background:var(--accent-soft)}
+#workParams .char-lora-wbox{height:var(--control-h);border-radius:8px;background:var(--field)}
+#workParams .char-lora-wbox button{height:100%;padding-inline:9px;font-size:14px}
+#workParams #charLoraW{width:44px;padding:0}
+#workParams .char-lora-op{height:var(--control-h);width:var(--control-h);font-size:15px!important}
+#workParams #charLoraPick{font-family:inherit;text-overflow:ellipsis}
+#workParams #charLoraPick.set:not(:focus){border-color:var(--line)}
+#workParams #seed.locked:not(:focus){border-color:var(--line);box-shadow:none}
+#workParams :is(#btnSeedLock,#btnSeedDice){display:inline-flex;align-items:center;justify-content:center;
+  width:var(--control-h);padding:0;font-size:0;line-height:0;color:var(--muted)}
+#workParams #btnSeedLock.on{color:var(--accent);background:var(--accent-soft);border-color:transparent}
+#workParams :is(#btnSeedLock,#btnSeedDice)::before{content:"";width:16px;height:16px;background:currentColor;
+  mask:var(--glyph) center/contain no-repeat}
+#btnSeedLock{--glyph:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.8' stroke-linecap='round'%3E%3Crect x='4' y='10' width='16' height='11' rx='2'/%3E%3Cpath d='M7 10V7a5 5 0 0 1 10-1M12 14v3'/%3E%3C/svg%3E")}
+#btnSeedLock.on{--glyph:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.8' stroke-linecap='round'%3E%3Crect x='4' y='10' width='16' height='11' rx='2'/%3E%3Cpath d='M7 10V7a5 5 0 0 1 10 0v3M12 14v3'/%3E%3C/svg%3E")}
+#btnSeedDice{--glyph:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.8' stroke-linecap='round'%3E%3Crect x='3' y='3' width='18' height='18' rx='4'/%3E%3Cpath stroke-width='3' d='M8 8h0m8 0h0m-4 4h0m-4 4h0m8 0h0'/%3E%3C/svg%3E")}
+/* 预览拖大时，LoRA 候选仍可向上展开到参数面板之外。 */
+#workParams #charLoraPop{top:auto;bottom:calc(100% + 4px);margin:0;max-height:160px}
+@supports (position-anchor:--lora-input){
+  #charLoraPick{anchor-name:--lora-input}
+  #workParams #charLoraPop{position:fixed;position-anchor:--lora-input;left:anchor(left);right:auto;
+    bottom:calc(anchor(top) + 4px);width:anchor-size(width);max-height:min(240px,32dvh);
+    position-try-fallbacks:flip-block;position-visibility:anchors-visible}
+}
+#btnModels{display:inline-grid;place-items:center;padding:5px 6px;color:var(--accent)}
+#btnModels .ico{width:15px;height:15px}
+@container params (width < 510px){
+  #workParams{display:grid;grid-template-columns:minmax(0,1fr);align-content:start;gap:9px}
+  #workParams :is(#paramModels,#paramSeed,#pass2Quick){display:contents}
+  #workParams #paramTitle{grid-area:1/1;justify-self:start;align-self:center;gap:4px;margin:0}
+  #workParams :is(#paramTitle,#pass2Quick) .sp{display:none}
+  #workParams #pass2Quick>.row{grid-area:1/1;justify-self:end;gap:7px}
+  #workParams .size-box{grid-row:2}
+  #workParams .seed-field{grid-row:3}
+  #workParams #paramModels .model-field{grid-row:4}
+  #workParams #paramSampling{grid-row:5;margin:0}
+  #workParams #pass2QuickFields{grid-row:6;margin:0}
+  #workParams .clip-field{grid-row:7}
+  #workParams #charLoraBox{grid-row:8;margin:0;padding:0;border:0}
+  #workParams :is(#paramModels>.fld,#pass2QuickFields){border-top:1px solid var(--line);padding-top:8px}
+}
+@container params (min-width:510px){
+  #workParams{--label:clamp(62px,9cqw,74px);--num:clamp(56px,9.65cqw,80px);
+    display:grid;grid-template-columns:var(--label) minmax(0,1fr) repeat(3,var(--num));
+    padding-block:0 var(--slot);gap:var(--slot);align-items:center;align-content:space-evenly}
+  #workParams :is(#paramModels,#paramSeed,#paramSampling,#pass2Quick,#pass2QuickFields,.char-lora-bar,.size-bar,.size-box .grid2,.seed-field .row){display:contents}
+  #workParams #paramTitle{grid-area:1/1/2/-1;align-self:stretch;margin:0 calc(-1 * var(--inset));padding:9px var(--inset);border-bottom:1px solid var(--line)}
+  #workParams :is(#paramTitle,#pass2Quick,.char-lora-bar) .sp{display:none}
+  #workParams #pass2Quick>.row{grid-area:1/2/2/-1;justify-self:end;gap:14px}
+  #workParams :is(.size-box,.seed-field,.model-field,.clip-field,#charLoraBox){display:grid;align-items:center;gap:var(--slot)}
+  #workParams .size-box{grid-area:2/1/3/-1;grid-auto-flow:column;grid-template-columns:var(--label) auto repeat(2,minmax(0,1fr))}
+  #workParams .size-live{order:1}
+  #workParams :is(.size-lab,.clip-field>span,.model-field>span,#batchField){color:var(--txt);font-weight:550;font-size:12px;white-space:nowrap}
+  #workParams .size-box .fld{flex-direction:row;align-items:center;gap:1px;padding-left:7px;
+    background:var(--field);border:1px solid var(--line);border-radius:8px;white-space:nowrap}
+  #workParams .size-box .fld:focus-within{border-color:var(--accent);box-shadow:0 0 0 3px var(--accent-soft);background:var(--panel)}
+  #workParams .size-box input[type=number]{height:calc(var(--control-h) - 2px);min-width:0;padding:0 2px;
+    text-align:center;color:var(--txt);background:none;border:0;box-shadow:none}
+  #workParams input[type=number]:not(#seed)::-webkit-inner-spin-button{appearance:none}
+  #workParams .seed-field{grid-area:3/1/4/-3;grid-template-columns:var(--label) minmax(0,1fr) auto auto auto}
+  #workParams #seedHint{grid-column:3;grid-row:1;white-space:nowrap}
+  #workParams #batchField{grid-area:3/-3/4/-1;display:grid;grid-template-columns:subgrid;align-items:center;gap:var(--slot);text-align:right}
+  #workParams .model-field{grid-template-columns:subgrid}
+  #workParams #paramModels .model-field{grid-area:5/1/6/3}
+  #workParams #paramSampling>.fld:first-child{grid-area:5/3}
+  #workParams #paramSampling>.fld:nth-child(2){grid-area:5/4}
+  #workParams #pass2QuickFields .model-field{grid-area:6/1/7/3}
+  #workParams #pass2QuickFields .grid3{grid-area:6/3/7/-1;gap:var(--slot)}
+  #workParams #paramModels .clip-field{grid-column:1/-1;grid-template-columns:subgrid;padding-top:var(--slot);border-top:1px solid var(--line)}
+  #workParams #clip{grid-column:2/-1}
+  #workParams #charLoraBox{grid-column:1/-1;grid-template-columns:var(--label) minmax(0,1fr) auto auto auto;margin:0;padding:0;border:0}
+  #workParams #charLoraCombo{grid-column:2;grid-row:1}
+  #workParams #charLoraBox .size-lab{grid-column:1;grid-row:1}
+  #workParams :is(#paramSampling,#pass2QuickFields) input{text-align:center;color:var(--txt)}
+  /* 两次采样共用表头。只开单采时留出更多宽度显示模型文件名。 */
+  #workParams .sample-head{grid-area:4/1/5/-1;display:grid;grid-template-columns:subgrid;
+    border-top:1px solid var(--line);padding-top:var(--slot);color:var(--muted);font-size:12px;text-align:center}
+  #workParams .sample-head span:first-child{grid-column:2;text-align:left;padding-left:3px}
+  .pass2-on #workParams .model-field .pass-name{display:flex;align-items:center;gap:7px}
+  .pass2-on #workParams .pass-name::before{content:"";width:3px;height:14px;border-radius:3px;background:var(--accent)}
+  .pass2-on #workParams #pass2QuickFields .pass-name::before{background:#8a77d5}
+  #workParams :is(.model-label,#paramSampling .fld>span,#pass2QuickFields .grid3 span){
+    position:absolute;clip-path:inset(50%);width:1px;height:1px;overflow:hidden}
+  .pass2-on #workParams::after{content:"";grid-area:5/5;width:13px;height:1px;justify-self:center;background:var(--line2)}
+  body:not(.pass2-on) #workParams .sample-head span:last-child{display:none}
+  body:not(.pass2-on) #workParams :is(.sample-head span:first-child,#paramModels .model-field){grid-column:1/4}
+  body:not(.pass2-on) #workParams #ckpt{grid-column:1/-1}
+  body:not(.pass2-on) #workParams #paramSampling>.fld:first-child{grid-column:4}
+  body:not(.pass2-on) #workParams #paramSampling>.fld:nth-child(2){grid-column:5}
+}
+@container params (min-width:620px){
+  #workParams .size-pres .btn{padding-inline:9px;font-size:12px}
+  #workParams .size-pres .btn::before{content:"";width:9px;height:9px;border:1px solid currentColor;border-radius:2px}
+  #workParams .size-pres [data-sp="9:16"]::before{width:6px;height:11px}
+  #workParams .size-pres [data-sp="16:9"]::before{width:11px;height:6px}
+  #workParams .size-box .fld{padding-left:10px;font-size:12px}
+}
+@container params (min-width:510px) and (min-height:455px){
+  #workParams{--control-h:36px}
+  #workParams :is(select,input[type=number]:not(#charLoraW),#charLoraPick){font-size:13px}
+}
+@container params (min-width:510px) and (max-height:435px){
+  #workParams{--control-h:clamp(26px,8cqh,32px);--slot:7px;row-gap:clamp(4px,calc(3cqh - 6px),7px);padding-bottom:5px}
+  #workParams #paramTitle{padding-block:5px}
+}
+@container params (min-width:510px) and (max-height:355px){
+  #workParams{--slot:6px;row-gap:4px;padding-bottom:4px}
+  #workParams #paramTitle{padding-block:3px}
+  #workParams #pass2Edit{padding-block:3px}
+  #workParams .size-pres{padding-block:2px}
+}
+@container history (max-width:510px){
+  .hist-box .hist-head{gap:5px;padding:9px 10px}
+  .hist-switch button{padding:4px 7px}
+  .hist-filebar{flex-wrap:wrap}
+}
+@container history (max-width:420px){
+  .hist-box .hist-head .sz{margin-left:auto}
+  .hist-box .hist-head .hist-switch{order:1;margin-right:auto}
+  .hist-box .hist-head>.btn-link{order:2}
+  .hist-box .hist-head::after{content:"";flex-basis:100%;height:0}
+}
 @media (max-width:1500px){
   .topbar{gap:10px;padding:8px 12px}
   .topbar .tabs button{padding:8px 7px;gap:4px}
@@ -647,12 +865,15 @@ label.fld{display:block;font-size:11.5px;color:var(--muted);margin-bottom:5px}
   .main .sec{padding:10px}
 }
 @media (max-width:1280px){
-  .main{grid-template-columns:298px minmax(0,1fr) 288px}
   .topbar .tabs button{font-size:12.5px;padding:8px 6px}
   .stage-bar,.hist-box .hist-head{gap:5px;padding:8px}
 }
 @media (min-width:1181px) and (max-width:1230px){
   .topbar .tabs button{gap:2px;padding:7px 4px}
+}
+@media (max-width:1220px){
+  .main{grid-template-columns:clamp(414px,38vw,454px) minmax(0,1fr)}
+  .output-row{grid-template-columns:minmax(0,1fr) minmax(300px,45%)}
 }
 @media (max-width:1180px){
   .topbar{flex-wrap:wrap;row-gap:6px}
@@ -662,25 +883,47 @@ label.fld{display:block;font-size:11.5px;color:var(--muted);margin-bottom:5px}
   .stage-bar .progress{max-width:12%}
 }
 @media (min-width:981px) and (max-height:990px){
-  #req{height:170px;line-height:1.5}
-  #charLock{height:80px;min-height:60px}
+  .main{--inset:10px}
   .work-fields .sec{padding:10px}
+}
+@media (min-width:981px) and (max-height:830px){
+  .main{--inset:9px}
+  .main .work-actions{padding:8px var(--inset)}
+  .main .work-actions .wide{min-height:38px;padding-block:7px}
+  .main #secMoss{gap:5px}
+  .main #secMoss,.main #secNeg{padding-block:7px}
+  .main #secNeg{gap:5px}
+  .main .moss-view{min-height:80px;line-height:1.55}
+  .main .neg-text{height:64px;padding-block:5px}
+  .main .ai-note{padding-block:4px}
+}
+@media (min-width:981px) and (max-height:745px){
+  .main{--gutter:8px}
+  .request-panel .sec-head{margin-bottom:5px}
+  .main #secMoss{gap:4px}
+  .main .moss-view{min-height:70px;padding-block:5px}
+  .main .neg-text{min-height:54px;height:54px}
 }
 @media (max-width:980px){
   .main{overflow:auto;display:flex;flex-direction:column}
   .col.left,.col.right{flex:none}
-  .col.mid{flex:0 0 clamp(600px,85dvh,950px)}
-  .work-fields,.col.right{overflow:visible}
-  .work-fields{flex:auto;display:grid;grid-template-columns:repeat(2,minmax(0,1fr))}
-  .work-actions{display:grid;grid-template-columns:1fr 1fr;column-gap:12px}
-  .work-actions .ai-usage{grid-column:1/-1}
-  #secMoss .moss-view{max-height:360px;flex:auto}
+  .col.mid{flex:0 0 calc(clamp(600px,85dvh,950px) + 420px)}
+  .output-row{display:contents}
+  .hist-box{flex:inherit}
+  .col.right{margin-top:var(--gutter);container-type:inline-size}
+  #workParams{flex:auto;overflow:visible}
+  .work-fields{flex:auto;overflow:visible;display:grid;grid-template-columns:repeat(2,minmax(0,1fr))}
   .topbar .tabs .ico{display:none}
   .topbar::after{height:48px}
 }
+@media (max-width:700px){
+  .work-fields{display:flex}
+  #mossView{min-height:200px}
+}
+@media (max-width:532px){
+  .col.mid{flex-basis:calc(clamp(560px,82dvh,800px) + 740px)}
+}
 @media (max-width:640px){
-  .work-fields,.work-actions{display:block}
-  #workParams{margin-top:var(--gutter)}
   .brand small,.topbar .top-entry .ico{display:none}
   .brand b{font-size:14px;letter-spacing:0}
   .logo{width:30px;height:30px}
@@ -696,7 +939,9 @@ label.fld{display:block;font-size:11.5px;color:var(--muted);margin-bottom:5px}
 /* ---------- ComfyUI 状态气泡 ---------- */
 .status{cursor:pointer;background:var(--panel);font:inherit;font-size:12px}
 .status:hover{border-color:var(--line2);color:var(--txt)}
-.wrap-comfy{position:relative;display:inline-block}
+.wrap-comfy{position:relative;display:inline-flex;align-items:center;gap:5px}
+#btnStartComfy{align-self:stretch;padding:0 11px;border-radius:20px;font-size:12px;color:var(--accent);background:var(--accent-soft)}
+#btnStartComfy:hover:not(:disabled){border-color:var(--accent)}
 .comfy-pop{position:absolute;right:0;top:calc(100% + 8px);width:372px;z-index:90;background:var(--panel);
   border:1px solid var(--line);border-radius:12px;box-shadow:0 18px 44px rgba(14,20,40,.22);display:none}
 .comfy-pop.on{display:block}
@@ -750,14 +995,14 @@ label.fld{display:block;font-size:11.5px;color:var(--muted);margin-bottom:5px}
 
 .imgs figcaption .lbl{flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--muted)}
 
-/* ---------- MOSS 自然语言流派：右栏正文块 ---------- */
-/* 一段散文要塞得下，别用等宽小字挤成一团；整块跟着右栏拉高 */
-#secMoss{display:flex;flex-direction:column;gap:8px;flex:1 1 0;min-height:260px}
+/* ---------- MOSS 正文 ---------- */
+#secMoss{display:grid;grid-template-columns:minmax(0,1fr) auto;grid-template-rows:auto 1fr auto;gap:8px;flex:1 0 auto}
+#secMoss>*{grid-column:1/-1}
+#secMoss .moss-meta{grid-area:3/1;align-self:center}
+#secMoss .rw-bar{grid-area:3/2;justify-content:flex-end;max-width:154px}
 #secMoss .sec-head{margin-bottom:0}
-#secMoss textarea{flex:1;min-height:180px;resize:vertical;font-size:12.5px;line-height:1.8}
-/* 右栏提示词框下方的重写操作条（MOSS 与标签流共用，由 placeLive() 随宿主切换） */
+/* MOSS 与标签流共用，由 placeLive() 随宿主切换 */
 .rw-bar{display:flex;align-items:center;gap:6px;flex-wrap:wrap;flex:0 0 auto}
-.final .rw-bar{margin-top:7px;padding-top:7px;border-top:1px solid var(--line)}
 #rwMsg{flex:0 0 auto}
 /* 流式实时正文：占「正文块下面那块空位」，字号底色跟正文一致，只读；滚到底就跟着走。
    MOSS 下是 #secMoss 的最后一节，tag 流派下由 placeLive() 挪到出图串下面，所以这里不绑父级 */
@@ -768,6 +1013,7 @@ label.fld{display:block;font-size:11.5px;color:var(--muted);margin-bottom:5px}
 .live-body{flex:1;min-height:58px;overflow:auto;white-space:pre-wrap;word-break:break-word;
   line-height:1.75;font-size:12.5px;padding:9px 11px;border:1px solid var(--line);
   border-radius:9px;background:var(--panel2);color:var(--txt)}
+#secMoss .live-body{flex:auto;max-height:150px}
 .final .live{flex:none;margin-top:7px}
 .final .live-body{min-height:48px;max-height:150px}
 

@@ -78,7 +78,7 @@ generate 和 draw 的 repeat 支持 1–20 轮，每轮一个工作流，不再�
     python tools/agent.py --inspect "原图.png"
     python tools/agent.py --reverse "参考图.jpg" "保留构图，改成清晨" --temporary --draw
 
---presets 给出生图预设摘要、AI 接口名与模型、引擎名和上下文名。上下文沿用当前页面。
+--presets 给出当前生图预设名 current、生图预设摘要 drawing、AI 接口名与模型、引擎名和上下文名。
 --resources 对应 models、loras、clips、clip_types、vaes、samplers、schedulers。
 --search 对应 moss、tags、characters，必须有 --query。--comfy 只读 ComfyUI 任务号。
 --history 查本页最近的出图记录，刷新后清空。--requests 查本地需求历史，excerpt 是最多 600
@@ -90,6 +90,20 @@ generate 和 draw 的 repeat 支持 1–20 轮，每轮一个工作流，不再�
 指定 --ai-preset 和 --engine-preset 可以临时改用其他已配置接口和引擎。文件最大 8 MiB。
 HTTP 请用 image 字段提交 data:image/png;base64,…，反推还支持 jpeg、webp。任务查询不会回显图片数据。
 单个 /jobs 或 /batch 请求体最多 12 MiB，包含 Base64 编码后的图片和其他字段。
+
+管理生图预设（直接保存到页面所在浏览器，不调用模型）
+
+    python tools/agent.py --create-preset "试色"
+    python tools/agent.py --create-preset "试色副本" --preset "试色" --steps 12 --cfg 1.5
+    python tools/agent.py --rename-preset "试色" "暖调" --rename-preset "试色副本" "柔光"
+    python tools/agent.py --select-preset "暖调"
+    python tools/agent.py --delete-preset "柔光"
+
+新建默认复制当前面板，--preset 指定复制来源。新预设追加在末尾，当前选中项不变。
+可覆盖的字段见 --capabilities 的 preset_options。改名可一次传 1–256 对，按原名同时匹配，
+支持互换，保留原顺序和选中项。名称不存在或改后重名时整批不写。删除按完整名称执行，
+删除当前项会切到前一套，删除首项时切到后一套。最后一套不可删除。写入成功后返回
+results[0].current 和有序的 results[0].names。单次批量改名请用一个 preset_rename 任务。
 
 四、临时参数和实际结果
 
@@ -162,6 +176,10 @@ images 中每张图有 url、path、prompt_id、seed、width、height、elapsed_
 POST /jobs 示例，每次选择一行。省略 mode 按 generate 执行。
     {"mode":"state"}
     {"mode":"presets"}
+    {"mode":"preset_create","name":"试色","options":{"preset":"暖调","steps":12}}
+    {"mode":"preset_rename","renames":[["试色","柔光"],["暖调","暖金"]]}
+    {"mode":"preset_select","name":"暖金"}
+    {"mode":"preset_delete","name":"柔光"}
     {"mode":"resources","kind":"loras","query":"landscape","limit":10}
     {"mode":"search","kind":"tags","query":"sailboat"}
     {"mode":"comfy"}
@@ -209,6 +227,10 @@ done 表示成功，failed 时查看 error，cancelled 表示已取消。失败�
     workflow_replay              当前预设按原图复刻，换用可编辑的预设。
     custom_workflow_override     自定义工作流不支持指定的临时覆盖。
     preset_not_found             核对 --presets 中的生图预设名称。
+    preset_name_conflict         预设名称重复。
+    preset_changed               此页面与已保存的预设不一致。
+    preset_save_failed           预设未能写入浏览器存储，已撤回本次更改。
+    last_preset                  至少保留一套生图预设。
     ai_not_configured            核对当前或指定的模型接口是否配置了凭据。
     png_prompt_missing           PNG 中缺少可读取的 ComfyUI prompt 信息。
     save_disabled                指定文件名或子目录前，请先开启工作台自动保存并设置保存位置。

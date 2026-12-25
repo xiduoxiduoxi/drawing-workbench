@@ -1,0 +1,257 @@
+/* Keep the lake, preview crop, empty-history ripples and parameter container queries in app.css. */
+:root[data-theme="light"] { --faint: #586d8b; }
+:root[data-theme="dark"] {
+  --muted: #b9cbe5;
+  --faint: #a5bad9;
+  --field: #111f35;
+  --surface-elevated: color-mix(in srgb, var(--panel) 96%, var(--sky));
+  --surface-subtle: color-mix(in srgb, var(--panel2) 90%, var(--mist));
+  --border-subtle: color-mix(in srgb, var(--line) 68%, var(--line2));
+  --border-strong: color-mix(in srgb, var(--line2) 64%, var(--sky));
+}
+:where(.main, #mainComic, .drawer, #layoutDialog) {
+  --control-border: color-mix(in srgb, var(--border-subtle) 68%, var(--border-strong));
+  scrollbar-color: var(--border-strong) transparent;
+  scrollbar-width: thin;
+}
+:where(.main, #mainComic, .drawer, #layoutDialog) ::-webkit-scrollbar-thumb {
+  background-color: var(--border-strong);
+  border-radius: var(--radius-pill);
+}
+:where(.main, #mainComic, .drawer, #layoutDialog) ::-webkit-scrollbar-thumb:hover {
+  background-color: var(--muted);
+}
+
+.main :is(.request-panel, .prompt-panel, .work-actions.sec, .stage, .hist-box, .col.right),
+#mainComic :is(.cm-paper, .cm-left > .sec) {
+  min-width: 0;
+  background: var(--surface-elevated);
+  border-color: var(--border-subtle);
+  border-radius: var(--r);
+  box-shadow: var(--shadow-sm);
+}
+.main :is(.stage-bar, .hist-head, .hist-filebar), .col.right .work-actions,
+#mainComic :is(.cm-steps, .cm-bar) {
+  border-color: var(--border-subtle);
+  background: var(--surface-elevated);
+}
+.col.right .work-actions { border-radius: 0 0 var(--r) var(--r); }
+.output-row, .output-row > .col.right, #workParams, #workParams .param-stack,
+#workParams .model-field, #workParams .clip-field, #workParams select {
+  min-width: 0;
+  max-width: 100%;
+}
+#workParams select, #cfxPresetQuick {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.main .prompt-panel > :is(#secPos, #secText, #secNeg)::before { border-color: var(--border-subtle); }
+.main :is(.stage-bar, .sec-head, .final-head, .final-foot) { flex-wrap: wrap; }
+.main :is(.sec-head, .stage-bar, .hist-head) > b { font-weight: 600; }
+.main :is(.hist-head, .stage-bar, .final-foot, .moss-meta) { font-variant-numeric: tabular-nums; }
+.main .final-body:not(.edit), .main .msg.info { background: var(--surface-subtle); }
+.main .hist figure:not(.cur, :hover), .main .imgs figure:not(:hover) { border-color: var(--border-subtle); }
+.main .hist figure, .main .imgs figure { border-radius: var(--r-sm); }
+@container history (max-width: 510px) {
+  .hist-box .hist-head { gap: 3px; padding: 7px 8px; }
+  .hist-head > span:empty { display: none; }
+  .hist-box .hist-head .sz { gap: 2px; margin-left: auto; }
+  .hist-head .sz select { min-width: 48px; padding-inline: 2px; }
+  .hist-head .hist-switch button { padding-inline: 4px; }
+  .hist-head > .btn-link { padding-inline: 2px; }
+}
+@container history (390px < width <= 510px) {
+  /* Override the legacy 420px forced break until the controls need a full row. */
+  .hist-box .hist-head { flex-wrap: nowrap; }
+  .hist-box .hist-head::after { content: none; }
+  .hist-box .hist-head .hist-switch { margin-right: 0; }
+  #histN { white-space: nowrap; }
+  #histHint { text-wrap: balance; }
+}
+@container history (390px < width <= 430px) {
+  .hist-box .hist-head { column-gap: 2px; padding-inline: 6px; }
+  .hist-box .hist-head > b { font-size: 13px; }
+  .hist-head .hist-switch button, .hist-head > .btn-link { font-size: 11px; }
+}
+@container history (max-width: 390px) {
+  .hist-box .hist-head .hist-switch { flex: 1 0 auto; margin-right: 0; }
+  .hist-head .hist-switch button { flex: 1; }
+}
+@container history (max-width: 330px) {
+  .hist-filebar select { min-width: 0; max-width: 100%; }
+}
+
+/* Buttons share feedback, while busy, stop, compact weight and ratio controls retain their own sizing. */
+.btn, .btn-link, .cc-btn, .tabs button, .tabs2 button, .hist-switch button, .cm-steps button {
+  transition: background-color var(--dur-fast) var(--ease-snappy), color var(--dur-fast),
+    box-shadow var(--dur-fast), border-color var(--dur-fast), transform var(--dur-fast) var(--ease-snappy);
+}
+.btn {
+  border-color: var(--control-border, var(--border-subtle));
+  border-radius: var(--r-sm);
+  font-weight: 500;
+  background: var(--surface-elevated);
+}
+.btn.mini { font-size: 12px; border-radius: calc(var(--r-sm) - 1px); }
+.btn:where(:not(.primary, .go, .danger, .on)):hover:enabled {
+  border-color: var(--border-strong);
+  background: var(--surface-subtle);
+}
+.btn.primary {
+  background: var(--accent);
+  color: var(--accent-ink);
+  border-color: transparent;
+  box-shadow: var(--shadow-sm);
+}
+.btn.go, .work-actions .btn.go {
+  background: linear-gradient(112deg, var(--sky), var(--accent) 72%);
+  border-color: transparent;
+  color: var(--accent-ink);
+  box-shadow: var(--shadow-sm);
+}
+.btn.danger {
+  background: var(--bad);
+  color: var(--accent-ink);
+  border-color: transparent;
+  box-shadow: var(--shadow-sm);
+}
+.btn:is(.go, .primary, .danger):hover:enabled { box-shadow: var(--shadow-md); filter: brightness(1.04); }
+.btn:is(.go, .primary, .danger) .spin {
+  border-color: color-mix(in srgb, currentColor 30%, transparent);
+  border-top-color: currentColor;
+}
+.btn-link { border-radius: 6px; font-weight: 500; }
+.btn-link:hover:enabled { background: var(--accent-soft); text-decoration: none; }
+.btn:focus-visible, .btn-link:focus-visible, .drawer button:focus-visible, #layoutDialog button:focus-visible,
+:where(.drawer, .main, #mainComic) summary:focus-visible {
+  outline: 2px solid var(--sky);
+  outline-offset: -2px;
+}
+.btn:is(.go, .primary, .danger):focus-visible { outline-color: currentColor; }
+:root[data-theme="dark"] .btn:where(:not(.go, .primary, .danger, .on, .ghost)) {
+  color: var(--txt);
+  background-color: color-mix(in srgb, var(--panel2) 93%, var(--sky));
+}
+:root[data-theme="dark"] .btn:where(:not(.go, .primary, .danger, .on)):hover:enabled {
+  background-color: color-mix(in srgb, var(--panel2) 85%, var(--sky));
+}
+:root[data-theme="dark"] .work-actions .primary:not([data-abort]) { color: #b9d3ff; }
+
+:where(.main, #mainComic, .drawer, #layoutDialog) :is(textarea, select, input[type="text"], input[type="password"], input[type="number"], .moss-view) {
+  max-width: 100%;
+  border-color: var(--control-border);
+  background-color: var(--field);
+  transition: background-color var(--dur-fast) var(--ease-snappy), border-color var(--dur-fast), box-shadow var(--dur-fast);
+}
+:where(.main, #mainComic, .drawer, #layoutDialog) :is(input, select, textarea) {
+  color: var(--txt);
+  accent-color: var(--accent);
+  font-variant-numeric: tabular-nums;
+}
+:where(.main, #mainComic, .drawer, #layoutDialog) select { min-width: 0; text-overflow: ellipsis; }
+:is(.main, .drawer, .cm-main, .ly-main) :is(textarea, select, input[type="text"], input[type="number"], input[type="password"]):hover:enabled:not(:focus) {
+  border-color: var(--border-strong);
+}
+:is(.main, .drawer, .cm-main, .ly-main) :is(textarea, select, input[type="text"], input[type="number"], input[type="password"]):focus,
+.final-body.edit:focus {
+  background-color: var(--panel);
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px var(--accent-soft);
+}
+:is(.char-lora-wbox, .lora-wbox, .lora-row .wbox):focus-within {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px var(--accent-soft);
+}
+.cc-menu, .lora-pop {
+  border-color: var(--border-strong);
+  background: var(--surface-elevated);
+  box-shadow: var(--shadow-popover);
+}
+.cc-menu { width: max-content; max-width: min(80vw, 280px); max-height: 40dvh; overflow: auto; }
+
+:where(.main, .drawer, #mainComic) :is(.tabs, .tabs2, .hist-switch) {
+  gap: 2px;
+  padding: 2px;
+  max-width: 100%;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--r-sm);
+  background: var(--surface-subtle);
+}
+.drawer .tabs { flex-wrap: wrap; border-color: var(--control-border); }
+.drawer .tabs button { min-height: 26px; padding-block: 3px; }
+.hist-switch button { border-radius: 6px; }
+.hist-switch button + button { border-left: 0; }
+:where(.main, .drawer, #mainComic) :is(.tabs, .tabs2, .hist-switch) button.on {
+  background: var(--panel);
+  color: var(--accent);
+  font-weight: 600;
+  box-shadow: var(--shadow-sm);
+}
+:root[data-theme="dark"] :is(.tabs, .tabs2, .hist-switch, .drawer-nav) button.on,
+:root[data-theme="dark"] #mainComic .cm-steps [aria-current="step"] {
+  color: #d7e7ff;
+  background: var(--accent-soft);
+  box-shadow: inset 0 0 0 1px var(--border-strong);
+}
+
+#mainComic :is(.cm-left, .cm-right, .cm-writing, .cm-card, .cm-paper, .cm-card-body, .fld, .cm-f-row) { min-width: 0; }
+#mainComic .cm-steps {
+  flex-wrap: wrap;
+  padding: 10px clamp(10px, 1.4vw, 24px);
+  gap: 6px;
+  box-shadow: var(--shadow-sm);
+}
+#mainComic .cm-steps button { border-radius: var(--radius-pill); }
+#mainComic .cm-steps button:hover:not([aria-current="step"]) { background: var(--surface-subtle); color: var(--txt); }
+#mainComic .cm-steps [aria-current="step"] { background: var(--accent-soft); color: var(--accent); }
+#mainComic .cm-left { background: var(--surface-glass); border-color: var(--border-subtle); }
+#mainComic .cm-bar { gap: 8px; box-shadow: var(--shadow-sm); }
+#mainComic .cm-paper { box-shadow: var(--shadow-md); min-height: clamp(420px, 60dvh, 480px); }
+#mainComic .cm-card {
+  background: var(--surface-elevated);
+  box-shadow: var(--shadow-sm);
+  transition: border-color var(--dur-fast) var(--ease-snappy), box-shadow var(--dur-fast);
+}
+.cm-card:where(:not(.st-prompt, .st-img, .st-done, .st-err, .cm-target)) { border-color: var(--border-subtle); }
+#mainComic .cm-card.cm-target { box-shadow: 0 0 0 2px var(--accent-soft), var(--shadow-md); }
+#mainComic :is(.cm-char, .cm-prompt-det, .cm-shot) {
+  background: var(--surface-subtle);
+  border-color: var(--border-subtle);
+}
+#mainComic :is(.sec-head, .cm-ops, .size-bar, .char-lora-bar, .cm-shot-foot, .cm-prompt-det summary) { flex-wrap: wrap; }
+#mainComic :is(.cm-stat, .cm-badge, .cm-shot-foot, .cm-card-acts) { max-width: 100%; overflow-wrap: anywhere; }
+#mainComic .cm-card-acts .btn { max-width: 100%; white-space: normal; }
+#mainComic .grid3 { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+#mainComic #paramSampling { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+
+@media (min-width: 980px) and (max-width: 1080px) {
+  .topbar.wb-topbar { grid-template-columns: 1fr auto; row-gap: 8px; }
+  .wb-center { grid-area: 2 / 1 / 3 / -1; justify-content: center; gap: 12px; }
+  .wb-right { grid-area: 1 / 2; }
+}
+@media (max-width: 980px) {
+  .main .work-fields { min-width: 0; }
+  .main .col.mid { overflow: visible; }
+  .main .stage, .main .hist-box { min-height: 160px; }
+  #mainComic .cm-steps button { gap: 6px; padding: 7px 8px; }
+}
+@media (max-width: 850px) {
+  #mainComic .cm-steps { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  #mainComic .cm-bar, #mainComic .cm-left, #mainComic .cm-panels, #mainComic .cm-writing { padding: 10px; }
+  #mainComic .cm-paper { padding: 16px; }
+  #mainComic .cm-panels { flex: auto; overflow: visible; }
+}
+@media (max-width: 640px) {
+  .main .work-actions .wide { white-space: normal; }
+  #mainComic .cm-steps button { font-size: 12px; white-space: normal; }
+  #mainComic .cm-steps button::before { flex: none; }
+  #mainComic .cm-brief-head { flex-wrap: wrap; }
+}
+@media (prefers-reduced-motion: reduce) {
+  :is(.main, #mainComic) *, :is(.main, #mainComic) ::before, :is(.main, #mainComic) ::after {
+    transition: none !important;
+    animation: none !important;
+    scroll-behavior: auto !important;
+  }
+}

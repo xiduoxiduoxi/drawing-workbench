@@ -25,6 +25,13 @@ function fillReqTpl() {
   if (el && !el.value.trim()) el.value = REQ_TPL;
 }
 
+/* 只记录实际输入或载回的需求，预填示例不进存档。 */
+function saveReqDraft() {
+  ST.req = $('#req').value;
+  saveWork();
+}
+$('#req').addEventListener('input', saveReqDraft);
+
 /* 追加块标记：第一次追问写在需求末尾，之后都并进这一行——反复追问不会堆成十几行 */
 const REQ_FIX = '【修改】';
 const REQ_FIX_MAX = 8;        /* 这一行最多记几条，再多的取最近的（完整轨迹在历史里） */
@@ -56,6 +63,7 @@ function applyReqFollow(reqBefore, reqNext, follow) {
   if (!el) return false;
   if (el.value.trim() !== String(reqBefore || '').trim()) return false;
   el.value = reqNext;
+  saveReqDraft();
   reqUndo = { prev: reqBefore, cur: reqNext, why: '按追问改写' };
   return true;
 }
@@ -77,6 +85,7 @@ $('#leftMsg').addEventListener('click', e => {
     return;
   }
   $('#req').value = reqUndo.prev;
+  saveReqDraft();
   reqUndo = null;
   const n = b.closest('[data-reqnote]');
   if (n) n.remove();
@@ -130,6 +139,15 @@ function reqHisAdd(o) {
   };
   REQ_HIS.unshift(it);
   if (REQ_HIS.length > REQ_HIS_MAX) REQ_HIS.length = REQ_HIS_MAX;
+  // 历史只存前 600 字，全文还在时单独记下计数。
+  if (it.dialect === 'moss' && opt.res && /^已写 \d+ 字正文$/.test(it.out)) {
+    promptTokens.count(String(opt.res), n => {
+      if (n == null || !REQ_HIS.includes(it)) return;
+      it.out += ` · ${n} Token`;
+      if ($('#drawerReqHis').classList.contains('on')) renderReqHis();
+      reqHisSave();
+    });
+  }
   reqHisSave();
   renderReqHisN();
   if ($('#drawerReqHis').classList.contains('on')) { reqHisSel = it.id; renderReqHis(); }
@@ -157,6 +175,11 @@ function reqHisCur() {
   for (let i = 0; i < REQ_HIS.length; i++) if (REQ_HIS[i].id === reqHisSel) return REQ_HIS[i];
   return null;
 }
+function reqHisOutHtml(it) {
+  const m = /^已写 (\d+) 字正文$/.exec(it.out);
+  // 老记录缺少全文时按可见片段的密度估算，不把片段计数当作全文计数。
+  return esc(it.out) + (m && it.res ? ' · ' + promptTokens.html(String(it.res), Number(m[1])) : '');
+}
 function renderReqHis() {
   renderReqHisN();
   const list = REQ_HIS.filter(reqHisHit);
@@ -177,7 +200,7 @@ function renderReqHis() {
           <span class="li-dur">${it.dialect === 'moss' ? 'MOSS' : 'Anima'}</span>
         </div>
         <div class="li-title">${esc(it.req || '（空需求）')}</div>
-        <div class="li-sub">${it.follow ? '追问：' + esc(it.follow) : esc(it.out)}</div>
+        <div class="li-sub">${it.follow ? '追问：' + esc(it.follow) : reqHisOutHtml(it)}</div>
       </div>`).join('');
   }
   if (!list.some(it => it.id === reqHisSel)) reqHisSel = list.length ? list[0].id : '';
@@ -190,7 +213,7 @@ function renderReqHisDetail() {
   if (!it) { box.innerHTML = '<div class="log-empty">左边选一条看详情</div>'; return; }
   const sec = (fld, name, text, open) => (!text ? '' : `
     <details class="ld-sec"${open ? ' open' : ''}>
-      <summary><span class="ld-name">${esc(name)}</span><span class="ld-len">${String(text).length} 字</span>
+      <summary><span class="ld-name">${esc(name)}</span><span class="ld-len">${promptSizeHtml(text)}</span>
         <button class="btn mini ld-copy" data-rhcopy="${fld}">复制</button></summary>
       <pre class="ld-pre">${reqHisFixHtml(text)}</pre>
     </details>`);
@@ -208,19 +231,20 @@ function renderReqHisDetail() {
     <div class="reqhis-kv">
       <span>类型 <b>${it.kind === 'follow' ? '追问增量' : '普通生成'}</b></span>
       <span>流派 <b>${it.dialect === 'moss' ? 'MOSS 自然语言' : 'Anima 标签'}</b></span>
-      ${it.out ? `<span>结果 <b>${esc(it.out)}</b></span>` : ''}
+      ${it.out ? `<span>结果 <b>${reqHisOutHtml(it)}</b></span>` : ''}
       ${it.lock ? `<span>锁定词 <b>${esc(it.lock)}</b></span>` : ''}
     </div>
     ${sec('req', '需求（这一轮用的原文）', it.req, true)}
     ${sec('follow', '追问原文', it.follow, true)}
     ${sec('prev', '改之前的需求', it.kind === 'follow' ? it.prev : '', false)}
-    ${sec('res', '这一轮的结果', it.res, false)}`;
+    ${sec('res', it.res?.length === 600 ? '这一轮的结果（前 600 字）' : '这一轮的结果', it.res, false)}`;
 }
 /* 载入：需求 / 需求和追问一起，搬回左栏（和灯箱「回填需求」一个语义，不叠加旧内容） */
 function reqHisLoad(mode) {
   const it = reqHisCur();
   if (!it) return;
   $('#req').value = it.req || '';
+  saveReqDraft();
   $('#follow').value = (mode === 'both' && it.follow) ? it.follow : '';
   if (it.lock) {
     cfg.charLock = it.lock;
@@ -336,7 +360,7 @@ async function genPrompt(isFollow, agent = false) {
     if (ST.override) {
       if (agent) throw new Error('manual_prompt_pending');
       ST.prevShot = composeShot();
-      if (!confirm('右边有手改过的提示词，重新生成会覆盖它。继续？')) return;
+      if (!confirm('有手改过的提示词，重新生成会覆盖它。继续？')) return;
     }
   }
   /* 这一轮的「需求」原样记下来：追问成功后若当前正文与左栏需求关联，则按它算出新需求（合并【修改】），
@@ -378,7 +402,7 @@ async function genPrompt(isFollow, agent = false) {
       + (rd > 1 ? ' · 第 ' + rd + ' 轮往返' : '')
       + (re ? ' · 已发 ' + tries + ' 次请求（自动重试 ' + re + ' 次）' : '')
       + (aiAct.why ? '<br>' + esc(aiAct.why) : '')
-      + (aiLive.text ? '<br><span class="ai-live">流式中 · 已收 ' + aiLive.text.length + ' 字</span>' : ''), 'info');
+      + (aiLive.text ? '<br><span class="ai-live">流式中 · 已收 ' + promptSizeHtml(aiLive.text) + '</span>' : ''), 'info');
   };
   aiPaint = paintWait;
   paintWait();
@@ -429,11 +453,10 @@ async function genPrompt(isFollow, agent = false) {
         aiSay('重写一遍', esc(bad));
         let again = null, againErr = '';
         try {
-          again = await chatWithTools([{ role: 'user', content: userText
-            + '\n\n【上一次交稿不合格：' + bad + '】重交一次：'
-            + (mossJson()
-              ? '只交单行合法 JSON（summary.caption 与各 item 的 caption 用' + L + '句子，items 照规矩写；shot 的 camera / composition / action 三个键必须齐全），整段 JSON 放进 finish 的 caption 参数里、caption 不得留空；不要代码块、不要解释、不要缩进换行。'
-              : '只交完整的' + L + '连贯段落，不得把底稿原样贴回，不得写成清单。') }], runLabel, chatOpt);
+          const retry = mossJson()
+            ? '\n\nRetry: the previous result was incomplete, duplicated the input or used the wrong format or language. Submit a complete single-line English JSON in finish.caption with summary, shot (camera, composition, action) and items. Preserve literal image text.'
+            : '\n\n【上一次交稿不合格：' + bad + '】重交一次：只交完整的' + L + '连贯段落，不得把底稿原样贴回，不得写成清单。';
+          again = await chatWithTools([{ role: 'user', content: userText + retry }], runLabel, chatOpt);
         } catch (err) {
           if ((err && err.name === 'UserAbort') || aiKilled()) { setLeftMsg('已中断 · 已等 ' + mmss((Date.now() - tStart) / 1000), 'info'); return { cancelled: true }; }
           againErr = String((err && err.message) || err || '未知错误');
@@ -477,7 +500,7 @@ async function genPrompt(isFollow, agent = false) {
         follow: isFollow ? follow : '', out: `已写 ${cap.length} 字正文`, res: cap,
         lock: agent?.lock ?? cfg.charLock, dialect: 'moss'
       });
-      setLeftMsg(`完成：${cap.length} 字正文 · ${ST.neg.length} 负向${sized}${cutM}${capNote ? ' · ' + esc(capNote) : ''}${reqNoteHtml()}`, 'ok');
+      setLeftMsg(`完成：${promptSizeHtml(cap, '正文')} · ${ST.neg.length} 负向${sized}${cutM}${capNote ? ' · ' + esc(capNote) : ''}${reqNoteHtml()}`, 'ok');
       if (isFollow && !agent) $('#follow').value = '';
       renderMoss(); renderChips(); renderFinal(); saveWork();
       lastPromptOk = true;
@@ -557,6 +580,7 @@ async function genPrompt(isFollow, agent = false) {
 const REV_MAX = 1280;              /* 长边上限：再大对反推没有增益，只烧 token */
 const REV_Q = 0.9;
 let revImg = { url: '', name: '', w: 0, h: 0 };
+let revPreviewSrc = '';
 let revOutJson = '';
 let revRunning = false;
 let revGoBusy = false;
@@ -585,6 +609,12 @@ function revPaintImg() {
   }
   const btn = $('#btnRevClear');
   if (btn) btn.disabled = !has && !$('#revOut').value;
+  revSyncOutput();
+}
+function revSyncOutput() {
+  const send = $('#btnRevSendMain');
+  if (send) send.disabled = !revOutJson.trim();
+  window.__WB_REVERSE_SYNC__?.update(revOutJson, revPreviewSrc || revImg.url);
 }
 /* 读进来先落到 canvas：统一转 JPEG（PNG 透明底垫白），长边压到 REV_MAX。
    原图直接发也行，但手机照片动辄 4000px，token 与上传时间都不值当。 */
@@ -608,9 +638,12 @@ async function revDecode(src, name) {
 async function revLoadSrc(src, name) {
   try {
     revImg = await revDecode(src, name);
+    revPreviewSrc = src;
     revLast = null;
     revRewriteResetVer();
-    revPaintImg();
+    // 新图不能经 revCurrentSnap 把上一张图的反推框内容当作初稿。
+    if (mossJson()) revShowJson('');
+    else revPaintImg();
     revMsg('');
   } catch (e) { revMsg(esc(e.message), 'err'); }
 }
@@ -622,11 +655,6 @@ function revLoadFile(file) {
   fr.onerror = () => revMsg('图片读取失败', 'err');
   fr.readAsDataURL(file);
 }
-/* 反推的 user 文本（2026-12-03 用户：「尽量用英文原文提示词，结构也需要相似」）：
-   骨架照官方 USERGUIDE → Image Captioning → Caption Prompt 的英文原文 —— 角色句、
-   先 schema 后 Rules 的顺序、caption 的三条（只写可见信息 / 可见文字原样 / 排版七项）、
-   「水印不进正文」全部保留；官方的 watermark / borders 两栏工作台没有对应字段，
-   合并成一句「不算画面内容」。输出容器仍换成本地 finish（三流派各交各的字段）。 */
 /* 目标生图画布：提前用 sizeSnapRatio 折算，让多主体反推时的 bbox 坐标系与实际生图画布 1:1 对齐 */
 function revTargetSize() {
   if (!(revImg.w > 0 && revImg.h > 0)) return { w: 0, h: 0 };
@@ -635,6 +663,18 @@ function revTargetSize() {
 }
 function revUserText(q, image = revImg, size) {
   const ask = String(q || '').trim();
+  if (pdMoss() && mossJson()) {
+    const target = size || revTargetSize();
+    const w = target.w || image.w, h = target.h || image.h;
+    return [
+      'Reconstruct this particular frame from the attached image.',
+      ask ? 'Apply the Request only to the specified features. Keep the rest faithful.\nRequest: ' + ask
+          : 'Match the original exactly. Preserve the crop, proportions, style and lighting.',
+      'Source: ' + image.w + 'x' + image.h + '. Target canvas: ' + w + 'x' + h + '. Copy the target to finish.size.',
+      'Keep relative positions. Omit bbox for ordinary single subjects. For necessary boxes only, measure visible edges on the target in [y0, x0, y1, x1] order. Center origin, y in [' + (-h/2) + ', ' + h/2 + '], x in [' + (-w/2) + ', ' + w/2 + '].',
+      'Compare the crop, silhouette and color areas to the image once more. Return one finish call with a single-line JSON caption. No <draft> or search tools.'
+    ].join('\n');
+  }
   const o = [];
   o.push('You are an image recaptioner. The attached image is the frame to register.');
   if (ask) {
@@ -644,17 +684,6 @@ function revUserText(q, image = revImg, size) {
     o.push('Return the prompt that faithfully reproduces this frame as it is.');
   }
   if (pdMoss()) {
-    if (mossJson()) {
-      const ts = size || revTargetSize();
-      const targetDim = (ts.w && ts.h) ? (ts.w + 'x' + ts.h) : (image.w + 'x' + image.h);
-      o.push('');
-      o.push('Return exactly one finish tool call whose caption is a single-line JSON object following the system recaptioner rules (no <draft>, no search tools, no code block).');
-      o.push('Omit bbox for single-subject or standard compositions (and never add overlapping full-frame bboxes for diagonal weapons). Only for multi-subject layouts or strongly positioned text/non-overlapping objects, include integer bbox ([y0,x0,y1,x1], canvas center origin, computed on the target '
-        + targetDim + ' canvas matching the attached ' + image.w + 'x' + image.h
-        + ' aspect ratio) with top-level "bbox_coord_space":"abs_centralized","bbox_format":"yxyx" and put "'
-        + targetDim + '" in finish\'s size field.');
-      return o.join('\n');
-    }
     o.push('');
     o.push('Return exactly one finish tool call. Its caption field is the positive prompt:'
       + ' one continuous paragraph of English prose that opens with the artistic style (no word limit; no <draft>, no search tools, no code block).');
@@ -764,7 +793,7 @@ function revApplySnap(s) {
     ST.reply = String(s.reply || '');
     ST.override = ''; ST.handEdited = false; ST.reqLinked = false;
     renderMoss(); renderChips(); renderFinal(); saveWork();
-    revShowJson(s.json !== undefined ? s.json : revJsonOf({ caption: s.cap, negative: s.neg, size: s.size }));
+    revShowJson(s.json !== undefined ? s.json : revJsonOf({ caption: s.cap, negative: s.neg, size: s.size }), revLast);
   } else {
     ST.pos = Array.isArray(s.pos) ? s.pos.slice() : [];
     ST.neg = Array.isArray(s.neg) ? s.neg.slice() : [];
@@ -772,7 +801,7 @@ function revApplySnap(s) {
     ST.reply = String(s.reply || '');
     ST.override = ''; ST.handEdited = false; ST.reqLinked = false;
     renderChips(); renderFinal(); saveWork();
-    revShowJson(s.json !== undefined ? s.json : { positive: ST.pos, negative: ST.neg, text_prompts: ST.texts });
+    revShowJson(s.json !== undefined ? s.json : { positive: ST.pos, negative: ST.neg, text_prompts: ST.texts }, revLast);
   }
   rewriteResetVer();
 }
@@ -807,15 +836,19 @@ function rewriteBuildHistory(isRev, opts) {
     ];
   }
   const g = ctxGroup();
-  const pre = (cfg.ctx.on && cfg.ctx.user && g.usr) ? `【参考上下文】\n${g.usr}\n\n` : '';
+  const layout = pdMoss() && mossJson();
+  const pre = cfg.ctx.on && cfg.ctx.user && g.usr
+    ? (layout ? 'Reference context:\n' : '【参考上下文】\n') + g.usr + '\n\n' : '';
   const origLines = [];
-  if (o.req) origLines.push('需求：' + o.req);
-  if (o.lock) origLines.push('角色锚点：' + o.lock);
-  if (!origLines.length) origLines.push('请基于下面这版既有提示词的画面设定（保持原人物、场景、核心动作与风格题材），按系统写词规范直接进行纯优化重写。');
-  if (o.targetDim) origLines.push(`目标画布：${o.targetDim}（单主体常规构图及斜向长武器不写 bbox）`);
-  if (cfg.style) origLines.push('风格倾向：' + cfg.style);
+  if (o.req) origLines.push((layout ? 'Request: ' : '需求：') + o.req);
+  if (o.lock) origLines.push((layout ? 'Character anchors: ' : '角色锚点：') + o.lock);
+  if (!origLines.length) origLines.push(layout
+    ? 'Use the current caption as the source. Preserve subjects, scene, main action and style.'
+    : '请基于下面这版既有提示词的画面设定（保持原人物、场景、核心动作与风格题材），按系统写词规范直接进行纯优化重写。');
+  if (o.targetDim) origLines.push(layout ? 'Target canvas: ' + o.targetDim : `目标画布：${o.targetDim}（单主体常规构图及斜向长武器不写 bbox）`);
+  if (cfg.style) origLines.push((layout ? 'Style preference: ' : '风格倾向：') + cfg.style);
   const origUser = ctxFillMarkers(pre + origLines.join('\n'));
-  const draftMsg = draft + (neg.length ? '\n\n【当前负面标签】\n' + neg.join(', ') : '');
+  const draftMsg = draft + (neg.length ? (layout ? '\n\nCurrent negatives:\n' : '\n\n【当前负面标签】\n') + neg.join(', ') : '');
   const fb = ctxFillMarkers(rewriteFeedbackText(false, {
     req: o.req || '',
     lock: o.lock || '',
@@ -871,7 +904,7 @@ async function rewritePrompt() {
     rwMsg('重写优化中 · 已等 ' + elapsed
       + (re ? ' · 已发 ' + tries + ' 次请求（自动重试 ' + re + ' 次）' : '')
       + (aiAct.why ? '<br>' + esc(aiAct.why) : '')
-      + (aiLive.text ? '<br><span class="ai-live">流式中 · 已收 ' + aiLive.text.length + ' 字</span>' : ''), 'info');
+      + (aiLive.text ? '<br><span class="ai-live">流式中 · 已收 ' + promptSizeHtml(aiLive.text) + '</span>' : ''), 'info');
   };
   aiPaint = paint;
   paint();
@@ -914,7 +947,7 @@ async function rewritePrompt() {
       const nextSnap = workSnap();
       rwVer = { orig: origSnap, next: nextSnap, viewing: 'next' };
       renderMoss(); renderChips(); renderFinal(); saveWork(); rewriteSyncVerUI();
-      rwMsg(`重写完成：${cap.length} 字正文 · ${ST.neg.length} 负向${sized}${cutM}${fx.note ? ' · ' + esc(fx.note) : ''}${dm.reply ? ' · ' + esc(String(dm.reply)) : ''}`, 'ok');
+      rwMsg(`重写完成：${promptSizeHtml(cap, '正文')} · ${ST.neg.length} 负向${sized}${cutM}${fx.note ? ' · ' + esc(fx.note) : ''}${dm.reply ? ' · ' + esc(String(dm.reply)) : ''}`, 'ok');
       lastPromptOk = true;
       return;
     }
@@ -955,34 +988,43 @@ async function rewritePrompt() {
     if (btnFB) btnFB.disabled = false;
   }
 }
-/* 从当前反推状态取出现有初稿快照（优先 revLast；兜底解析 #revOut，防止只回了文字未走交稿时无法重写） */
+function revSingleLine(cap) {
+  try {
+    const { doc, prefix, suffix } = mossLayoutParts(cap);
+    if (doc?.summary && Array.isArray(doc.items)) {
+      mossSyncBboxMeta(doc);
+      return prefix + JSON.stringify(doc) + suffix;
+    }
+  } catch { /* 不对手改的源码做截断修复 */ }
+  return cap;
+}
+/* 编辑只更新反推快照。保留画幅和模型返回的负向，构图与重写都读取同一份正文。 */
+function revReadOutput(raw, previous) {
+  let data;
+  try { data = JSON.parse(raw); } catch { /* 源码输入中、散文或带触发词的正文 */ }
+  const base = { reply: '', size: '', ...previous, json: raw };
+  if (!data?.summary && (Array.isArray(data?.positive) || Array.isArray(data?.text_prompts))) {
+    return { ...base, moss: false, cap: '',
+      pos: Array.isArray(data.positive) ? data.positive.filter(t => typeof t === 'string') : ST.pos.slice(),
+      neg: Array.isArray(data.negative) ? data.negative.filter(t => typeof t === 'string') : ST.neg.slice(),
+      texts: Array.isArray(data.text_prompts) ? data.text_prompts.filter(t => typeof t?.en === 'string') : clone(ST.texts) };
+  }
+  const wrapped = !data?.summary && typeof data?.caption === 'string';
+  const cap = revSingleLine(wrapped ? data.caption : raw);
+  const neg = Array.isArray(data?.negative) ? data.negative : base.neg || [];
+  return { ...base, moss: true, cap, pos: [], texts: [], neg,
+    sourceNeg: data?.negative ?? base.sourceNeg };
+}
 function revCurrentSnap() {
-  if (revLast) return clone(revLast);
   const raw = String($('#revOut').value || '').trim();
   if (!raw) return null;
-  if (pdMoss()) {
-    const fx = mossCapFix(raw);
-    const cap = fx.cap || raw;
-    return { moss: true, cap, neg: ST.neg.slice(), pos: [], texts: [], reply: ST.reply, size: '', json: revJsonOf({ caption: cap, negative: ST.neg }) };
-  }
-  try {
-    const o = JSON.parse(raw);
-    if (o && typeof o === 'object') {
-      return {
-        moss: false, cap: '',
-        pos: Array.isArray(o.positive) ? o.positive : ST.pos.slice(),
-        neg: Array.isArray(o.negative) ? o.negative : ST.neg.slice(),
-        texts: Array.isArray(o.text_prompts) ? o.text_prompts : clone(ST.texts),
-        reply: ST.reply, size: '', json: o
-      };
-    }
-  } catch (e) { }
-  return null;
+  return revLast ? clone(revLast) : revReadOutput(raw);
 }
 /* 反推界面：重新看图 + 深度重写 */
 async function revRewrite() {
   if (aiBusy) { revMsg('AI 接口正忙：等这一轮结束，或先点按钮中断', 'err'); return; }
   if (!revImg.url) { revMsg('先放一张图片：拖进来 / 点一下选文件 / Ctrl+V 粘贴', 'err'); return; }
+  const sourceImage = revImg;
   const origSnap = revCurrentSnap();
   if (!origSnap || (origSnap.moss ? !origSnap.cap : !(origSnap.pos.length || origSnap.texts.length))) {
     revMsg('还没有反推结果，先点「开始反推」', 'err');
@@ -996,7 +1038,7 @@ async function revRewrite() {
   aiOwner = 'revRw';
   revRunning = true;
   revRwRunning = true;
-  aiJob = { kill: false, ctl: null, tries: 0 };
+  aiJob = { kill: false, ctl: null, tries: 0, revRequest: q };
   aiAct = { what: '看图重写中', why: '', round: 1, roundMax: 8 };
   aiLiveReset();
   btn.dataset.abort = '1';
@@ -1013,7 +1055,7 @@ async function revRewrite() {
     revMsg('看图重写中 · 已等 ' + elapsed
       + (re ? ' · 已发 ' + tries + ' 次请求（自动重试 ' + re + ' 次）' : '')
       + (aiAct.why ? '<br>' + esc(aiAct.why) : '')
-      + (aiLive.text ? '<br>流式中 · 已收 ' + aiLive.text.length + ' 字' : ''), 'info');
+      + (aiLive.text ? '<br>流式中 · 已收 ' + promptSizeHtml(aiLive.text) : ''), 'info');
   };
   aiPaint = paint;
   paint();
@@ -1036,6 +1078,7 @@ async function revRewrite() {
       tools: [finishToolRewrite(true)],
       actLabel: '看图重写中'
     });
+    if (mossJson() && sourceImage !== revImg) return;
     if (pdMoss()) {
       if (res.type === 'text' && mossJson()) {
         const fb = mossTextCaption(res.text);
@@ -1052,19 +1095,19 @@ async function revRewrite() {
       if (!fx.ok) { revMsg('AI 交的结构化正文不合规：JSON 解析不了（缺括号 / 引号，或多了一个逗号）', 'err'); return; }
       const cap = fx.cap;
       if (cap !== d.caption) d.caption = cap;
-      const aiNeg = (Array.isArray(d.negative) && d.negative.length) ? d.negative : origSnap.neg;
-      const mergedNeg = mossNegMerge(aiNeg, cap);
+      const sourceNeg = d.negative?.length ? d.negative : origSnap.sourceNeg;
+      const mergedNeg = sourceNeg?.length ? mossNegMerge(sourceNeg, cap) : origSnap.neg.slice();
       ST.neg = mergedNeg;
       const jsonObj = revJsonOf(d);
       const nextSnap = {
-        moss: true, cap, neg: mergedNeg.slice(), pos: [], texts: [],
+        moss: true, cap, neg: mergedNeg.slice(), sourceNeg, pos: [], texts: [],
         reply: String(d.reply || origSnap.reply || ''), size: String(d.size || origSnap.size || ''), json: jsonObj
       };
       revRwVer = { orig: origSnap, next: nextSnap, viewing: 'next' };
       revApplySnap(nextSnap);
       revSyncVerUI();
       const sized = d.size && revApplySize(d.size) ? ` · 画布 ${currentSize().w}×${currentSize().h}` : '';
-      revMsg(`看图重写完成：${cap.length} 字正文 · ${mergedNeg.length} 个负向${sized}`
+      revMsg(`看图重写完成：${promptSizeHtml(cap, '正文')} · ${mergedNeg.length} 个负向${sized}`
         + (fx.note ? ` · ${esc(fx.note)}` : '')
         + (d.reply ? ` · ${esc(String(d.reply))}` : '')
         + (d.__cut ? ` · 反截断：${esc(d.__cut)}` : ''), 'ok');
@@ -1135,7 +1178,9 @@ function revJsonOf(d) {
     text_prompts: Array.isArray(o.text_prompts) ? o.text_prompts : []
   };
 }
-function revShowJson(raw) {
+function revShowJson(raw, snapshot = null) {
+  revLast = snapshot;
+  if (!snapshot) revRewriteResetVer();
   let t = '';
   if (raw && typeof raw === 'object') { try { t = JSON.stringify(raw, null, 2); } catch (e) { t = String(raw); } }
   else {
@@ -1147,6 +1192,32 @@ function revShowJson(raw) {
   revOutJson = t;
   revPaintImg();
   return t;
+}
+function revEditOutput(value) {
+  revOutJson = value;
+  $('#revOut').value = value;
+  revLast = revReadOutput(value, revLast);
+  if (revRwVer) revRwVer[revRwVer.viewing] = clone(revLast);
+  $('#btnRevClear').disabled = !revImg.url && !value;
+  revSyncOutput();
+}
+function revSendMain() {
+  const snap = revCurrentSnap();
+  if (!snap) return;
+  ST.override = ''; ST.handEdited = false; ST.reqLinked = false;
+  if (snap.moss) {
+    ST.caption = revSingleLine(snap.cap);
+    if (snap.sourceNeg?.length) ST.neg = mossNegMerge(snap.sourceNeg, ST.caption);
+  } else {
+    ST.pos = snap.pos; ST.neg = snap.neg; ST.texts = snap.texts;
+  }
+  rewriteResetVer();
+  renderChips(); // 同步负向，同时调用 renderMoss() 对齐 #mossCaption
+  renderFinal();
+  saveWork();
+  if (mainView === 'comic') setMainView('work');
+  closeDrawer($('#drawerRev'));
+  toast('已送入主工作台');
 }
 /* 抽屉里单独选的接口 / 破甲：拼成这一轮的覆盖字段。没选、或选中的预设已被删 → null（跟工作台）。
    anti/mix/fill/think/meow 存归一化后的对象本身 —— aiAnti() 那一层直接返回这个引用，调用处有原地写。 */
@@ -1227,7 +1298,7 @@ async function revGo(opts) {
   aiOwner = 'rev';
   revRunning = true;
   revGoBusy = true;
-  aiJob = { kill: false, ctl: null, tries: 0 };
+  aiJob = { kill: false, ctl: null, tries: 0, revRequest: q };
   aiAct = { what: '等模型读图', why: '', round: 1, roundMax: 8 };
   aiLiveReset();
   btn.dataset.abort = '1';
@@ -1247,7 +1318,7 @@ async function revGo(opts) {
       + (rd > 1 ? ' · 第 ' + rd + ' 轮往返' : '')
       + (re ? ' · 已发 ' + tries + ' 次请求（自动重试 ' + re + ' 次）' : '')
       + (aiAct.why ? '<br>' + esc(aiAct.why) : '')
-      + (aiLive.text ? '<br>流式中 · 已收 ' + aiLive.text.length + ' 字' : ''), 'info');
+      + (aiLive.text ? '<br>流式中 · 已收 ' + promptSizeHtml(aiLive.text) : ''), 'info');
   };
   aiPaint = paint;
   paint();
@@ -1262,6 +1333,7 @@ async function revGo(opts) {
     /* MOSS 反推只挂 finish 工具，避免把 4 个检索工具与 96 族模板清单塞进请求和「禁调检索工具」打架 */
     const revTools = pdMoss() ? [finishToolMoss()] : undefined;
     const res = await chatWithTools([{ role: 'user', content }], q || '图片反推', { noReplay: true, noDraft: true, tools: revTools, actLabel: '等模型读图' });
+    if (!agent && mossJson() && image !== revImg) return;
     if (agent) {
       const d = res.type === 'finish' ? res.data : { caption: res.text };
       const fx = mossCapFix(mossPickCaption(d));
@@ -1292,15 +1364,15 @@ async function revGo(opts) {
       ST.caption = cap; ST.pos = []; ST.texts = [];
       ST.reply = String(d.reply || '');
       ST.override = ''; ST.handEdited = false; ST.reqLinked = false;
-      ST.neg = mossNegMerge(revNeg, cap);
+      if (revNeg?.length) ST.neg = mossNegMerge(revNeg, cap);
       const sized = revApplySize(d.size) ? ` · 画布 ${currentSize().w}×${currentSize().h}` : '';
       const jsonObj = revJsonOf(d);
-      revLast = { moss: true, cap, neg: ST.neg.slice(), pos: [], texts: [], reply: ST.reply, size: String(d.size || ''), json: jsonObj };
+      revLast = { moss: true, cap, neg: ST.neg.slice(), sourceNeg: revNeg, pos: [], texts: [], reply: ST.reply, size: String(d.size || ''), json: jsonObj };
       revRewriteResetVer();
       rewriteResetVer();
       renderMoss(); renderChips(); renderFinal(); saveWork();
-      revShowJson(jsonObj);
-      revMsg(`已反推 ${cap.length} 字正文 · ${ST.neg.length} 个负向${sized}`
+      revShowJson(jsonObj, revLast);
+      revMsg(`已反推 ${promptSizeHtml(cap, '正文')} · ${ST.neg.length} 个负向${sized}`
         + (fx.note ? ` · ${esc(fx.note)}` : '')
         + (d.__cut ? ` · 反截断：${esc(d.__cut)}` : ''), 'ok');
       lastPromptOk = true;
@@ -1319,7 +1391,7 @@ async function revGo(opts) {
     revRewriteResetVer();
     rewriteResetVer();
     renderChips(); renderFinal(); saveWork();
-    revShowJson(jsonObj);
+    revShowJson(jsonObj, revLast);
     revMsg(`已反推 ${ST.pos.length} 个正向 · ${ST.neg.length} 个负面 · ${ST.texts.length} 句补充${sized}`
       + (d.__cut ? ` · 反截断：${esc(d.__cut)}` : ''), 'ok');
     lastPromptOk = true;
@@ -1347,6 +1419,7 @@ async function revGo(opts) {
 }
 function revClear() {
   revImg = { url: '', name: '', w: 0, h: 0 };
+  revPreviewSrc = '';
   revLast = null;
   revRewriteResetVer();
   revShowJson('');
@@ -1412,6 +1485,8 @@ if (btnRwEl) btnRwEl.addEventListener('click', () => { if (rwRunning) { aiStopNo
 const btnRwVerEl = $('#btnRewriteVer');
 if (btnRwVerEl) btnRwVerEl.addEventListener('click', () => rewriteToggleVer());
 $('#btnRevClear').addEventListener('click', () => revClear());
+$('#btnRevSendMain')?.addEventListener('click', revSendMain);
+$('#revOut').addEventListener('input', e => revEditOutput(e.target.value));
 $('#btnRevCopy').addEventListener('click', () => {
   const t = String($('#revOut').value || '').trim();
   if (!t) { toast('还没有反推结果'); return; }

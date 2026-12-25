@@ -1,0 +1,48 @@
+@media (min-width: 851px) {
+  #drawerRev .rev-body { grid-template-columns: minmax(0, 2fr) minmax(0, 3fr); gap: 20px; }
+}
+#drawerRev .rev-pane:last-child { padding: 2px 6px 10px 2px; }
+#drawerRev .rev-pane:last-child > * { flex: none; }
+#drawerRev .rev-drop { background: var(--surface-subtle); }
+#drawerRev .rev-drop:has(#revThumb:not(.hidden)) { border: 1px solid var(--border-subtle); }
+#drawerRev .rev-drop:is(:hover, .over) { border-color: var(--accent); }
+.rev-meta-row { display: flex; align-items: center; gap: 10px; margin-top: 8px; }
+#revMeta { flex: 1; min-width: 0; margin: 0; color: var(--muted); font-size: 12px; }
+#revZoomRoot:empty { display: none; }
+#revZoomRoot .rev-zoom { display: grid; place-items: center; width: 32px; height: 32px; }
+.rev-preview {
+  margin: auto;
+  border: 0;
+  padding: 0;
+  background: transparent;
+  max-width: 96vw;
+  max-height: 96dvh;
+  cursor: zoom-out;
+  outline: 0;
+}
+.rev-preview::backdrop { background: rgba(4, 10, 22, .9); backdrop-filter: blur(8px); }
+.rev-preview img { display: block; max-width: 96vw; max-height: 96dvh; object-fit: contain; }
+#revReq { margin-top: 6px; min-height: 64px; height: 6.4em; }
+#drawerRev .rev-pane > .row { gap: 6px; flex-wrap: wrap; }
+#drawerRev .rev-pane > .row button { min-height: 33px; }
+#drawerRev #btnRevSendMain:enabled {
+  color: var(--accent);
+  background: var(--accent-soft);
+  border-color: var(--border-strong);
+}
+#drawerRev #btnRevSendMain:hover:enabled { border-color: var(--accent); }
+#drawerRev #revOutWrap {
+  position: relative;
+  margin-top: 14px;
+  padding-top: 12px;
+  border-top: 1px solid var(--border-subtle);
+}
+#revOutWrap > span { font-size: 13px; font-weight: 600; line-height: 34px; }
+#revOutWrap:has(.moss-json) > span { position: absolute; left: 0; top: 12px; }
+#revOutWrap > #revOut[hidden] { display: none; }
+#revOutWrap .mj-raw { min-height: 18rem; }
+@media (max-width: 850px) {
+  #drawerRev .rev-body { grid-template-rows: auto auto; }
+  #drawerRev .rev-pane:first-child { min-height: 235px; }
+  #drawerRev .rev-drop { height: 34dvh; flex: none; }
+}

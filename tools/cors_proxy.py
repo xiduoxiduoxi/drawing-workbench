@@ -5,11 +5,14 @@
 from collections import OrderedDict
 import base64
 import email.utils
+import http.client
 import http.server
 import io
 import json
 import os
 import re
+import select
+import socket
 import socketserver
 import struct
 import subprocess
@@ -22,12 +25,45 @@ import urllib.request
 import webbrowser
 
 if __package__:
-    from . import agent_api
+    from . import agent_api, codex_local
 else:
-    import agent_api
+    import agent_api, codex_local
 
-UP = 'http://127.0.0.1:8188'
+LOCAL_COMFY = 'http://127.0.0.1:8188'
+UP = LOCAL_COMFY
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+DIST = os.path.join(ROOT, 'dist')
+DATA = os.path.join(ROOT, 'data')
+COMFY_LAUNCHER = os.path.join(os.path.dirname(ROOT), 'MOSS内存优化', '启动ComfyUI_省内存.bat')
+_launch_lock = threading.Lock()
+_tokenizer_lock = threading.Lock()
+_prompt_tokenizer = None
+
+
+def _moss_token_counts(texts):
+    """Count just the displayed text, using ComfyUI's Qwen3.5 vocabulary, without loading torch."""
+    global _prompt_tokenizer
+    with _tokenizer_lock:
+        if _prompt_tokenizer is None:
+            from tokenizers import Tokenizer, Regex, AddedToken, models, normalizers, pre_tokenizers
+            root = os.path.dirname(os.path.dirname(sys.executable))
+            folder = os.path.join(root, 'ComfyUI', 'comfy', 'text_encoders', 'qwen35_tokenizer')
+            with open(os.path.join(folder, 'tokenizer_config.json'), encoding='utf-8') as f:
+                config = json.load(f)
+            tok = Tokenizer(models.BPE.from_file(os.path.join(folder, 'vocab.json'),
+                                                 os.path.join(folder, 'merges.txt')))
+            # Match the Qwen2Tokenizer used by comfy/text_encoders/qwen35.py.
+            split = Regex(r"(?i:'s|'t|'re|'ve|'m|'ll|'d)|[^\r\n\p{L}\p{N}]?\p{L}+|\p{N}| ?[^\s\p{L}\p{N}]+[\r\n]*|\s*[\r\n]+|\s+(?!\S)|\s+")
+            tok.normalizer = normalizers.NFC()
+            tok.pre_tokenizer = pre_tokenizers.Sequence([
+                pre_tokenizers.Split(split, behavior='isolated'),
+                pre_tokenizers.ByteLevel(add_prefix_space=False, use_regex=False)])
+            tok.add_tokens([AddedToken(**item) for item in config['added_tokens_decoder'].values()])
+            _prompt_tokenizer = tok
+    return [len(_prompt_tokenizer.encode(t, add_special_tokens=False).ids) for t in texts]
+
+
+_comfy_process = None
 PREFIX = '/comfy'
 COMFY_R = '/comfy_r/'
 
@@ -189,6 +225,89 @@ def make_thumb(path):
         return None
 
 
+def _comfy_port_free():
+    # Windows 上连接空端口也可能先超时。仅在首次启动前试绑，轮询时不能与新进程争抢端口。
+    with socket.socket() as sock:
+        try:
+            sock.bind(('127.0.0.1', 8188))
+            return True
+        except OSError:
+            return False
+
+
+def _local_comfy_ready():
+    conn = http.client.HTTPConnection('127.0.0.1', 8188, timeout=1.5)
+    try:
+        conn.request('GET', '/system_stats')
+        response = conn.getresponse()
+        if response.status == 200:
+            stats = json.loads(response.read(512 * 1024))
+            if (isinstance(stats, dict) and isinstance(stats.get('system'), dict)
+                    and isinstance(stats.get('devices'), list)):
+                return True
+    except (OSError, ValueError, http.client.HTTPException):
+        pass
+    finally:
+        conn.close()
+    return False
+
+
+def _start_local_comfy():
+    global _comfy_process
+    if os.name != 'nt' or UP != LOCAL_COMFY:
+        return {'error': '当前工作台未使用本机 8188 服务'}, 409
+    with _launch_lock:
+        proc = _comfy_process
+        if proc is not None and proc.poll() is None:
+            if _local_comfy_ready():
+                return {'status': 'running'}, 200
+        else:
+            if not _comfy_port_free():
+                if _local_comfy_ready():
+                    return {'status': 'running'}, 200
+                return {'error': '8188 端口已占用，未检测到可用的 ComfyUI'}, 409
+            if not os.path.isfile(COMFY_LAUNCHER):
+                return {'error': '找不到 ComfyUI 启动器'}, 404
+            # 固定路径和文件名，启动参数仍由原 bat 维护。独立最小化窗口可随时关闭。
+            info = subprocess.STARTUPINFO()
+            info.dwFlags |= subprocess.STARTF_USESHOWWINDOW
+            info.wShowWindow = 7  # SW_SHOWMINNOACTIVE
+            try:
+                proc = subprocess.Popen(
+                    [os.path.join(os.environ['SystemRoot'], 'System32', 'cmd.exe'),
+                     '/d', '/c', os.path.basename(COMFY_LAUNCHER), '<nul'],
+                    cwd=os.path.dirname(COMFY_LAUNCHER), startupinfo=info,
+                    creationflags=subprocess.CREATE_NEW_CONSOLE)
+            except OSError as exc:
+                return {'error': str(exc)}, 500
+            _comfy_process = proc
+
+    # 后续点击共用启动中的进程，不占用工作台其他请求的线程。
+    deadline = time.monotonic() + 90
+    while time.monotonic() < deadline:
+        if proc.poll() is not None:
+            return {'error': 'ComfyUI 启动进程已退出（退出码 %s）' % proc.returncode}, 502
+        if _local_comfy_ready():
+            return {'status': 'started'}, 200
+        time.sleep(0.6)
+    return {'error': '等待本地 ComfyUI 就绪超时'}, 504
+
+
+def _static_file(base, rel):
+    """Resolve junctions and symlinks before checking both directory boundaries."""
+    try:
+        root = os.path.realpath(ROOT)
+        directory = os.path.realpath(base)
+        target = os.path.realpath(os.path.join(directory, rel))
+        if (os.path.commonpath([root, directory]) == root
+                and os.path.commonpath([directory, target]) == directory
+                and os.path.isfile(target)):
+            return target
+    except (OSError, ValueError):
+        pass
+    return None
+
+
 class H(http.server.BaseHTTPRequestHandler):
     protocol_version = 'HTTP/1.1'
 
@@ -224,13 +343,23 @@ class H(http.server.BaseHTTPRequestHandler):
 
     # ---------------------------------------------------------------- 静态
     def _static(self, path):
-        rel = urllib.parse.unquote(urllib.parse.urlparse(path).path)
-        if rel in ('', '/'):
-            rel = '/index.html'
-        target = os.path.normpath(os.path.join(ROOT, rel.lstrip('/')))
-        if os.path.commonpath([os.path.abspath(ROOT), os.path.abspath(target)]) != os.path.abspath(ROOT):
+        rel = urllib.parse.unquote(path.partition('?')[0].partition('#')[0]).lstrip('/') or 'index.html'
+        parts = rel.split('/')
+        if ('\\' in rel or ':' in rel or '\0' in rel
+                or any(not part or part.endswith(('.', ' ')) for part in parts)):
             return False
-        if not os.path.isfile(target):
+
+        if parts[0].casefold() == 'data':
+            # Generated catalogs are live even when a stale copy exists in dist.
+            match = re.fullmatch(r'data/([A-Za-z0-9_-]+\.js)', rel)
+            target = _static_file(DATA, match[1]) if match else None
+        else:
+            target = None
+            if os.path.isfile(os.path.join(DIST, 'index.html')):
+                target = _static_file(DIST, rel)
+            if not target:
+                target = _static_file(ROOT, rel)
+        if not target:
             return False
         ext = os.path.splitext(target)[1].lower()
         try:
@@ -276,6 +405,44 @@ class H(http.server.BaseHTTPRequestHandler):
         return True
 
     # ---------------------------------------------------------------- 反代
+    def _comfy_ws(self):
+        """只为本机工作台转发 ComfyUI 的进度连接，握手和帧仍由浏览器与 ComfyUI 处理。"""
+        self.close_connection = True
+        port = self.server.server_address[1]
+        host = self.headers.get('Host', '').lower()
+        if (host not in (f'127.0.0.1:{port}', f'localhost:{port}')
+                or self.headers.get('Origin') != 'http://' + host):
+            return self._send(403, 'text/plain', b'', cors=False)
+        key = self.headers.get('Sec-WebSocket-Key', '')
+        if (not re.fullmatch(r'/comfy/ws\?clientId=wbv2-[a-zA-Z0-9-]{1,64}', self.path)
+                or not re.fullmatch(r'[A-Za-z0-9+/]{22}==', key)
+                or self.headers.get('Sec-WebSocket-Version') != '13'):
+            return self._send(400, 'text/plain', b'', cors=False)
+
+        target = urllib.parse.urlsplit(UP)
+        connection = http.client.HTTPSConnection if target.scheme == 'https' else http.client.HTTPConnection
+        upstream = connection(target.hostname, target.port, timeout=10)
+        try:
+            upstream.request('GET', target.path.rstrip('/') + self.path[len(PREFIX):], headers={
+                'Upgrade': 'websocket', 'Connection': 'Upgrade',
+                'Sec-WebSocket-Version': '13', 'Sec-WebSocket-Key': key,
+            })
+            # 原样转发 101 和后续数据，不能走普通反代的 read()（它会等到响应结束）。
+            peer, client = upstream.sock, self.connection
+            while True:
+                ready, _, _ = select.select([peer, client], [], [], 1800)
+                if not ready:
+                    return
+                for src in ready:
+                    data = src.recv(65536)
+                    if not data:
+                        return
+                    (client if src is peer else peer).sendall(data)
+        except (OSError, http.client.HTTPException):
+            return  # 浏览器断开或上游不可用，出图仍按 /history 收尾
+        finally:
+            upstream.close()
+
     def _proxy_to(self, method, target_base, path):
         if not path.startswith('/'):
             path = '/' + path
@@ -792,10 +959,13 @@ class H(http.server.BaseHTTPRequestHandler):
             self._reply({'ok': False, 'error': '%s: %s' % (type(e).__name__, e)}, 200)
 
     def do_GET(self):
+        if self.path.startswith(PREFIX + '/ws?') and self.headers.get('Upgrade', '').lower() == 'websocket':
+            return self._comfy_ws()
         if self.path.startswith(agent_api.PREFIX):
             return agent_api.handle(self)
         if self.path == '/__wb_ping':
-            self._send(200, 'application/json', json.dumps({'wb': 1, 'up': UP, 'comfy_r': 1}).encode())
+            self._reply({'wb': 1, 'up': UP, 'comfy_r': 1,
+                         'comfy_start': os.name == 'nt' and UP == LOCAL_COMFY and os.path.isfile(COMFY_LAUNCHER)})
             return
         if self.path.startswith('/__wb_ckptinfo'):
             self._ckptinfo()
@@ -825,9 +995,51 @@ class H(http.server.BaseHTTPRequestHandler):
         elif not self._static(self.path):
             self._send(404, 'text/plain; charset=utf-8', b'not found')
 
+    def _prompt_counts(self):
+        def reply(code, value):
+            self._send(code, 'application/json', json.dumps(value).encode(), cors=False, cache='no-store')
+
+        port = self.server.server_address[1]
+        host = self.headers.get('Host')
+        if (host not in (f'127.0.0.1:{port}', f'localhost:{port}')
+                or self.headers.get('Origin') != 'http://' + host):
+            self.close_connection = True
+            return reply(403, [])
+        try:
+            if (self.headers.get_content_type() != 'application/json' or self.headers.get('Transfer-Encoding')
+                    or not 0 < int(self.headers.get('Content-Length', 0)) <= 2 * 1024 * 1024):
+                raise ValueError()
+            texts = self._json_body()
+            if not isinstance(texts, list) or len(texts) > 64 or not all(isinstance(t, str) for t in texts):
+                raise ValueError()
+        except (ValueError, RecursionError):
+            self.close_connection = True
+            return reply(400, [])
+        try:
+            return reply(200, _moss_token_counts(texts))
+        except (ImportError, OSError, ValueError, KeyError, TypeError):
+            return reply(503, [])
+
     def do_POST(self):
+        if self.path == '/__wb_prompt_counts':
+            return self._prompt_counts()
+        if self.path in ('/__wb_codex/models', '/__wb_codex/chat'):
+            return codex_local.handle(self)
         if self.path.startswith(agent_api.PREFIX):
             return agent_api.handle(self)
+        if self.path == '/__wb_comfy_start':
+            port = self.server.server_address[1]
+            host = self.headers.get('Host', '').lower()
+            if (host not in ('127.0.0.1:%d' % port, 'localhost:%d' % port)
+                    or self.headers.get('Origin') != 'http://' + host
+                    or self.headers.get('X-WB-Action') != 'start-local-comfy'
+                    or self.headers.get('Transfer-Encoding')
+                    or self.headers.get('Content-Length', '0') != '0'):
+                self.close_connection = True
+                self._reply({'error': '仅支持本机工作台发起启动请求'}, 403)
+                return
+            self._reply(*_start_local_comfy())
+            return
         if self.path == '/__wb_save':
             self._save_images()
             return

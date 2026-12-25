@@ -19,6 +19,10 @@ desktop.ini
 # ---- 运行期产物 ----
 *.log
 node_modules/
+.vite/
+.vite-temp/
+.vitest/
+dist/
 
 # ---- 一次性改写脚本 / 导出的用户数据（不属于工作台本体，不入库）----
 _p[0-9]*.mjs

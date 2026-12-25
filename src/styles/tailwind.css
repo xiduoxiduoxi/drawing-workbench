@@ -1,0 +1,52 @@
+/* Phase 2: legacy controls keep app.css. No Preflight. */
+@import "tailwindcss/theme.css";
+@import "./tokens.css";
+@import "tailwindcss/utilities.css" source("..");
+@import "./ui.css";
+@import "./topbar.css";
+@import "./drawers.css";
+@import "./surfaces.css";
+@import "./moss-json.css";
+@import "./workbench.css";
+@import "./command-palette.css";
+@import "./cfx.css";
+@import "./reverse.css";
+@import "./comic.css";
+@import "./layout-editor.css";
+@import "./libraries.css";
+@source not "../../index.html";
+@source not "../../js";
+/* The prompt schema also contains a field named fixed. */
+@source not inline("fixed");
+
+@theme inline {
+  --color-bg: var(--bg);
+  --color-panel: var(--panel);
+  --color-panel2: var(--panel2);
+  --color-field: var(--field);
+  --color-line: var(--line);
+  --color-line2: var(--line2);
+  --color-txt: var(--txt);
+  --color-muted: var(--muted);
+  --color-faint: var(--faint);
+  --color-accent: var(--accent);
+  --color-accent-ink: var(--accent-ink);
+  --color-accent-soft: var(--accent-soft);
+  --color-sky: var(--sky);
+  --color-mist: var(--mist);
+  --color-ok: var(--ok);
+  --color-ok-soft: var(--ok-soft);
+  --color-warn: var(--warn);
+  --color-bad: var(--bad);
+  --color-bad-soft: var(--bad-soft);
+  --color-fixed: var(--fixed);
+  --color-fixed-ink: var(--fixed-ink);
+  --color-elevated: var(--surface-elevated);
+  --color-glass: var(--surface-glass);
+  --color-subtle: var(--surface-subtle);
+  --color-border-subtle: var(--border-subtle);
+  --color-border-strong: var(--border-strong);
+  --radius-panel: var(--r);
+  --radius-control: var(--r-sm);
+  --font-mono: var(--mono);
+}

@@ -86,10 +86,27 @@ const tplFams = (() => {
   return m;
 })();
 
-$('#libStat').textContent = `${TAGS.length} 标签 · ${TPLS.length} 模板 · ${CHARS.length} 角色`;
-$('#tabLibN').textContent = TAGS.length;
-$('#tabTplN').textContent = TPLS.length;
-$('#tabCharN').textContent = CHARS.length;
+// Retain probe results and other changes that arrive before the React module.
+const topbarSync = window.__WB_TOPBAR_SYNC__ = (() => {
+  let state = Object.freeze({
+    mainView: 'work', activeDrawer: null, logCount: 0, theme: 'light',
+    comfyStatus: 'idle', comfyText: 'ComfyUI 未连接', comfyStartAvailable: false,
+    comfyStarting: '', comfyPopOpen: false
+  });
+  const listeners = new Set();
+  return {
+    getSnapshot: () => state,
+    subscribe(listener) {
+      listeners.add(listener);
+      return () => listeners.delete(listener);
+    },
+    update(patch) {
+      if (Object.keys(patch).every(key => state[key] === patch[key])) return;
+      state = Object.freeze({ ...state, ...patch });
+      listeners.forEach(listener => listener());
+    }
+  };
+})();
 
 /* ---------------------------------------------------------------- 2. 配置 */
 /* 头部填充默认每次截多少字：现在的小说底本（data/local_fill.js）25224 字，24000 基本等于整段全发。
@@ -283,13 +300,26 @@ const ST = {
     ST.texts = Array.isArray(w.texts) ? w.texts : [];
     ST.caption = String(w.caption || '');
     ST.reply = w.reply || '';
+    if (typeof w.req === 'string') ST.req = w.req;
   }
 })();
 const saveWork = makeSaver(() => store.set('work', {
+  ...store.get('work', {}), req: ST.req,
   pos: ST.pos, neg: ST.neg, texts: ST.texts, caption: ST.caption, reply: ST.reply
 }), 400);
+/* 抽屉会补全字段、提供临时默认项。保存其他控件时，未编辑的预设组沿用磁盘原值。 */
+const presetGroups = ['ai', 'eng', 'ctx', 'cfx'];
+function presetView() {
+  return Object.fromEntries(presetGroups.map(k => [k, JSON.stringify(cfg[k])]));
+}
+let savedPresetView;
 const saveCfg = makeSaver(() => {
-  if (store.set('cfg', cfg) === false) { warnStoreFull(); return; }
+  const view = presetView(), raw = store.get('cfg', {}), next = { ...cfg };
+  for (const k of presetGroups) {
+    if (savedPresetView && view[k] === savedPresetView[k]) next[k] = raw[k];
+  }
+  if (store.set('cfg', next) === false) { warnStoreFull(); return; }
+  savedPresetView = view;
   markSaved();
 }, 250);
 /* localStorage 大约 5MB。预设里存了自定义填充文本后，几套加起来可能写不下；

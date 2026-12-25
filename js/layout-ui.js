@@ -21,7 +21,7 @@ const layoutEditor = (() => {
       </aside>
       <section class="ly-center">
         <div class="ly-row" id="lyTools"></div>
-        <div id="lyStage"><div id="lySheet"><canvas id="lyCanvas"></canvas><div id="lyOverlays"></div><div id="lyBoxes"></div></div></div>
+        <div id="lyStage" tabindex="-1"><div id="lySheet"><canvas id="lyCanvas"></canvas><div id="lyOverlays"></div><div id="lyBoxes"></div></div></div>
         <div class="ly-row ly-foot">
           <button class="btn mini" data-do="minus">−</button><button class="btn mini" data-do="zoom" id="lyZoom"></button><button class="btn mini" data-do="plus">＋</button>
           <label>底图 <input id="lyAlpha" type="range" min="0" max="100"></label>
@@ -229,9 +229,25 @@ const layoutEditor = (() => {
     $('[data-do="undo"]').disabled=!past.length;
     $('[data-do="redo"]').disabled=!future.length;
     draw();fit();
+    // 重建工具和图层列表后，被替换的按钮会把键盘焦点丢到 body。
+    if(dlg.open && document.activeElement===document.body) stage.focus({preventScroll:true});
   }
 
   const limits=l=>cells().find(c=>c.id===l.parent)?.box || [0,0,1,1];
+  // 移动分格时 setBox 会带着气泡一起移动，选中两者也只移动一次。
+  const movable=()=>selected.filter(j=>layers()[j]?.box&&!selected.some(k=>layers()[k]?.id && layers()[k].id===layers()[j].parent));
+  function nudge(dx,dy) {
+    const moves=[];
+    for(const j of movable()) {
+      const layer=layers()[j];
+      const box=C.transform(layer.box,'move',dx/book.w,dy/book.h,limits(layer),[[],[]],[0,0]);
+      if(box.some((v,i)=>v!==layer.box[i])) moves.push({layer,box});
+    }
+    if(!moves.length) return;
+    remember();
+    for(const {layer,box} of moves) M.setBox(layers(),layer,box);
+    render();
+  }
   function pick(i,multi=false) {
     if(multi && !selected.includes(i)) selected.push(i);
     else if(multi && selected.length>1) selected=selected.filter(j=>j!==i);
@@ -338,12 +354,13 @@ const layoutEditor = (() => {
     const hit=e.target.closest('[data-index]');
     if(!hit||e.button!==0||running) return;
     e.preventDefault();
+    stage.focus({preventScroll:true});
     const i=+hit.dataset.index,dir=e.target.dataset.dir||'move';
     if(letters && layers()[i].type==='cell') {pick(i);render();return;}
     if(e.ctrlKey||e.shiftKey||e.metaKey) {pick(i,true);render();return;}
     if(!selected.includes(i)||dir!=='move') pick(i);
     else idx=i;
-    const ids=selected.filter(j=>layers()[j]?.box&&!selected.some(k=>layers()[k]?.id && layers()[k].id===layers()[j].parent));
+    const ids=movable();
     const guides=[[0,.5,1],[0,.5,1]];
     layers().forEach((l,j)=>{
       if(!l.box||ids.includes(j)||ids.some(k=>layers()[k].id&&l.parent===layers()[k].id))return;
@@ -408,7 +425,8 @@ const layoutEditor = (() => {
     } else if(action==='uncast') delete l.cast;
     else if(action==='toggle') l.box=l.box?null:M.newLayer(l.type).box;
     else if(action==='remove') {
-      page().layers=list.filter(x=>x!==l&&!(l.id&&x.parent===l.id));
+      const parents=new Set(selected.map(i=>list[i]?.id).filter(Boolean));
+      page().layers=list.filter((x,i)=>!selected.includes(i)&&!parents.has(x.parent));
       pick(Math.max(0,Math.min(idx,layers().length-1)));
     } else if(action==='up'||action==='down') {
       const n=idx+(action==='up'?-1:1);
@@ -419,6 +437,7 @@ const layoutEditor = (() => {
     COMIC.book=clone(book);saveComic();saveComic.flush();
     const saved=store.get('comic',null);
     if(saved?.id!==COMIC.id || JSON.stringify(saved.book)!==JSON.stringify(book)) throw Error('漫画页存档写入失败');
+    cmSyncProgress();
   }
   async function generate() {
     const pos=compile(), label=`漫画页 ${book.at+1}`;
@@ -532,7 +551,7 @@ const layoutEditor = (() => {
       $('#lyCode textarea').value=compile();$('#lyCode').hidden=false;return;
     }
     if(id==='copy') return navigator.clipboard.writeText($('#lyCode textarea').value);
-    if(id==='back') {$('#lyCode').hidden=true;return;}
+    if(id==='back') {$('#lyCode').hidden=true;stage.focus({preventScroll:true});return;}
     if(id==='png') {
       const filename=`${cmFolderName()}_${String(book.at+1).padStart(3,'0')}.png`;
       const blob=await C.png(page(),book,mode);
@@ -558,7 +577,9 @@ const layoutEditor = (() => {
   dlg.addEventListener('cancel',e=>{e.preventDefault();close();});
   dlg.addEventListener('keydown',e=>{
     e.stopPropagation();
-    if(e.target.matches('textarea,input,select')||running||!$('#lyCode').hidden) return;
+    if(e.defaultPrevented||running||drag||!dlg.open||picker.open||!$('#lyCode').hidden) return;
+    if(window.__WB_LAYOUT_SHORTCUTS__) return window.__WB_LAYOUT_SHORTCUTS__(e,nudge);
+    if(e.target.closest('textarea,input,select,[contenteditable]')) return;
     if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='z') {
       e.preventDefault(); action(e.shiftKey?'redo':'undo').catch(error);
     }

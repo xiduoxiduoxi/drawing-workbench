@@ -3,6 +3,79 @@
    ========================================================================= */
 'use strict';
 
+/* 正文长度按 MOSS 的 Qwen3.5 词表统计，与接口上报的整轮用量分开。
+   同一轮渲染的多处计数合并发到本机。编辑器重画后，旧节点不会收到新结果。 */
+const promptTokens = (() => {
+  const cache = new Map(), waiting = new Map(), batch = [];
+  const local = ['127.0.0.1', 'localhost'].includes(location.hostname);
+  let timer = 0, serial = 0;
+  async function flush() {
+    timer = 0;
+    while (batch.length) {
+      const texts = [];
+      let chars = 0;
+      while (batch.length && texts.length < 64 && chars + batch[0].length <= 320000) {
+        const s = batch.shift();
+        texts.push(s);
+        chars += s.length;
+      }
+      let counts;
+      try {
+        const r = await fetch('/__wb_prompt_counts', {
+          method: 'POST', mode: 'same-origin', redirect: 'error', signal: AbortSignal.timeout(8000),
+          headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(texts)
+        });
+        if (r.ok) counts = await r.json();
+      } catch { /* 旧服务或离线时保留估算 */ }
+      texts.forEach((s, i) => {
+        const n = counts?.[i], exact = Number.isSafeInteger(n) && n >= 0;
+        if (exact && s.length <= 64000) {
+          if (cache.size >= 64) cache.delete(cache.keys().next().value);
+          cache.set(s, n);
+        }
+        const callbacks = waiting.get(s);
+        waiting.delete(s);
+        for (const done of callbacks) done(exact ? n : null);
+      });
+    }
+  }
+  function count(s, done) {
+    if (!s || cache.has(s)) return done(cache.get(s) || 0);
+    if (!local || s.length > 320000) return done(null);
+    if (!waiting.has(s)) {
+      waiting.set(s, []);
+      batch.push(s);
+      if (!timer) timer = setTimeout(flush, 90);
+    }
+    waiting.get(s).push(done);
+  }
+  function estimate(s) {
+    const ascii = (s.match(/[\x00-\x7f]/g) || []).length;
+    return Math.max(1, Math.round(ascii / 4 + (s.length - ascii) / 1.5));
+  }
+  function html(s, total = s.length) {
+    if (!s) return '0 Token';
+    if (total !== s.length) return '约 ' + Math.round(estimate(s) * total / s.length) + ' Token';
+    if (cache.has(s)) return cache.get(s) + ' Token';
+    const id = 'wbTk' + (++serial);
+    count(s, n => {
+      if (n == null) return;
+      const el = document.getElementById(id);
+      if (el) el.textContent = n + ' Token';
+    });
+    return `<span id="${id}">约 ${estimate(s)} Token</span>`;
+  }
+  return { count, html };
+})();
+function promptSizeHtml(text, suffix = '') {
+  const s = String(text ?? '');
+  return `${s.length} 字${suffix} · ${promptTokens.html(s)}`;
+}
+function toastCopiedSize(text) {
+  toast('已复制');
+  $('#toast').insertAdjacentHTML('beforeend', ' ' + promptSizeHtml(text));
+}
+
 /* ---------------------------------------------------------------- 3. 提示词拼装 */
 /* 画质/年代这类触发词里下划线是语义的一部分，不能按 Anima 惯例转空格 */
 const KEEP_UNDERSCORE = /^(?:score_\d+(?:_up)?|year_?\d{4})$/i;
@@ -65,7 +138,7 @@ function cleanCaption(s) {
   t = t.replace(/^(?:positive(?:\s*prompt)?|prompt|caption|正向提示词)\s*[:：]\s*/i, '').trim();
   return t;
 }
-/* 尺寸同步：宽 = 宽比 × 基础值，高 = 高比 × 基础值；实时刷新像素显示与 3 个预设高亮 */
+/* 兼容已有配置的比例与倍率，工作台直接编辑像素。预设高亮只看约分后的宽高比。 */
 function syncSizeUI() {
   const rw = Math.max(1, +cfg.params.rw || 9);
   const rh = Math.max(1, +cfg.params.rh || 16);
@@ -74,16 +147,23 @@ function syncSizeUI() {
   const h = Math.max(1, Math.round(rh * rb));
   cfg.params.rw = rw; cfg.params.rh = rh; cfg.params.rbase = rb;
   cfg.params.w = w; cfg.params.h = h; cfg.params.size = w + 'x' + h;
-  const ew = $('#ratioW'), eh = $('#ratioH'), eb = $('#ratioBase');
-  if (ew && document.activeElement !== ew) ew.value = rw;
-  if (eh && document.activeElement !== eh) eh.value = rh;
-  if (eb && document.activeElement !== eb) eb.value = rb;
-  const live = $('#sizeLive');
-  if (live) live.textContent = `${w}×${h}`;
+  const ew = $('#ratioW'), eh = $('#ratioH');
+  if (ew && ew.valueAsNumber !== w) ew.value = w;
+  if (eh && eh.valueAsNumber !== h) eh.value = h;
+  const g = gcdInt(w, h);
+  const ratio = `${w / g}:${h / g}`;
+  let matched = false;
   $$('#sizePresets [data-sp]').forEach(b => {
-    const p = SIZE_PRESETS.find(x => x.key === b.dataset.sp);
-    b.classList.toggle('on', !!(p && p.rw === rw && p.rh === rh && p.base === rb));
+    const active = b.dataset.sp === ratio;
+    b.classList.toggle('on', active);
+    b.setAttribute('aria-pressed', String(active));
+    if (active) matched = true;
   });
+  const live = $('#sizeLive');
+  if (live) {
+    live.hidden = matched;
+    live.textContent = matched ? '' : ratio;
+  }
 }
 function applySizeRatio(rw, rh, rbase, save) {
   cfg.params.rw = Math.max(1, +rw || 9);
@@ -101,7 +181,7 @@ function applySizeRatioFromWH(w, h, save) {
   applySizeRatio(r.rw, r.rh, r.rbase, save);
   return r;
 }
-/* AI 若给了建议画布，按比例×基础值同步到尺寸栏 */
+/* AI 若给了建议画布，将像素尺寸同步到尺寸栏 */
 function applyAiSize(v) {
   const m = String(v || '').match(/(\d{2,5})\s*[x×*]\s*(\d{2,5})/i);
   if (!m) return false;
@@ -165,7 +245,7 @@ function renderChips() {
 
   $('#aiNote').textContent = ST.reply || 'AI 的说明会显示在这里';
   renderMoss();
-  saveWork();
+  if (!wbHydrating) saveWork();
 }
 /* MOSS 流派下右栏换版式：三栏 tag 收起来，换成一个「正文」块。
    两套内容各自留着，切流派不会把另一边的东西删掉。 */
@@ -190,6 +270,7 @@ function renderMoss() {
   const cap = String(ST.caption || '');
   const ta = $('#mossCaption');
   if (ta && ta.value !== cap) ta.value = cap;
+  window.__WB_WORKBENCH_SYNC__?.syncCaption(cap);
   const view = $('#mossView');
   if (view) {
     /* 打字时每敲一下都会重渲预览，保留滚动位置，否则长正文看着看着就跳回顶 */
@@ -203,10 +284,9 @@ function renderMoss() {
     const t = cap;
     const j = mossJsonOf(t);
     const lines = t ? (t.match(/[。！？]|[.!?](?:\s|$)/g) || []).length : 0;
-    st.textContent = !t ? '还没有正文'
-      : j.ok ? `${t.length} 字 · 结构化 ${j.obj.items.length} 项（character ${(j.obj.items || []).filter(i => String(i && i.label).toLowerCase() === 'character').length}）${j.shot ? '' : ' · 缺 shot（动作与镜头）'}`
-        : j.is ? `${t.length} 字 · JSON 待修：${j.why}`
-          : `${t.length} 字 · 约 ${lines} 句`;
+    const desc = j.ok ? `结构化 ${j.obj.items.length} 项（character ${(j.obj.items || []).filter(i => String(i && i.label).toLowerCase() === 'character').length}）${j.shot ? '' : ' · 缺 shot（动作与镜头）'}`
+      : j.is ? `JSON 待修：${j.why}` : `约 ${lines} 句`;
+    st.innerHTML = t ? promptSizeHtml(t) + ' · ' + esc(desc) : '还没有正文';
   }
   /* 手写框的提示语跟着格式走：结构化预设下不能还教人「首句画风 + 4~12 句」 */
   if (ta && ta.dataset.fmt !== (on ? (mossJson() ? 'json' : 'prose') : 'off')) {
@@ -244,21 +324,21 @@ function renderFinal() {
     body.classList.remove('edit');
     body.removeAttribute('contenteditable');
     body.textContent = replay;
-    $('#finalStat').textContent = `${replay.length} 字`;
+    $('#finalStat').innerHTML = promptSizeHtml(replay);
     $('#finalFlag').textContent = '';
     return;
   }
 
   if (!text) {
     body.innerHTML = '<span class="empty">还没有内容</span>';
-    $('#finalStat').textContent = '0 字';
+    $('#finalStat').innerHTML = promptSizeHtml('');
     $('#finalFlag').innerHTML = '';
     return;
   }
   /* MOSS 正文是一段散文/JSON，不做固定词高亮（那是 tag 串才有的切分） */
   if (pdMoss()) {
     body.textContent = text;
-    $('#finalStat').textContent = `${text.length} 字`;
+    $('#finalStat').innerHTML = promptSizeHtml(text);
     $('#finalFlag').innerHTML = ST.override ? '<span class="tag-flag hand">已手改</span>' : '<span class="tag-flag">自然语言</span>';
     if (ST.mode === 'shot') st_lastShot = text;
     return;
@@ -279,7 +359,7 @@ function renderFinal() {
     body.textContent = text;
   }
   const pos = (text.match(/[^\s,]+/g) || []).length;
-  $('#finalStat').textContent = `${text.length} 字 / ${pos} 项`;
+  $('#finalStat').innerHTML = promptSizeHtml(text) + ` / ${pos} 项`;
   $('#finalFlag').innerHTML = (isShot && ST.override ? '<span class="tag-flag hand">已手改</span>' : '')
     + (isShot && cfg.fixed.posAt === 'pre' && fixedPosList().length ? '<span class="tag-flag">含固定词</span>' : '');
   if (ST.mode === 'shot') st_lastShot = text;

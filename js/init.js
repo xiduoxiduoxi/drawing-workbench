@@ -34,10 +34,14 @@ $('#charLock').addEventListener('input', e => { cfg.charLock = e.target.value; s
   if (!el) return;
   const clamp = h => Math.max(70, Math.min(520, Math.round(h)));
   if (cfg.charLockH) el.style.height = clamp(cfg.charLockH) + 'px';
-  let t = null, skip = 1;   /* 跳过「初始尺寸」这类程序造成的回调，只记用户拖出来的高度 */
+  let lastHeight = el.style.height;
+  let t = null;
   const onH = () => {
-    if (skip > 0) { skip--; return; }
-    const h = clamp(el.getBoundingClientRect().height);
+    /* 拖动手柄才会写入内联高度。并排时跟随需求框拉伸、切换窄屏或隐藏工作台都不应覆盖它。 */
+    if (el.style.height === lastHeight) return;
+    lastHeight = el.style.height;
+    if (!lastHeight) return;
+    const h = clamp(parseFloat(el.style.height));
     if (!h || Math.abs(h - (cfg.charLockH || 0)) < 2) return;
     cfg.charLockH = h;
     clearTimeout(t);
@@ -49,7 +53,6 @@ $('#charLock').addEventListener('input', e => { cfg.charLock = e.target.value; s
   /* 双击框沿恢复默认高度（拖歪了不用手动找） */
   el.addEventListener('dblclick', () => {
     if (!el.style.height) return;
-    skip++;
     el.style.height = '';
     cfg.charLockH = 0; saveCfg();
   });
@@ -74,23 +77,18 @@ if (sizePresetsEl) sizePresetsEl.addEventListener('click', e => {
   const p = SIZE_PRESETS.find(x => x.key === b.dataset.sp);
   if (p) applySizeRatio(p.rw, p.rh, p.base);
 });
-[['ratioW', 'rw'], ['ratioH', 'rh'], ['ratioBase', 'rbase']].forEach(([id, key]) => {
+[['ratioW', 'w'], ['ratioH', 'h']].forEach(([id, key]) => {
   const el = $('#' + id);
   if (!el) return;
-  el.addEventListener('input', e => {
-    const v = parseFloat(e.target.value);
-    if (!isFinite(v) || v <= 0) return;
-    cfg.params[key] = v;
-    syncSizeUI();
-    saveCfg();
-  });
-  el.addEventListener('change', e => {
-    const v = Math.max(1, Math.round(parseFloat(e.target.value) || cfg.params[key] || 1));
-    cfg.params[key] = v;
-    e.target.value = v;
-    syncSizeUI();
-    saveCfg();
-  });
+  const update = () => {
+    const v = el.valueAsNumber;
+    if (!Number.isSafeInteger(v) || v < 1 || v === cfg.params[key]) return;
+    if (key === 'w') applySizeWH(v, cfg.params.h);
+    else applySizeWH(cfg.params.w, v);
+  };
+  el.addEventListener('input', update);
+  el.addEventListener('change', update);
+  el.addEventListener('blur', () => { el.value = cfg.params[key]; });
 });
 const batchEl = $('#batch');
 if (batchEl) {
@@ -209,7 +207,7 @@ $('#btnGenImage').addEventListener('click', () => {
   generateImage();
 });
 document.addEventListener('keydown', e => {
-  if (e.key !== 'Escape') return;
+  if (e.key !== 'Escape' || e.defaultPrevented) return;
   if ($('#lightbox').classList.contains('on')) return;
   if (document.querySelector('.drawer.on')) return;
   if (typeof mainView !== 'undefined' && mainView === 'comic') {
@@ -253,47 +251,66 @@ if (styleChipsEl) styleChipsEl.addEventListener('click', e => {
 
 /* ---------------------------------------------------------------- 14. 主题 */
 function applyTheme() {
-  document.documentElement.setAttribute('data-theme', cfg.theme === 'dark' ? 'dark' : 'light');
+  const theme = cfg.theme === 'dark' ? 'dark' : 'light';
+  document.documentElement.dataset.theme = theme;
+  const select = $('#setTheme');
+  if (select) select.value = theme;
+  topbarSync.update({ theme });
 }
-$('#btnTheme').addEventListener('click', () => {
+function toggleTheme() {
   cfg.theme = cfg.theme === 'dark' ? 'light' : 'dark';
-  applyTheme(); saveCfg();
-});
+  applyTheme();
+  // Commit only this field, preserving unsaved edits and the user's preset groups.
+  const runtime = window.__WB_MODERN__;
+  const saved = runtime ? runtime.repo.updateCfg({ theme: cfg.theme })
+    : store.set('cfg', { ...store.get('cfg', {}), theme: cfg.theme });
+  if (!saved) warnStoreFull();
+}
 
 /* ---------------------------------------------------------------- 15. 初始化 */
 /* 从旧版 Prompt Forge（同一个 file:// 域的 localStorage）搬一次配置 */
 function migrateLegacy() {
   if (store.get('migrated', 0)) return;
-  let moved = [];
+  // 已有现代配置时不覆盖。旧版只搬实际可用的字段，不带入面板的临时默认预设。
+  try { if (localStorage.getItem('wb_cfg') !== null) return; } catch (e) { return; }
+  const moved = [], ai = {}, comfy = {}, params = {};
   try {
-    const ai = JSON.parse(localStorage.getItem('pg_ai_cfg_v2') || 'null');
-    if (ai) {
-      if (ai.base && !cfg.ai.base) cfg.ai.base = ai.base;
-      if (ai.model && (!cfg.ai.model || cfg.ai.model === DEF.ai.model)) cfg.ai.model = ai.model;
-      if (ai.key && !cfg.ai.key) { cfg.ai.key = ai.key; moved.push('AI Key'); }
+    const old = JSON.parse(localStorage.getItem('pg_ai_cfg_v2') || 'null');
+    if (old) {
+      if (old.base) ai.base = old.base;
+      if (old.model) ai.model = old.model;
+      if (old.key) ai.key = old.key;
+      if (Object.keys(ai).length) moved.push(ai.key ? 'AI Key' : 'AI');
     }
   } catch (e) {}
   try {
     const cf = JSON.parse(localStorage.getItem('pg_comfy_v1') || 'null');
     if (cf) {
-      if (cf.base && /8199/.test(cf.base)) cfg.comfy.base = 'http://127.0.0.1:8188';
-      if (cf.sampler) cfg.comfy.sampler = cf.sampler;
-      if (cf.scheduler) cfg.comfy.scheduler = cf.scheduler;
-      if (Array.isArray(cf.loras) && cf.loras.length) cfg.comfy.loras = cf.loras;
-      if (Array.isArray(cf.unet) === false && cf.clip) cfg.comfy.clip = cf.clip;
-      if (cf.steps) cfg.params.steps = cf.steps;
-      if (cf.cfg) cfg.params.cfg = cf.cfg;
-      moved.push('ComfyUI 参数');
+      if (cf.base && /8199/.test(cf.base)) comfy.base = DEF.comfy.base;
+      if (cf.sampler) comfy.sampler = cf.sampler;
+      if (cf.scheduler) comfy.scheduler = cf.scheduler;
+      if (Array.isArray(cf.loras) && cf.loras.length) comfy.loras = cf.loras;
+      if (!Array.isArray(cf.unet) && cf.clip) comfy.clip = cf.clip;
+      if (cf.steps) params.steps = cf.steps;
+      if (cf.cfg != null) params.cfg = cf.cfg;
+      if (Object.keys(comfy).length || Object.keys(params).length) moved.push('ComfyUI 参数');
     }
   } catch (e) {}
+  if (!moved.length) return;
+  Object.assign(cfg.ai, ai);
+  Object.assign(cfg.comfy, comfy);
+  Object.assign(cfg.params, params);
+  if (!store.set('cfg', { ai, comfy, params })) { warnStoreFull(); return; }
   store.set('migrated', 1);
-  if (moved.length) { saveCfg(); setTimeout(function () { toast('已从旧版导入：' + moved.join('、'), 3600); }, 600); }
+  setTimeout(function () { toast('已从旧版导入：' + moved.join('、'), 3600); }, 600);
 }
 
+let wbHydrating = true;
 function init() {
   migrateLegacy();
   applyTheme();
-  fillReqTpl();    // 需求框预填默认骨架（空的时候才填）
+  if (ST.req !== undefined) $('#req').value = ST.req;
+  else fillReqTpl();
   // 参数回填
   syncSizeUI();
   $('#steps').value = cfg.params.steps; $('#cfg').value = cfg.params.cfg; $('#batch').value = cfg.params.batch;
@@ -311,7 +328,6 @@ function init() {
   renderReqHisN(); // 「需求 · 历史」上的条数
   applyMidSplit(cfg.midSplit);   // 出图 / 本次历史 的上下占比
   syncSetForm();   // 设置表单开局就与 cfg 对齐（以前要等点开设置才回填）
-  saveCfg();       // 首次运行也落一份，避免「本地没有配置」的空白状态
   // 自动探测 ComfyUI（静默）
   setTimeout(async () => {
     await adoptServedBase();
@@ -321,6 +337,49 @@ function init() {
   }, 400);
 }
 init();
+savedPresetView = presetView();
+wbHydrating = false;
+// The raw Python page has no module loader. Deferred Vite entry runs before this event.
+document.addEventListener('DOMContentLoaded', () => {
+  const host = $('#wb-topbar-root');
+  if (!host || window.__WB_MODERN__ || host.childElementCount) return;
+  const labels = { work: '工作台', comic: '剧情连图', rev: '图片反推', lib: '词库', tpl: '模板',
+    char: '角色', cfx: '生图配置', ctx: '上下文配置', set: 'AI 与设置', eng: '破甲 / 防截断', log: '日志' };
+  host.innerHTML = '<div class="topbar"><div class="brand"><span class="logo"></span><b>绘图工作台</b></div>'
+    + '<nav class="tabs">' + Object.entries(labels).map(([v, label]) =>
+      '<button data-view="' + v + '">' + label + '</button>').join('') + '</nav>'
+    + '<div class="wrap-comfy"><button class="status" id="comfyStatus"><span class="dot"></span><span></span></button>'
+    + '<button id="btnStartComfy" hidden></button><div class="comfy-pop" id="comfyPop">'
+    + '<div class="cp-head">ComfyUI 连接<button id="btnCpClose" aria-label="关闭">×</button></div>'
+    + '<div class="cp-body"><code id="cpAddr"></code><div id="cpDiag"></div><div id="cpActs"></div>'
+    + '<div class="cp-tip" id="cpTip"></div></div></div></div>'
+    + '<button id="btnTheme" class="icon-btn" aria-label="切换深色/浅色"></button></div>';
+  const sync = () => {
+    const s = topbarSync.getSnapshot();
+    host.querySelectorAll('[data-view]').forEach(b => b.classList.toggle('on', b.dataset.view === (s.activeDrawer || s.mainView)));
+    $('#btnTheme').textContent = s.theme === 'dark' ? '☀' : '☾';
+    $('#comfyStatus .dot').className = 'dot ' + s.comfyStatus;
+    $('#comfyStatus span:last-child').textContent = s.comfyText;
+    $('#comfyPop').classList.toggle('on', s.comfyPopOpen);
+    const start = $('#btnStartComfy');
+    start.hidden = !s.comfyStartAvailable || s.comfyStatus === 'ok';
+    start.disabled = !!s.comfyStarting;
+    start.textContent = s.comfyStarting || '启动';
+  };
+  sync();
+  topbarSync.subscribe(sync);
+  host.addEventListener('click', e => {
+    const b = e.target.closest('button');
+    if (!b) return;
+    if (b.dataset.view) openDrawerByView(b.dataset.view);
+    else if (b.dataset.act) onComfyAction(b.dataset.act);
+    else if (b.id === 'btnTheme') toggleTheme();
+    else if (b.id === 'comfyStatus') onComfyStatusClick();
+    else if (b.id === 'btnCpClose') onCpCloseClick();
+    else if (b.id === 'btnStartComfy') onStartComfyClick();
+  });
+}, { once: true });
+
 window.WB = { cfg, ST, TAGS, TPLS, CHARS, searchTags, addPos, addNeg, renderChips, renderFinal,
   TOOLS, runTool, TPL_FAMILIES,
   splitTags, normTag, buildSystem, coreSystem, buildUserText, renderCtxStat, ctxActive,

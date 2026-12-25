@@ -60,6 +60,12 @@ def build_job(a, parser):
         job['requirement'] = a.requirement
     if a.action:
         job['mode'] = a.action
+    if a.rename_preset:
+        job.update(mode='preset_rename', renames=a.rename_preset)
+    for verb in ('create', 'delete', 'select'):
+        name = getattr(a, verb + '_preset')
+        if name is not None:
+            job.update(mode='preset_' + verb, name=name)
     if a.resources or a.search:
         job.update(mode='resources' if a.resources else 'search', kind=a.resources or a.search)
     if a.follow is not None or a.set_requirement is not None:
@@ -114,6 +120,11 @@ def main():
         action.add_argument('--' + flag, metavar='FILE')
     action.add_argument('--follow', metavar='TEXT', help='基于当前正文追问改稿')
     action.add_argument('--set-requirement', metavar='TEXT', help='只编辑需求框')
+    action.add_argument('--rename-preset', nargs=2, action='append', metavar=('OLD', 'NEW'),
+                        help='改名生图预设。可重复，全部校验通过才保存')
+    action.add_argument('--create-preset', metavar='NAME', help='从当前或 --preset 指定的生图预设新建')
+    action.add_argument('--delete-preset', metavar='NAME', help='删除指定生图预设')
+    action.add_argument('--select-preset', metavar='NAME', help='切换当前生图预设')
     source = parser.add_mutually_exclusive_group()
     source.add_argument('--set-caption', metavar='TEXT')
     source.add_argument('--caption-file', metavar='FILE', help='UTF-8 正文，- 表示标准输入')

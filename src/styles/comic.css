@@ -1,0 +1,83 @@
+#mainComic .cm-left, #cmParams, #cmParams .param-stack, #cmParams .fld, #cmParams select {
+  min-width: 0;
+  max-width: 100%;
+}
+#mainComic .cm-left { overflow-x: clip; }
+#cmParams select { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#mainComic .cm-bar { position: relative; }
+#mainComic .cm-bar:has(.cm-progress) #cmStat { display: none; }
+#cmStepTitle { order: -2; }
+#mainComic .cm-progress {
+  order: -1;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px 0;
+  color: var(--muted);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+#mainComic .cm-progress span { padding-inline: 8px; white-space: nowrap; }
+#mainComic .cm-progress span + span { border-left: 1px solid var(--line2); }
+#mainComic .cm-progress b { font: 600 12px var(--mono); color: var(--txt); }
+#mainComic .cm-progress[data-step="1"] span:first-child b,
+#mainComic .cm-progress[data-step="2"] span:nth-child(2) b,
+#mainComic .cm-progress[data-step="3"] span:nth-child(3) b,
+#mainComic .cm-progress[data-step="4"] span:nth-child(4) b { color: var(--accent); }
+#mainComic .cm-progress-track {
+  position: absolute;
+  inset: auto 0 -1px;
+  height: 3px;
+  overflow: hidden;
+  background: var(--accent-soft);
+  pointer-events: none;
+}
+#mainComic .cm-progress-track > div {
+  height: 100%;
+  background: var(--accent);
+  transform-origin: left;
+  transition: transform var(--dur-base) ease-out;
+}
+#mainComic .cm-progress-track:not([aria-valuenow]) > div {
+  width: 32%;
+  animation: cm-pending 1.25s ease-in-out infinite alternate;
+}
+@keyframes cm-pending { to { transform: translateX(215%); } }
+
+#mainComic .st-done { --cm-state: var(--ok); }
+#mainComic .st-prompt { --cm-state: var(--accent); }
+#mainComic .st-img { --cm-state: var(--warn); }
+#mainComic .st-err { --cm-state: var(--bad); }
+#mainComic .cm-card:not(.cm-target) {
+  border-color: color-mix(in srgb, var(--cm-state, var(--line)) 44%, var(--line));
+  border-inline-start-color: var(--cm-state, var(--line));
+}
+#mainComic .cm-card:focus-within { box-shadow: 0 0 0 2px var(--accent-soft), var(--shadow-sm); }
+#mainComic[data-step="2"] .cm-card-edit { gap: 12px 16px; }
+#mainComic .cm-f-row { gap: 6px; }
+#mainComic .cm-f-lbl { font-size: 12px; font-weight: 600; }
+#mainComic .cm-f-row:focus-within .cm-f-lbl { color: var(--accent); }
+#mainComic[data-step="2"] .cm-f-row textarea { padding: 9px 11px; line-height: 1.65; }
+#mainComic .cm-prompt-det:focus-within { border-color: var(--accent); }
+#mainComic[data-step="3"] textarea.cm-prompt {
+  display: block;
+  min-height: 10em;
+  padding: 10px 12px;
+  background: var(--field);
+  font: 13px/1.7 var(--mono);
+  font-variant-ligatures: none;
+  overflow-wrap: anywhere;
+}
+#mainComic [data-cm-act="copy"] {
+  padding: 4px 12px;
+  border: 1px solid var(--line2);
+  background: var(--panel);
+  color: var(--accent);
+}
+#mainComic [data-cm-act="copy"]:hover:enabled { background: var(--accent-soft); border-color: currentColor; }
+#mainComic[data-step="4"] .cm-card-body { grid-template-columns: minmax(0, 1fr); gap: 9px; }
+#mainComic[data-step="4"] .cm-shot-box { aspect-ratio: 4/5; max-height: 46dvh; background: var(--field); }
+#mainComic .cm-shot-foot { min-height: 36px; padding: 4px 8px; font-size: 11px; }
+#mainComic .cm-shot-nav { color: var(--txt); font: 600 12px var(--mono); gap: 6px; }
+#mainComic .cm-shot-nav button { width: 26px; height: 26px; font-size: 17px; color: var(--accent); }
+#mainComic[data-step="4"] .cm-card-acts .btn { min-height: 29px; padding-inline: 6px; }
+#mainComic[data-step="4"] .cm-title { max-width: none; }

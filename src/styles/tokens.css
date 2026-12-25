@@ -1,0 +1,44 @@
+/* 晨雾水榭 · The proxy serves the lake images from the site root. */
+:root {
+  --lake: url("/assets/lake-day.png");
+  --surface-elevated: color-mix(in srgb, var(--panel) 96%, var(--mist));
+  --surface-glass: color-mix(in srgb, var(--panel) 93%, transparent);
+  --surface-subtle: color-mix(in srgb, var(--panel2) 75%, var(--field));
+  --border-subtle: color-mix(in srgb, var(--line) 84%, transparent);
+  --border-strong: color-mix(in srgb, var(--line2) 80%, var(--sky));
+  --shadow-sm: 0 1px 3px #29549115, 0 2px 8px #3065ce08;
+  --shadow-md: 0 4px 14px #244c8e14, 0 1px 2px #31568812;
+  --shadow-popover: 0 14px 36px -8px #16386936, 0 2px 6px #233f7312;
+  --shadow-drawer: 0 26px 80px #10285838, 0 6px 24px #1c31521c;
+  --scrim: #0a193c55;
+  --radius-pill: 999px;
+  --radius-drawer: calc(var(--r) + 5px);
+  --ease-snappy: cubic-bezier(0.16, 1, 0.3, 1);
+  --dur-fast: 140ms;
+  --dur-base: 200ms;
+}
+
+/* 月夜湖光 */
+:root[data-theme="dark"] {
+  --lake: url("/assets/lake-night.png");
+  --surface-elevated: color-mix(in srgb, var(--panel) 92%, var(--sky));
+  --surface-glass: color-mix(in srgb, var(--panel) 95%, transparent);
+  --surface-subtle: color-mix(in srgb, var(--panel2) 83%, var(--mist));
+  --border-subtle: color-mix(in srgb, var(--line) 90%, transparent);
+  --border-strong: color-mix(in srgb, var(--line2) 78%, var(--sky));
+  --shadow-sm: 0 1px 4px #01081755;
+  --shadow-md: 0 4px 16px #01081766;
+  --shadow-popover: 0 14px 40px #01081780, inset 0 1px #c3dbff0a;
+  --shadow-drawer: 0 24px 80px #00091da8;
+  --scrim: #020b1c99;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :root { --dur-fast: 0ms; --dur-base: 0ms; }
+  :is(.wb-topbar, .wb-popup, .wb-overlay, .wb-dialog, .wb-focus, .wb-tabs),
+  :is(.wb-topbar, .wb-popup, .wb-dialog, .wb-switch, .wb-tabs) * {
+    animation: none !important;
+    transition: none !important;
+    scroll-behavior: auto !important;
+  }
+}

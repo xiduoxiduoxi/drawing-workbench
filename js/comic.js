@@ -648,9 +648,19 @@ function cmSyncRunBtn() {
   cmSyncBatchActions(cmWork());
 }
 
-function cmSyncBatchActions(work) {
+// 只发数字和状态，复用队列的判定，不把图片或分镜副本交给 React。
+function cmSyncProgress(work = cmWork(), generated = COMIC.panels.filter(p => p.imgs.length).length) {
+  window.__WB_COMIC_SYNC__?.update({
+    step: cmStep, expanded: !!COMIC.outline.trim(), total: COMIC.panels.length,
+    compiled: work.compiled.length, generated, pages: COMIC.book?.pages?.length || 0,
+    busy: cmPipeBusy || cmImgDraining || cmHelperBusy,
+    compiling: cmPipeBusy && !cmPipeImgQueue && !cmImgDraining
+  });
+}
+
+function cmSyncBatchActions(work, hasI = COMIC.panels.filter(p => p.imgs.length).length) {
+  cmSyncProgress(work, hasI);
   const hasP = work.compiled.length;
-  const hasI = COMIC.panels.some(p => p.imgs.length);
   const pending = work.prompts.length + work.images.length;
   const json = $('#btnCmPromptsOnly'), img = $('#btnCmImgsOnly');
   const finish = $('#btnCmFinish'), pages = $('#btnCmPages');
@@ -675,7 +685,7 @@ function cmSyncStat() {
   const hasI = COMIC.panels.filter(p => p.imgs.length > 0).length;
   const st = $('#cmStat');
   if (st) st.textContent = total ? `共 ${total} 格 · 待编译 ${total - work.compiled.length} · 已出图 ${hasI}` : '还没有分镜';
-  cmSyncBatchActions(work);
+  cmSyncBatchActions(work, hasI);
   const cn = $('#cmCharN');
   if (cn) cn.textContent = COMIC.chars.length ? `${COMIC.chars.length} 人` : '';
   const rd = $('#btnCmRead');
@@ -966,7 +976,7 @@ function cmCardHtml(p, i) {
           <details class="cm-prompt-det" data-cm-det="${esc(p.id)}" ${isOpen ? 'open' : ''}>
             <summary>
               <b>单行 MOSS JSON</b>
-              <span data-cm-plen>${hasP ? p.prompt.length + ' 字' : '未编译'}</span>
+              <span data-cm-plen>${hasP ? promptSizeHtml(p.prompt) : '未编译'}</span>
               <span class="sp"></span>
               <button type="button" class="btn-link" data-cm-act="copy" ${hasP ? '' : 'disabled'}>复制</button>
             </summary>
@@ -1043,7 +1053,7 @@ function cmPatchCard(id) {
   syncInp('[data-pnf="prompt"]', p.prompt);
 
   const plen = el.querySelector('[data-cm-plen]');
-  if (plen) plen.textContent = hasP ? p.prompt.length + ' 字' : '未编译';
+  if (plen) plen.innerHTML = hasP ? promptSizeHtml(p.prompt) : '未编译';
 
   const setDis = (act, dis) => {
     const bt = el.querySelector(`[data-cm-act="${act}"]`);
@@ -2732,7 +2742,7 @@ function cmExportMd() {
   const nm = $('#cmName');
   if (nm) nm.addEventListener('input', e => { COMIC.name = e.target.value; saveComic(); });
   const ol = $('#cmOutline');
-  if (ol) ol.addEventListener('input', e => { COMIC.outline = e.target.value; cmSyncWriting(); saveComic(); });
+  if (ol) ol.addEventListener('input', e => { COMIC.outline = e.target.value; cmSyncWriting(); cmSyncProgress(); saveComic(); });
   const ct = $('#cmCount');
   if (ct) ct.addEventListener('change', e => {
     COMIC.count = Math.max(1, Math.min(999, Math.round(+e.target.value || 6)));
@@ -3038,7 +3048,7 @@ function cmExportMd() {
       if (f !== 'prompt') cmSyncStat();
       if (f === 'prompt') {
         const plen = card.querySelector('[data-cm-plen]');
-        if (plen) plen.textContent = p.prompt.trim() ? p.prompt.length + ' 字' : '未编译';
+        if (plen) plen.innerHTML = p.prompt.trim() ? promptSizeHtml(p.prompt) : '未编译';
         const hasP = !!p.prompt.trim();
         const bc = card.querySelector('[data-cm-act="copy"]');
         if (bc) bc.disabled = !hasP;

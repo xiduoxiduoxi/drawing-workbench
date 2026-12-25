@@ -205,7 +205,18 @@ function syncAiStream() {
 /* 一套预设＝{name, kind, base, model, key}。发请求只读 cfg.ai.base/model/key/kind，
    所以切预设＝把预设灌进这几个字段，改字段＝顺手回写当前预设（切走再切回不丢）。
    旧版本只有一套配置，第一次跑会把它装成「默认」预设，用户无感。 */
-function aiKind() { return aiCfg().kind === 'gemini' ? 'gemini' : 'openai'; }
+function aiProtocol(kind) { return ['gemini', 'codex'].includes(kind) ? kind : 'openai'; }
+function aiKind() { return aiProtocol(aiCfg().kind); }
+function aiCodexPreset() {
+  const list = aiPresetList();
+  let p = list.find(p => p?.kind === 'codex');
+  if (!p) {
+    p = { name: aiPresetUniq('ChatGPT 订阅'), kind: 'codex', base: '', model: '', key: '',
+      project: '', auth: 'key', saJson: '', think: aiThinkNorm(null), stream: false };
+    list.push(p);
+  }
+  return p;
+}
 function aiPresetList() {
   if (!Array.isArray(cfg.ai.presets)) cfg.ai.presets = [];
   return cfg.ai.presets;
@@ -245,56 +256,32 @@ function aiPresetsInit() {
     cfg.ai.stream = !!p.stream;
   }
   /* 从旧版本升级上来：这三块原来都在 cfg.ctx（全局一份），先认预设里的，再认旧的，最后给默认 */
-  let dirty = false;
   if (!cfg.ai.anti || typeof cfg.ai.anti !== 'object') {
     const p = aiPresetCur();
     cfg.ai.anti = aiAntiNorm(p && p.anti ? p.anti : (cfg.ctx && cfg.ctx.anti));
     if (cfg.ctx && cfg.ctx.anti) delete cfg.ctx.anti;
-    dirty = true;
   }
   if (!cfg.ai.mix || typeof cfg.ai.mix !== 'object') {
     const p = aiPresetCur();
     cfg.ai.mix = aiMixNorm(p && p.mix ? p.mix : (cfg.ctx && cfg.ctx.mix));
     if (cfg.ctx && cfg.ctx.mix) delete cfg.ctx.mix;
-    dirty = true;
   }
   if (!cfg.ai.fill || typeof cfg.ai.fill !== 'object') {
     const p = aiPresetCur();
     cfg.ai.fill = aiFillNorm(p && p.fill ? p.fill : (cfg.ctx && cfg.ctx.fill));
     if (cfg.ctx && cfg.ctx.fill) delete cfg.ctx.fill;
-    dirty = true;
   }
-  /* 当前预设里还没有这几块（上一版只有 anti，或手改过 cfg）：把现值补进去，
-     否则切到别的预设再切回来就变成默认值了。
-     新增字段也要逐项查——只查「对象在不在」的话，老预设的 anti 对象一直在，
-     新加的字段就永远进不了快照 */
-  const cur = aiPresetCur();
-  if (cur && aiPresetStale(cur)) dirty = true;
-  /* 迁移结果立刻落到当前预设，否则切走再切回就丢了 */
-  if (dirty) { try { aiPresetStash(); saveCfg(); } catch (e) { } }
   return list;
-}
-/* 预设快照是否缺字段（缺一次就 stash 一次）。
-   ⚠️ 以后再加字段，一定要补进这里：只查「对象在不在」判断不出新字段缺失，
-   老预设会永远停在旧结构上，切走再切回来就退回默认值。 */
-function aiPresetStale(p) {
-  if (!p) return false;
-  const a = p.anti, m = p.mix, f = p.fill;
-  if (!a || !m || !f || !p.think) return true;
-  if (p.auth === undefined || p.saJson === undefined) return true;
-  if (p.stream === undefined) return true;
-  if (a.repair === undefined || a.resume === undefined || a.hint === undefined) return true;
-  return false;
 }
 function aiPresetStash() {
   const p = aiPresetCur();
   if (!p) return;
-  p.kind = cfg.ai.kind === 'gemini' ? 'gemini' : 'openai';
+  p.kind = aiProtocol(cfg.ai.kind);
   p.base = cfg.ai.base; p.model = cfg.ai.model; p.key = cfg.ai.key;
   p.project = cfg.ai.project || '';
   p.auth = cfg.ai.auth === 'sa' ? 'sa' : 'key';
   p.saJson = cfg.ai.saJson || '';
-  /* 用 ai*Norm 而不是 ai*()：后者在缺字段时会回头调 stash，绕成死循环 */
+  /* 快照只归一化本次编辑的值，不触发旧字段回填。 */
   p.anti = aiAntiNorm(cfg.ai.anti);
   p.mix = aiMixNorm(cfg.ai.mix);
   p.fill = aiFillNorm(cfg.ai.fill);
@@ -327,7 +314,9 @@ function renderAiPresets() {
   const q = $('#aiPresetQuick');
   if (q) q.title = `当前接口预设：${cfg.ai.current}${cfg.ai.model ? ' · ' + cfg.ai.model : ''}（设置 → AI 选词接口 里可新增/改名/删除）`;
   const h = $('#aiPresetHint');
-  if (h) h.textContent = `共 ${list.length} 套 · 当前「${cfg.ai.current}」· ${aiKind() === 'gemini' ? 'Gemini 协议' : 'OpenAI 兼容'} · ${aiPresetKeyTail()}`;
+  const info = cfg.ai.kind === 'codex' ? '本机 Codex · ChatGPT 登录'
+    : (cfg.ai.kind === 'gemini' ? 'Gemini 协议' : 'OpenAI 兼容') + ' · ' + aiPresetKeyTail();
+  if (h) h.textContent = `共 ${list.length} 套 · 当前「${cfg.ai.current}」· ${info}`;
   if (typeof revRenderOpts === 'function') { revRenderOpts(); if (typeof revSyncStat === 'function') revSyncStat(); }
   if (typeof cmRenderAiOpts === 'function') cmRenderAiOpts();
 }
@@ -338,6 +327,7 @@ function renderAiPresets() {
    反向同理：Gemini 的 global 留在「接口地址」里，OpenAI 会拼成 https://global/chat/completions。
    只换认得出是别家的值；用户自己填的区域名 / Gemini 代理 / 自建网关一律不动。 */
 function aiKindFix(kind) {
+  if (kind === 'codex') return '';
   const g = (kind === 'gemini');
   const base = String(cfg.ai.base || '').trim();
   const model = String(cfg.ai.model || '').trim();
@@ -365,8 +355,9 @@ function aiKindFix(kind) {
 }
 
 function applyAiKindUi() {
-  const g = aiKind() === 'gemini';
-  const k = $('#setAiKind'); if (k) k.value = g ? 'gemini' : 'openai';
+  const g = cfg.ai.kind === 'gemini', local = cfg.ai.kind === 'codex';
+  const k = $('#setAiKind'); if (k) k.value = aiProtocol(cfg.ai.kind);
+  for (const id of ['#setAiBase', '#setAiStream']) $(id).closest('.set-row').style.display = local ? 'none' : '';
   const lab = $('#setAiBaseLab'), tip = $('#setAiBaseTip');
   if (lab) lab.textContent = g ? '区域 / 域名' : '接口地址';
   if (tip) tip.textContent = g
@@ -375,9 +366,9 @@ function applyAiKindUi() {
   const b = $('#setAiBase');
   if (b) b.placeholder = g ? 'global（留空即可）' : 'https://api.deepseek.com';
   const mt = $('#setAiModelTip');
-  if (mt) mt.textContent = g ? '例 gemini-4-carbon / gemini-4-hydrogen（下面有速选）' : '例 deepseek-chat / gpt-4o-mini';
+  if (mt) mt.textContent = local ? '留空使用 Codex 默认模型' : g ? '例 gemini-4-carbon / gemini-4-hydrogen（下面有速选）' : '例 deepseek-chat / gpt-4o-mini';
   const mm = $('#setAiModel');
-  if (mm) mm.placeholder = g ? 'gemini-4-hydrogen' : 'deepseek-chat';
+  if (mm) mm.placeholder = local ? 'Codex 默认' : g ? 'gemini-4-hydrogen' : 'deepseek-chat';
   const rowP = $('#aiProjectRow');
   if (rowP) rowP.style.display = g ? '' : 'none';
   const rowA = $('#aiAuthRow');
@@ -386,7 +377,7 @@ function applyAiKindUi() {
   const rowSa = $('#aiSaRow');
   if (rowSa) rowSa.style.display = sa ? '' : 'none';
   const rowKey = $('#aiKeyRow');
-  if (rowKey) rowKey.style.display = sa ? 'none' : '';
+  if (rowKey) rowKey.style.display = sa || local ? 'none' : '';
   const pTip = $('#setAiProjectTip');
   if (pTip) pTip.textContent = sa ? '优先使用此处填写值；留空则自动读取服务账号 JSON 中的 project_id' : 'Vertex 标准端点用；快速模式 / AI Studio 留空';
   const selA = $('#setAiAuth');
@@ -403,7 +394,7 @@ function applyAiKindUi() {
       : '快速模式：填 AQ. / AIza，不需要项目与服务账号';
   }
   const h = $('#aiKindHint');
-  if (h) h.textContent = g
+  if (h) h.textContent = local ? '使用本机 Codex 的 ChatGPT 登录和订阅额度' : g
     ? 'AI Studio 填 generativelanguage.googleapis.com；Vertex 填项目与区域；AQ. 仅填区域'
     : '填到 /v1 即可，如 https://api.deepseek.com';
   const chips = $('#aiModelChips');
@@ -460,6 +451,7 @@ async function aiGetJson(url, headers, relayTarget, relayPath) {
   return d;
 }
 async function aiFetchModelList() {
+  if (cfg.ai.kind === 'codex') return (await codexPost('models', {})).models;
   const out = [];
   if (aiKind() !== 'gemini') {
     const base = String(cfg.ai.base || '').replace(/\/+$/, '');
@@ -681,7 +673,6 @@ function engGenesisCorridorOn() {
 }
 function engPresetsInit() {
   const list = engPresetList();
-  let dirty = false;
   if (!list.length) {
     /* 创世回廊直接吃当前这套现值：老配置一个字都不丢，切过去就是原来的行为 */
     list.push(engNorm({
@@ -696,29 +687,25 @@ function engPresetsInit() {
       mix: { mode: 'off' }, fill: null, meow: MEOW_DEF
     }));
     cfg.eng.current = '创世回廊';
-    dirty = true;
   } else {
     list.forEach((p, i) => { list[i] = engNorm(p); });
-    if (!engPresetCur()) { cfg.eng.current = list[0].name; dirty = true; }
+    if (!engPresetCur()) cfg.eng.current = list[0].name;
   }
   if (!cfg.ai.meow || typeof cfg.ai.meow !== 'object') {
     const cur = engPresetCur();
     cfg.ai.meow = meowNorm(cur && cur.meow ? cur.meow : null);
-    dirty = true;
   } else {
     /* 字段补全（老版本 / 手改过）：原地改，别换对象 —— 调用处写的是 cfg.ai.meow.x */
     const mm = cfg.ai.meow, nn = meowNorm(mm);
-    for (const k of Object.keys(nn)) if (mm[k] !== nn[k]) { mm[k] = nn[k]; dirty = true; }
+    for (const k of Object.keys(nn)) if (mm[k] !== nn[k]) mm[k] = nn[k];
   }
   if (!cfg.ai.genesis || typeof cfg.ai.genesis !== 'object') {
     const cur = engPresetCur();
     cfg.ai.genesis = genesisNorm(cur && cur.genesis ? cur.genesis : null);
-    dirty = true;
   } else {
     const gg = cfg.ai.genesis, ng = genesisNorm(gg);
-    for (const k of Object.keys(ng)) if (gg[k] !== ng[k]) { gg[k] = ng[k]; dirty = true; }
+    for (const k of Object.keys(ng)) if (gg[k] !== ng[k]) gg[k] = ng[k];
   }
-  if (dirty) { try { saveCfg(); } catch (e) { } }
   return list;
 }
 /* 把实时值写回当前引擎预设（改任何一个字段都要过这里） */
@@ -989,7 +976,7 @@ function syncAiThink() {
     const tail = ` · 只对「${cfg.ai.current}」这一套生效`;
     const meowNo = typeof engMeowOn === 'function' && engMeowOn() && meowNorm(cfg.ai.meow).noThink;
     const genNo = typeof engGenesisCorridorOn === 'function' && engGenesisCorridorOn() && genesisNorm(cfg.ai.genesis).noThink;
-    const ov = (lv === 'auto' && (meowNo || genNo)) ? `（当前被破甲引擎「${engCurName()}」的压制思考覆盖）` : '';
+    const ov = (cfg.ai.kind !== 'codex' && lv === 'auto' && (meowNo || genNo)) ? `（当前被破甲引擎「${engCurName()}」的压制思考覆盖）` : '';
     if (lv === 'auto') h.textContent = '默认（不传思考参数）' + tail + ov;
     else if (bad) h.textContent = `模型不支持 ${thinkParamTextFor(lv, cfg.ai.kind, cfg.ai.model)}，已回退默认` + tail + ov;
     else h.textContent = `当前档位：${thinkParamTextFor(lv, cfg.ai.kind, cfg.ai.model)}` + tail + ov;
@@ -998,6 +985,7 @@ function syncAiThink() {
 /* 不管「当前是否被跳过」都要算出来的参数串，给提示文案用 */
 function thinkParamTextFor(lv, kind, model) {
   if (!lv || lv === 'auto') return '';
+  if (kind === 'codex') return 'model_reasoning_effort=' + (lv === 'off' ? 'low' : lv);
   const k = kind ? (kind === 'gemini' ? 'gemini' : 'openai') : aiKind();
   if (k === 'gemini') {
     return thinkIsGemini3(model)
@@ -1039,7 +1027,7 @@ function aiPresetApply(name, quiet) {
   saveCfg();
   syncAiFields();
   const m = $('#aiTestMsg'); if (m) m.textContent = '';
-  if (!quiet) toast(`已切到「${p.name}」· ${p.model || '未填模型'}`);
+  if (!quiet) toast(`已切到「${p.name}」· ${p.model || (p.kind === 'codex' ? 'Codex 默认' : '未填模型')}`);
 }
 function aiPresetUniq(base) {
   const list = aiPresetList();

@@ -1,0 +1,107 @@
+import { act, fireEvent, waitFor } from '@testing-library/react'
+import { afterAll, expect, it, vi } from 'vitest'
+import { bootPage, disposePage, page } from '../legacyPage'
+
+afterAll(disposePage)
+
+it('boots the classic page and React entry without writes and keeps all Phase 4 controls on their original paths', async () => {
+  const storage = page.localStorage
+  expect(storage.length).toBe(0)
+  const writes = vi.spyOn(page.Storage.prototype, 'setItem')
+  const removes = vi.spyOn(page.Storage.prototype, 'removeItem')
+  const clears = vi.spyOn(page.Storage.prototype, 'clear')
+  bootPage()
+  const wb: { flushSave(): void; applyMidSplit(ratio: number): number } = Reflect.get(page, 'WB')
+  const names = Object.keys(wb)
+  expect(names).toHaveLength(417)
+  const el = (id: string) => document.getElementById(id)!
+  const key = (key: string, ctrlKey = false) => fireEvent.keyDown(document.activeElement!, { key, ctrlKey })
+  const flush = () => {
+    wb.flushSave()
+    page.__WB_MODERN__!.flushAll()
+  }
+
+  vi.stubGlobal('window', page)
+  await act(async () => { await import('@/main') })
+  flush()
+  expect(writes).not.toHaveBeenCalled()
+  expect(storage.getItem('wb_layout_ui')).toBeNull()
+  expect(storage.length).toBe(0)
+  for (const [id, label, previous, next] of [
+    ['mainSplit', '调整左栏宽度', '.col.left', '.col.mid'],
+    ['outputSplit', '调整历史与参数占比', '#histBox', '.col.right'],
+  ]) {
+    const bar = el(id)
+    expect(bar.previousElementSibling?.matches(previous)).toBe(true)
+    expect(bar.nextElementSibling?.matches(next)).toBe(true)
+    expect(bar.getAttribute('role')).toBe('separator')
+    expect(bar.getAttribute('aria-orientation')).toBe('vertical')
+    expect(bar.getAttribute('aria-label')).toBe(label)
+    expect(bar.tabIndex).toBe(0)
+    expect(bar.hidden).toBe(false)
+  }
+  const mid = el('midSplit')
+  expect(mid.previousElementSibling).toBe(el('stageBox'))
+  expect(mid.nextElementSibling).toBe(el('outputRow'))
+  // jsdom drops a unitless zero flex basis. Check the actual legacy assignments.
+  const stageFlex = vi.spyOn(el('stageBox').style, 'flex', 'set')
+  const rowFlex = vi.spyOn(el('outputRow').style, 'flex', 'set')
+  expect(wb.applyMidSplit(.6)).toBe(.6)
+  expect(stageFlex).toHaveBeenCalledWith('0.6 1 0')
+  expect(rowFlex).toHaveBeenCalledWith('0.4 1 0')
+  const preset = el('cfxPresetQuick')
+  const prompt = document.querySelector('#secMoss .moss-json')
+  expect(preset).toBeTruthy()
+  expect(prompt).toBeTruthy()
+
+  el('follow').focus()
+  const follow = vi.spyOn(el('btnFollowBoth'), 'click').mockImplementation(() => {})
+  const legacy = vi.fn()
+  el('follow').addEventListener('keydown', legacy)
+  key('Enter', true)
+  expect(follow).toHaveBeenCalledOnce()
+  expect(legacy).not.toHaveBeenCalled()
+  expect(key('k', true)).toBe(false)
+  expect(document.activeElement?.getAttribute('placeholder')).toBe('搜索预设、工具或操作…')
+  expect(document.querySelectorAll('.wb-command-list [aria-current="true"]')).toHaveLength(2)
+  key('Escape')
+  await waitFor(() => expect(document.activeElement).toBe(el('follow')))
+  key('k', true)
+  fireEvent.change(document.activeElement!, { target: { value: '需求历史' } })
+  key('Enter')
+  await waitFor(() => expect(document.activeElement).toBe(el('reqHisSearch')))
+  key('k', true)
+  key('Escape')
+  await waitFor(() => expect(document.activeElement).toBe(el('reqHisSearch')))
+  expect(el('drawerReqHis').classList.contains('on')).toBe(true)
+  key('Escape')
+  await waitFor(() => expect(document.activeElement).toBe(el('follow')))
+  await act(async () => {
+    page.openDrawerByView('comic')
+    page.openDrawerByView('work')
+    page.dispatchEvent(new page.Event('resize'))
+  })
+  flush()
+  expect(writes).not.toHaveBeenCalled()
+  expect(removes).not.toHaveBeenCalled()
+  expect(clears).not.toHaveBeenCalled()
+  expect(storage.length).toBe(0)
+
+  el('mainSplit').focus()
+  key('b', true)
+  expect(el('mainWork').dataset.leftCollapsed).toBe('true')
+  key('k', true)
+  fireEvent.change(document.activeElement!, { target: { value: '展开左栏' } })
+  key('Enter')
+  expect(el('mainWork').dataset.leftCollapsed).toBe('false')
+  flush()
+  expect(writes.mock.calls.map(([key]) => key)).toEqual(['wb_layout_ui', 'wb_layout_ui'])
+  expect(storage.getItem('wb_cfg')).toBeNull()
+  expect(el('cfxPresetQuick')).toBe(preset)
+  expect(document.querySelector('#secMoss .moss-json')).toBe(prompt)
+  expect(el('midSplit')).toBe(mid)
+  expect(stageFlex).toHaveBeenCalledTimes(1)
+  expect(rowFlex).toHaveBeenCalledTimes(1)
+  expect(Reflect.get(page, 'WB')).toBe(wb)
+  expect(Object.keys(wb)).toEqual(names)
+})

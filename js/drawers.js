@@ -411,14 +411,25 @@ function syncCharTools() {
   if (src) src.textContent = `animadex.net · ${CHARS.length.toLocaleString()} 角色`;
 }
 
-function renderCharGrid() {
+function charMatches() {
   const q = uniqKey($('#charSearch').value).split(' ').filter(Boolean);
-  const list = CHARS.filter(c => {
+  if (!charGame && !q.length) return CHARS;
+  return CHARS.filter(c => {
     if (charGame && c.cp !== charGame) return false;
     if (!q.length) return true;
     const h = charHay(c);
     return q.every(t => h.indexOf(t) >= 0);
   });
+}
+
+// 翻页沿用当前筛选结果，保留已有节点、滚动位置和卡片下标。
+let charResults = [];
+function renderCharGrid(append = false) {
+  const grid = $('#charGrid');
+  const more = append && grid.querySelector('[data-more="1"]');
+  if (!more) charResults = charMatches();
+  const list = charResults;
+  const start = more ? window.__charList.length : 0;
   const m = charMode();
   const slice = list.slice(0, charLimit);
   const nt = c => charTrigParts(c).length;
@@ -426,7 +437,8 @@ function renderCharGrid() {
   $('#charCount').textContent = list.length > slice.length
     ? `${list.length} 个（显示 ${slice.length}）` : `${list.length} 个`;
 
-  const cards = slice.map((c, i) => {
+  const cards = slice.slice(start).map((c, offset) => {
+    const i = start + offset;
     const on = m === 'lock' ? charLocked(c) : charPicked(c);
     const cls = on ? (m === 'lock' ? 'locked' : 'picked') : '';
     const n = charFill() === 'trig' ? nt(c) : charInsertList(c).length;
@@ -439,10 +451,16 @@ function renderCharGrid() {
     </div>`;
   }).join('');
 
-  const more = list.length > slice.length
-    ? `<button class="btn mini" data-more="1" style="grid-column:1/-1;width:100%;margin:4px 0">加载更多（还剩 ${list.length - slice.length}）</button>`
-    : '';
-  $('#charGrid').innerHTML = cards + more;
+  if (more) more.insertAdjacentHTML('beforebegin', cards);
+  else grid.innerHTML = cards;
+  if (list.length > slice.length) {
+    const button = more || document.createElement('button');
+    button.className = 'btn mini';
+    button.dataset.more = '1';
+    button.style.cssText = 'grid-column:1/-1;width:100%;margin:4px 0';
+    button.textContent = `加载更多（还剩 ${list.length - slice.length}）`;
+    if (!more) grid.append(button);
+  } else if (more) more.remove();
   window.__charList = slice;
   syncCharTools();
 }
@@ -496,6 +514,7 @@ function toggleCharLock(c) {
 }
 /* 外部模块（如连续漫画）借用角色库抽屉时挂一个回调；抽屉关闭时自动清掉 */
 let charPickCb = null;
+function charPickerActive() { return !!charPickCb; }
 function openCharPicker(cb, host) {
   charPickCb = typeof cb === 'function' ? cb : null;
   renderCharNav(); renderCharGrid();
@@ -514,7 +533,7 @@ function openCharPicker(cb, host) {
   $('#charSearch').focus();
 }
 $('#charGrid').addEventListener('click', e => {
-  if (e.target.closest('[data-more]')) { charLimit += 120; renderCharGrid(); return; }
+  if (e.target.closest('[data-more]')) { charLimit += 120; renderCharGrid(true); return; }
   const d = e.target.closest('[data-char]');
   if (!d) return;
   const c = (window.__charList || [])[+d.dataset.char];
@@ -542,7 +561,9 @@ $('#charGrid').addEventListener('click', e => {
 let ctxViewBack = '';
 let mainView = 'work';     /* 当前主视图：work（工作台）| comic（连续漫画） */
 function syncMainTabs() {
-  $$('.topbar [data-view]').forEach(x => x.classList.toggle('on', x.dataset.view === mainView));
+  const id = $('.drawer.on')?.id;
+  const activeDrawer = id === 'drawerCc' ? 'ctx' : id ? id.slice(6).toLowerCase() : null;
+  topbarSync.update({ mainView, activeDrawer });
 }
 function setMainView(v) {
   mainView = v === 'comic' ? 'comic' : 'work';
@@ -561,6 +582,7 @@ function setMainView(v) {
 function showDrawer(sel) {
   $$('.drawer').forEach(d => d.classList.remove('on'));
   $(sel).classList.add('on');
+  syncMainTabs();
 }
 function hideDrawers() {
   $$('.drawer').forEach(d => d.classList.remove('on'));
@@ -593,19 +615,22 @@ $$('.drawer').forEach(d => {
   });
 });
 document.addEventListener('keydown', e => {
-  if (e.key === 'Escape') {
+  if (e.key === 'Escape' && !e.defaultPrevented) {
+    if (topbarSync.getSnapshot().comfyPopOpen) {
+      e.preventDefault();
+      onCpCloseClick();
+      return;
+    }
+    if ($('.drawer.on, #lightbox.on')) e.preventDefault();
     const mossOpen = $('#drawerMoss') && $('#drawerMoss').classList.contains('on');
     hideDrawers(); closeLightbox();
     if (mossOpen) renderMoss();
   }
 });
 
-$('#tabs').addEventListener('click', e => {
-  const b = e.target.closest('button[data-view]');
-  if (!b) return;
-  const v = b.dataset.view;
+function openDrawerByView(v) {
+  if (comfyPopOpen()) closeComfyPop();
   if (v === 'work' || v === 'comic') { hideDrawers(); setMainView(v); return; }
-  $$('.topbar [data-view]').forEach(x => x.classList.toggle('on', x === b));
   if (v === 'rev') { revOpen(); return; }
   if (v === 'lib') openLib('add');
   if (v === 'tpl') { $('#tplNsfw').checked = !!cfg.nsfw; renderTplNav(); renderTplList(); showDrawer('#drawerTpl'); }
@@ -614,9 +639,8 @@ $('#tabs').addEventListener('click', e => {
   if (v === 'set') { syncSetForm(); showDrawer('#drawerSet'); }
   if (v === 'ctx') { openCc(); }
   if (v === 'cfx') { openCfx(); }
-});
-const btnComicViewEl = $('#btnComicView');
-if (btnComicViewEl) btnComicViewEl.addEventListener('click', () => { hideDrawers(); setMainView('comic'); });
+  if (v === 'eng') { engPresetsInit(); engSyncUi(); showDrawer('#drawerEng'); }
+}
 
 /* ---------------------------------------------------------------- 9. 选词操作 */
 function addPos(en) {

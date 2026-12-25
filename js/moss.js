@@ -447,7 +447,7 @@ function mossNegFlip(en) {
    只翻词表里的词，手写负向原样保留；不涉及界面（后面 init 会整片重渲染） */
 (function negLangOnLoad() {
   if (mossLang() !== 'en') return;
-  if (mossNegFlip(true)) saveWork();
+  mossNegFlip(true);  // 启动时只转换显示，不回写存档
 })();
 function mossNeg(level) {
   const lv = String(level || 'full').toLowerCase();
@@ -859,9 +859,20 @@ function mossNegList(level) {
 /* 合并「AI 按当前画面定制的负向（放最前面，权重最高）+ 精简画质/畸形/水印底词」：
    同时按当前正向正文执行 MOSS_NEG_DROP 冲突剔除与大小写去重。 */
 function mossNegMerge(aiNeg, posText) {
-  const pos = (String(posText != null ? posText : (ST.caption || '')) + ' ' + ST.pos.join(' ')).toLowerCase();
+  const caption = String(posText != null ? posText : (ST.caption || ''));
+  const pos = (mossJsonReverse() ? caption : caption + ' ' + ST.pos.join(' ')).toLowerCase();
   const drop = new Set();
   MOSS_NEG_DROP.forEach(r => { if (r.trig.test(pos)) r.drop.forEach(w => drop.add(w.toLowerCase())); });
+  // 偏分、正中分和真实刘海按整幅图避让，多人中任一人需要就不能全局压掉。
+  if (mossJson()) {
+    const protect = words => words.forEach(word => drop.add(word));
+    if (/\b(?:side[ -]?part(?:ed|ing)?|off[ -]cent(?:er|re) part(?:ed|ing)?|parted (?:to|on) (?:one|the) side)\b/i.test(pos))
+      protect(['side part', 'side parted', 'side parting', 'side-part', 'side-parted', 'side-parting']);
+    if (/\b(?:cent(?:er|re)|middle)[ -]?part(?:ed|ing)?\b/i.test(pos))
+      protect(['center part', 'center parted', 'center parting', 'center-parted', 'middle part', 'middle parting']);
+    if (/\b(?:wispy|curtain|parted|blunt|side-swept|thick|heavy) bangs\b/i.test(pos))
+      protect(['bangs', 'fringe', 'covered forehead', 'wispy bangs', 'curtain bangs', 'parted bangs']);
+  }
   const rawAi = Array.isArray(aiNeg) ? aiNeg : (typeof aiNeg === 'string' ? aiNeg.split(/[,，\n]/) : []);
   const aiToks = [];
   rawAi.forEach(item => {
@@ -934,22 +945,25 @@ function renderMossEditStat() {
   if (!el) return;
   const t = String(ST.caption || '');
   const lines = t ? (t.match(/[。！？]|[.!?](?:\s|$)/g) || []).length : 0;
-  el.textContent = t ? `${t.length} 字 · 约 ${lines} 句 · 约 ${tkEst(t)} tokens` : '还没有正文';
+  el.innerHTML = t ? promptSizeHtml(t) + ` · 约 ${lines} 句` : '还没有正文';
 }
 
 
-/* ---- MOSS 正文（自然语言流派）：抽屉里的 textarea 就是 ST.caption 的编辑器 ----
-   这里必须走 renderMoss()：以前只改了 #mossStat 的字数，右栏预览块和统计停在旧正文上，
-   表现就是「抽屉里是 A、右栏里是 B」两套内容，永远对不齐。 */
-$('#mossCaption').addEventListener('input', e => {
-  ST.caption = e.target.value;
+/* 抽屉和工作台共用输入路径。仅刷新预览时不会触发保存。 */
+function wbEditMossCaption(value) {
+  ST.caption = value;
   ST.override = '';
   if (typeof rewriteResetVer === 'function') rewriteResetVer();
   renderMoss();          /* 预览块 / 字数句数 / 提示 一起刷新（textarea 值相同不会被打断） */
   renderFinal();
   saveWork();
+}
+$('#mossCaption').addEventListener('input', e => wbEditMossCaption(e.target.value));
+$('#btnMossCopy').addEventListener('click', () => {
+  const text = String(ST.caption || '').trim();
+  if (!text) return toast('还没有正文');
+  copyText(text);
 });
-/* 右栏只剩「编辑」：输入框搬到抽屉里了（#mossCaption 现在在 #drawerMoss 里） */
 $('#btnMossEdit').addEventListener('click', openMossEdit);
 $('#mossView').addEventListener('click', openMossEdit);
 $('#btnMossCopy2').addEventListener('click', () => ccCopyText(String(ST.caption || '').trim(), '已复制正文'));

@@ -44,11 +44,25 @@ function shotImgUrl(url, savedPath, preferLocal) {
   }
   return comfyUrl() + url;
 }
+function shotStageMeta(meta, index, count) {
+  const stage = meta?.outputStages?.[index] ?? meta?.sampleStage ?? (meta?.pass2
+    ? (meta.pass2.saveFirst && count === 2 && index === 0 ? 1 : 2) : 0);
+  return stage ? { ...meta, sampleStage: stage, firstOutput: stage === 1 } : meta;
+}
+function sampleStageBadge(stage) {
+  if (stage === 'direct') return '<span class="sample-stage" data-pass="direct">直出</span>';
+  if (stage !== 1 && stage !== 2) return '';
+  return `<span class="sample-stage" data-pass="${stage}">${stage === 1 ? '一采' : '二采'}</span>`;
+}
+function shotSeed(meta) {
+  const second = meta?.sampleStage === 2 ? meta.pass2?.seed : null;
+  return second != null && second !== '' ? second : meta?.seed;
+}
 function shotFigure(url, meta, i) {
   const sv = (meta && meta.savedPath) || '';
   const dl = !!(meta && meta.downloading);
   const full = dl ? '' : shotImgUrl(url, sv, !!(meta && meta.remote));
-  const seedTxt = String((meta && meta.seed) || '');
+  const seedTxt = String(shotSeed(meta) ?? '');
   const took = (meta && meta.took) || 0;
   const lbl = (meta && meta.label) || '';      /* 随机组合时写着「角色 × 模板」 */
   const tip = [lbl, dl ? '后台下载中…' : (sv ? '已保存到 ' + sv : ''), took ? '耗时 ' + fmtSec(took) : '', seedTxt ? 'seed ' + seedTxt : '']
@@ -56,7 +70,7 @@ function shotFigure(url, meta, i) {
   const body = dl
     ? `<div class="shot-wait"><span class="spin"></span>下载中…</div>`
     : `<img src="${esc(full)}" alt="结果 ${i + 1}" loading="lazy">`;
-  return `<figure data-shot="${i}" title="${esc(tip)}">${body}
+  return `<figure data-shot="${i}" title="${esc(tip)}">${body}${sampleStageBadge(meta?.sampleStage)}
       <figcaption>${lbl ? `<span class="lbl" title="${esc(lbl)}">${esc(lbl)}</span>` : ''}<span>#${i + 1}${took ? ' · ' + fmtSec(took) : ''}${dl ? ' · 下载中' : (sv ? ' · 已存' : '')}</span>
       <span class="sd" title="${esc(seedTxt)}">${esc(seedTxt)}</span></figcaption></figure>`;
 }
@@ -66,6 +80,7 @@ function appendShot(url, meta) {
   shotList.push({ full: meta.downloading ? '' : shotImgUrl(url, meta.savedPath), meta });
   const i = shotList.length - 1;
   $('#imgs').insertAdjacentHTML('beforeend', shotFigure(url, meta, i));
+  if (window.__WB_COMPARE_SYNC__?.compareMode) markCompareFigure($('#imgs').lastElementChild, shotList[i].full);
   $('#stagePh').classList.add('hidden');
   syncImgsMax();
   return i;
@@ -80,6 +95,7 @@ function finishShotDownload(batchId, idx, url, savedPath) {
   item.full = shotImgUrl(url, item.meta.savedPath, !!(item.meta && item.meta.remote));
   const old = $(`#imgs figure[data-shot="${idx}"]`);
   if (old) old.outerHTML = shotFigure(url, item.meta, idx);
+  if (window.__WB_COMPARE_SYNC__?.compareMode) renderComparePicks();
 }
 function renderImages(urls, info) {
   info = info || {};
@@ -87,7 +103,7 @@ function renderImages(urls, info) {
   urls.forEach((u, i) => appendShot(u, {
     pos: ST.override || composeShot(), neg: composeNeg(true),
     seed: cfg.seed, w: currentSize().w, h: currentSize().h,
-    steps: +cfg.params.steps, cfg: +cfg.params.cfg,
+    steps: +cfg.params.steps, cfg: +cfg.params.cfg, sampler: cfg.comfy.sampler, scheduler: cfg.comfy.scheduler,
     loras: stackLoras(), base: cfg.comfy.sel,
     req: String(($('#req') && $('#req').value) || '').trim(), lock: String(cfg.charLock || '').trim(),
     took: info.took || 0, savedPath: (info.saved || [])[i] || ''
@@ -102,14 +118,14 @@ function renderImages(urls, info) {
    现在灯箱打开历史文件时顺手解析这块：提示词 / 参数 / LoRA 都能回填。
    ⚠️「需求」（左侧那框的中文原文）不在 PNG 里，历史图救不回来；
       只有往后新存的图才可能带上（要改保存逻辑，另说）。 */
-const pngMetaCache = new Map();          /* full URL → meta|null，同一张来回翻只读一次 */
+const pngMetaCache = new Map();          /* 缩略图和灯箱共用一次 PNG 头读取 */
 function pngDec(u8, latin) {
   try { return new TextDecoder(latin ? 'latin1' : 'utf-8').decode(u8); } catch (e) { return ''; }
 }
 /* 只认文本块，不碰 IDAT：ComfyUI 把它们放在 IDAT 前面，拿到 prompt 就可以不读了。
    tEXt 是 key\0正文（ComfyUI 实际塞的是 UTF-8，按规范该是 latin-1，两种都试）；
    iTXt 是 key\0压缩标志\0压缩方式\0语言\0译名\0正文(UTF-8)。zTXt 压缩过，这里不解。 */
-function pngTextParse(u8) {
+function pngTextParse(u8, size) {
   const out = {}, SIG = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
   if (u8.length < 8) return { text: out, done: false };
   for (let i = 0; i < 8; i++) if (u8[i] !== SIG[i]) return { text: out, done: true };
@@ -120,7 +136,12 @@ function pngTextParse(u8) {
     const len = dv.getUint32(p);
     const type = String.fromCharCode(u8[p + 4], u8[p + 5], u8[p + 6], u8[p + 7]);
     const s = p + 8, e = s + len;
+    if (type === 'IDAT' && out.prompt) return { text: out, done: true };
     if (e > u8.length) return { text: out, done: false };     /* 块还没收全，等下一段 */
+    if (size && type === 'IHDR' && len === 13) {
+      size.w = dv.getUint32(s);
+      size.h = dv.getUint32(s + 4);
+    }
     if (type === 'tEXt' || type === 'iTXt') {
       const body = u8.subarray(s, e);
       const z = body.indexOf(0);
@@ -139,16 +160,15 @@ function pngTextParse(u8) {
     }
     p = e + 4;                                                /* 跳过 CRC */
     if (type === 'IEND') return { text: out, done: true };
-    if (type === 'IDAT' && out.prompt) return { text: out, done: true };
   }
   return { text: out, done: false };
 }
 /* 边下边解：prompt 块在文件头部，通常读完 1~2 个分片就够了，不用把 1.3MB 全拉下来 */
-async function readPngText(url) {
+async function readPngText(url, size) {
   const r = await fetch(url);
   if (!r.ok) throw new Error('HTTP ' + r.status);
   if (!r.body || !r.body.getReader) {
-    return pngTextParse(new Uint8Array(await r.arrayBuffer())).text;
+    return pngTextParse(new Uint8Array(await r.arrayBuffer()), size).text;
   }
   const rd = r.body.getReader();
   let buf = new Uint8Array(0), got = null;
@@ -158,18 +178,18 @@ async function readPngText(url) {
       if (st.value && st.value.length) {
         const nb = new Uint8Array(buf.length + st.value.length);
         nb.set(buf, 0); nb.set(st.value, buf.length); buf = nb;
-        const res = pngTextParse(buf);
+        const res = pngTextParse(buf, size);
         if (res.done) { got = res.text; break; }
         if (buf.length > 6 * 1024 * 1024) { got = res.text; break; }   /* 兜底：别为一张怪图卡住 */
       }
-      if (st.done) { got = pngTextParse(buf).text; break; }
+      if (st.done) { got = pngTextParse(buf, size).text; break; }
     }
   } finally { try { rd.cancel(); } catch (e) { } }
   return got || {};
 }
 /* 把 ComfyUI 的 API 工作流折成灯箱用的 meta（和本次出图那份同形，回填逻辑直接复用）。
    两套架构都认：Anima/普通 KSampler 一套；MOSS/Flux2（CFGGuider + RandomNoise + Flux2Scheduler）一套。 */
-function wfMetaOfPrompt(txt) {
+function wfMetaOfPrompt(txt, file) {
   let j = null;
   try { j = JSON.parse(String(txt || '')); } catch (e) { return null; }
   const g = (j && j.prompt) ? j.prompt : j;                 /* 也有包一层 {prompt:{…}} 的 */
@@ -220,33 +240,60 @@ function wfMetaOfPrompt(txt) {
   if (uid && inp(uid).unet_name) meta.base = 'unet:' + inp(uid).unet_name;
   else if (cid && inp(cid).ckpt_name) meta.base = 'ckpt:' + inp(cid).ckpt_name;
   meta.loras = cfxWfLoras(JSON.stringify(g));   /* 和出图时同一套抽取：LoraLoader / LoraStack 都认 */
-  return meta.pos || meta.loras.length ? meta : null;
+  Object.assign(meta, cfxPass2Meta(g));
+  if (file) {
+    meta.sampleStage = savedImageStage(g, meta, file);
+    meta.firstOutput = meta.sampleStage === 1;
+  }
+  return meta.pos || meta.loras.length || meta.sampleStage ? meta : null;
+}
+/* 成对保存的两张 PNG 具有同一份工作流。先对照各自的 SaveImage 前缀；
+   另存改名后，只在尺寸能区分两段时回退到实际像素。 */
+function savedImageStage(wf, meta, file) {
+  const outputs = Object.keys(wf).filter(id => wf[id]?.class_type === 'SaveImage');
+  if (outputs.length === 1) return imageOutputStage(wf, outputs[0]);
+  const matches = outputs.filter(id => {
+    const prefix = String(wf[id].inputs?.filename_prefix || '').split(/[\\/]/).pop();
+    return prefix && file.name.startsWith(prefix + '_') && /^\d/.test(file.name.slice(prefix.length + 1));
+  });
+  if (matches.length === 1) return imageOutputStage(wf, matches[0]);
+  if (meta.pass2?.saveFirst && meta.w && meta.h && meta.pass2.scale > 1) {
+    const w = Math.floor(meta.w / 16) * 16, h = Math.floor(meta.h / 16) * 16;
+    const w2 = Math.floor(Math.round(w * meta.pass2.scale) / 16) * 16;
+    const h2 = Math.floor(Math.round(h * meta.pass2.scale) / 16) * 16;
+    if (w2 !== w || h2 !== h) {
+      if (file.w === w && file.h === h) return 1;
+      if (file.w === w2 && file.h === h2) return 2;
+    }
+  }
+  return 0;
 }
 async function histMetaOf(it) {
   const f = it.file || {};
   if (!/\.png$/i.test(String(f.name || ''))) return null;     /* JPG / WEBP 里没有文本块 */
-  let t = null;
-  try { t = await readPngText(it.full); } catch (e) { return null; }
-  if (!t || !t.prompt) return null;
-  return wfMetaOfPrompt(t.prompt);
+  const file = { name: f.name };
+  const t = await readPngText(it.full, file);
+  return t?.prompt ? wfMetaOfPrompt(t.prompt, file) : null;
+}
+function cachedHistMeta(it) {
+  if (!pngMetaCache.has(it.full)) {
+    if (pngMetaCache.size >= 256) pngMetaCache.delete(pngMetaCache.keys().next().value);
+    pngMetaCache.set(it.full, histMetaOf(it).catch(() => {
+      pngMetaCache.delete(it.full);
+      return null;
+    }));
+  }
+  return pngMetaCache.get(it.full);
 }
 /* 首次打开这张历史文件时读一次；读完就地刷新灯箱（不动图片，只是按钮和 LoRA 行变了） */
 function ensureFileMeta(it) {
   if (!it || !it.file || it.meta !== undefined || it.metaLoading) return;
-  /* 命中缓存也要让灯箱重画一次：showLb 先按「还没读」把按钮禁掉了，不重画会一直灰着 */
-  const redraw = () => { if (lbItems[lbAt] === it && $('#lightbox').classList.contains('on')) showLb(); };
-  if (pngMetaCache.has(it.full)) {
-    it.meta = pngMetaCache.get(it.full) || null;
-    return void setTimeout(redraw, 0);          /* 挪出当前 showLb 的调用栈，别递归 */
-  }
   it.metaLoading = true;
-  const set = m => {
+  cachedHistMeta(it).then(m => {
     it.metaLoading = false;
     it.meta = m || null;
-    pngMetaCache.set(it.full, it.meta);
-    redraw();
-  };
-  histMetaOf(it).then(set).catch(() => set(null));
+    if (lbItems[lbAt] === it && $('#lightbox').classList.contains('on')) showLb();
+  });
 }
 
 /* ---------------- 灯箱：预览 / 左右翻页 / 回填 ---------------- */
@@ -307,12 +354,16 @@ function showLb() {
   if (it.comicShot) cmLoadPreview(preview, it.comicShot, it);
   else preview.src = it.full;
   const w = m.w || currentSize().w, h = m.h || currentSize().h;
+  const stage = m.sampleStage ?? it.file?.sampleStage;
+  const p = stage === 2 && m.pass2;
+  const passInfo = p
+    ? '<span id="lbPassSize"></span> · ' + esc(`${p.steps} 步 · CFG ${p.cfg} · 降噪 ${p.denoise} · ${p.scale}×`) : '';
   const fromHist = it.gi != null;   /* 来自「本次历史」的图才有组号 */
   if (it.file) {
     /* 历史文件的出图记录藏在 PNG 里：先按「还没读」显示，读完再补 seed / 尺寸 */
     const f = it.file, fm = it.meta;
     const tail = fm
-      ? ((fm.seed ? ` · seed ${esc(String(fm.seed))}` : '') + (fm.w && fm.h ? ` · ${fm.w}×${fm.h}` : ''))
+      ? ((shotSeed(fm) != null ? ` · seed ${esc(String(shotSeed(fm)))}` : '') + (fm.w && fm.h ? ` · ${fm.w}×${fm.h}` : '') + passInfo)
       : (fm === undefined ? ' · <span class="lbmore">正在读 PNG 里的出图记录…</span>'
         : ' · <span class="lbmore">这张图里没有出图记录</span>');
     $('#lbInfo').innerHTML =
@@ -324,13 +375,23 @@ function showLb() {
       (fromHist ? `<span class="lb-from">历史 · 第 ${it.gi + 1} 组</span> · ` : '')
       + `<span class="lb-count">${lbAt + 1}/${lbItems.length}</span>`
       + (m.label ? ` · ${esc(m.label)}` : '')
-      + ` · seed ${m.seed || cfg.seed || '-'} · ${w}×${h}`
+      + ` · seed ${esc(String(shotSeed(m) ?? cfg.seed ?? '-'))} · ${w}×${h}` + passInfo
       + (m.took ? ` · 耗时 ${fmtSec(m.took)}` : '')
       + (it.saved ? ` · 已存 ${esc(it.saved)}` : '');
+  }
+  $('#lbInfo').insertAdjacentHTML('afterbegin', sampleStageBadge(stage));
+  if (p && !it.comicShot) {
+    const dims = $('#lbPassSize');
+    const actualSize = () => {
+      if (dims && preview.naturalWidth) dims.textContent = ` → ${preview.naturalWidth}×${preview.naturalHeight}`;
+    };
+    if (preview.complete) actualSize();
+    else preview.onload = actualSize;
   }
   $('#lbPrev').disabled = lbAt <= 0;
   $('#lbNext').disabled = lbAt >= lbItems.length - 1;
   $('#lbBackfill').disabled = !it.meta;
+  renderLbCompare();
   renderLbReq(it.meta);
   renderLbLora(it.meta);
   if (it.file) ensureFileMeta(it);      /* 历史文件：PNG 里的出图记录读到就自动补上 */
@@ -352,12 +413,53 @@ function lbGo(d) {
 function shotsAsItems() {
   return shotList.map(s => ({ full: s.full, meta: s.meta, saved: (s.meta && s.meta.savedPath) || '' }));
 }
+/* 对比只保存原图地址和当时的记录。重排缩略图、翻页或换日期都不依赖旧下标。 */
+function markCompareFigure(fig, full) {
+  const index = window.__WB_COMPARE_SYNC__?.picks.findIndex(p => p.id === full) ?? -1;
+  if (index >= 0) fig.dataset.compare = index === 0 ? 'A' : 'B';
+  else if (fig.hasAttribute('data-compare')) delete fig.dataset.compare;
+}
+function renderLbCompare() {
+  const a = window.__WB_COMPARE_SYNC__?.picks[0], current = lbItems[lbAt];
+  $('#lbCompare').textContent = a && a.full !== current?.full ? '作为 B 对比' : '选为对比';
+  $('#lbCompare').disabled = !current?.full || a?.full === current.full;
+}
+function renderComparePicks() {
+  const sync = window.__WB_COMPARE_SYNC__;
+  $('#btnHistCompare').classList.toggle('hidden', !sync);
+  $('#lbCompare').classList.toggle('hidden', !sync);
+  $('#btnHistCompare').setAttribute('aria-pressed', String(!!sync?.compareMode));
+  renderLbCompare();
+  const files = histActiveDay()?.files;
+  $$('#hist figure, #imgs figure').forEach(fig => {
+    const { shot, fidx } = fig.dataset;
+    const full = shot != null ? shotList[shot]?.full
+      : fidx != null ? files?.[fidx]?.full : fig.querySelector('img')?.getAttribute('src');
+    markCompareFigure(fig, full);
+  });
+}
+function pickForCompare(it) {
+  if (!it?.full) return;
+  window.__WB_COMPARE_SYNC__?.pick({
+    id: it.full, full: it.full, thumb: it.thumb, label: it.file?.name || it.meta?.label,
+    meta: it.meta, file: it.file, resolveMeta: it.file ? () => cachedHistMeta(it) : undefined
+  });
+}
+function previewOrCompare(items, index) {
+  if (window.__WB_COMPARE_SYNC__?.compareMode) pickForCompare(items[index]);
+  else openLightbox(items, index);
+}
+$('#btnHistCompare').addEventListener('click', () => window.__WB_COMPARE_SYNC__?.toggle());
+$('#lbCompare').addEventListener('click', () => {
+  pickForCompare(lbItems[lbAt]);
+  if (window.__WB_COMPARE_SYNC__?.picks.length === 2) closeLightbox();
+});
 $('#imgs').addEventListener('click', e => {
   const f = e.target.closest('[data-shot]');
   if (!f) return;
   const idx = +f.dataset.shot;
   if (shotList[idx] && shotList[idx].meta && shotList[idx].meta.downloading) return;
-  openLightbox(shotsAsItems(), idx);
+  previewOrCompare(shotsAsItems(), idx);
 });
 $('#lbPrev').addEventListener('click', e => { e.stopPropagation(); lbGo(-1); });
 $('#lbNext').addEventListener('click', e => { e.stopPropagation(); lbGo(1); });
@@ -377,8 +479,16 @@ function backfillMeta(m) {
   ST.reqLinked = false;
   if (typeof rewriteResetVer === 'function') rewriteResetVer();
   ST.neg = splitTags(m.neg || '').filter(x => splitTags(cfg.fixed.neg).indexOf(x) < 0);
-  if (m.seed) cfg.seed = m.seed;
+  if (m.seed != null) cfg.seed = m.seed;
   let cfxChanged = false;
+  // 先切到历史图所属的模式再回填步数和 CFG。两段图的一采中间图也属于二采模式。
+  const restorePass2 = m.pass2 && m.pass2Moss === (cfg.comfy.arch === 'mossSft')
+    && cfg.comfy.arch !== 'workflowReplay' && !String(cfg.comfy.workflow || '').trim();
+  if (restorePass2) cfxSwitchPass2(true, m.pass2);
+  else if (m.sampleStage === 'direct' && cfxPass2Active(cfg.comfy)) {
+    cfxSwitchPass2(false);
+    cfxChanged = true;
+  }
   if (m.steps) {
     cfg.params.steps = m.steps;
     $('#steps').value = m.steps;
@@ -393,6 +503,17 @@ function backfillMeta(m) {
   }
   if (m.w && m.h) {
     applySizeWH(m.w, m.h, false);
+  }
+  if (m.directSlg != null && cfg.comfy.arch === 'mossSft' && !cfxPass2Active(cfg.comfy) && !String(cfg.comfy.workflow || '').trim()) {
+    cfg.comfy.directSlg = cfxSlgValue(m.directSlg, 0);
+    cfxChanged = true;
+  }
+  if (restorePass2) {
+    if (m.base) cfg.comfy.sel = m.base;
+    if (m.sampler) cfg.comfy.sampler = m.sampler;
+    if (m.scheduler) cfg.comfy.scheduler = m.scheduler;
+    syncCfxForm();
+    cfxChanged = true;
   }
   if (cfxChanged && typeof cfxSaveNow === 'function') cfxSaveNow();
   else saveCfg();
@@ -416,7 +537,7 @@ function backfillReqMeta(m) {
   if (!m) return 0;
   let n = 0;
   const reqEl = $('#req');
-  if (reqEl && typeof m.req === 'string' && m.req) { reqEl.value = m.req; n++; }
+  if (reqEl && typeof m.req === 'string' && m.req) { reqEl.value = m.req; saveReqDraft(); n++; }
   const lockEl = $('#charLock');
   if (lockEl && typeof m.lock === 'string') {
     cfg.charLock = m.lock;
@@ -498,11 +619,11 @@ document.addEventListener('keydown', e => {
   if (e.key === 'ArrowRight') { lbGo(1); e.preventDefault(); }
 });
 
-/* ---------------- 中栏分隔条：出图 / 本次历史 的上下占比 ---------------- */
+/* ---------------- 预览分隔条：出图 / 历史与参数 的上下占比 ---------------- */
 /* r = 上面「出图」占的份额（0.2~0.8），用 flex 比例分配高度，两边都能滚动 */
 function applyMidSplit(r) {
   r = Math.max(0.2, Math.min(0.8, +r || 0.5));
-  const st = $('#stageBox'), hb = $('#histBox');
+  const st = $('#stageBox'), hb = $('#outputRow');
   if (!st || !hb) return r;
   st.style.flex = `${r} 1 0`;
   hb.style.flex = `${1 - r} 1 0`;
@@ -572,8 +693,9 @@ function histFmtSize(n) {
 }
 function histActiveDay() { return histDays.find(d => d.date === histDaySel) || null; }
 function setHistMode(mode, deferLoad) {
+  stopStageReads();
   histMode = mode === 'files' ? 'files' : 'session';
-  store.set('hist_mode', histMode);
+  if (!deferLoad) store.set('hist_mode', histMode);
   applyHistThumb();
   $$('#histSwitch button').forEach(b => b.classList.toggle('on', b.dataset.hmode === histMode));
   const f = histMode === 'files';
@@ -593,6 +715,7 @@ function setHistMode(mode, deferLoad) {
 }
 async function loadHistDays() {
   if (histLoading) return;
+  stopStageReads();
   const dir = String((cfg.save && cfg.save.dir) || '').trim();
   if (!dir) {
     $('#hist').innerHTML = '<div class="empty2">还没填保存目录：请在「设置 → 图片保存 → 保存目录」中填写</div>';
@@ -613,12 +736,12 @@ async function loadHistDays() {
     }));
     if (!histDays.some(x => x.date === histDaySel)) histDaySel = histDays.length ? histDays[0].date : '';
     renderHistDaySel();
-    renderHistFiles();
+    if (histMode === 'files') renderHistFiles();
   } catch (e) {
     histDays = [];
     $('#histDay').innerHTML = '<option value="">（读取失败）</option>';
     $('#histDayN').textContent = '';
-    $('#hist').innerHTML = '<div class="empty2">' + esc(String((e && e.message) || e)) + '</div>';
+    if (histMode === 'files') $('#hist').innerHTML = '<div class="empty2">' + esc(String((e && e.message) || e)) + '</div>';
   } finally { histLoading = false; }
 }
 function renderHistDaySel() {
@@ -627,7 +750,31 @@ function renderHistDaySel() {
     : '<option value="">（没有图片）</option>';
   $('#histDay').value = histDaySel;
 }
+/* 一天可能有上千个文件，只查可见的 PNG。滚出视口的未读项撤出队列。 */
+let stageObserver, stageReads = 0;
+const visibleStageFiles = new Map();
+function stopStageReads() {
+  stageObserver?.disconnect();
+  visibleStageFiles.clear();
+}
+function readVisibleStages() {
+  while (stageReads < 2 && visibleStageFiles.size) {
+    const [fig, f] = visibleStageFiles.entries().next().value;
+    visibleStageFiles.delete(fig);
+    if (!fig.isConnected) continue;
+    stageObserver.unobserve(fig);
+    stageReads++;
+    cachedHistMeta({ full: f.full, file: f }).then(m => {
+      f.sampleStage = m?.sampleStage || 0;
+      if (fig.isConnected && f.sampleStage) fig.insertAdjacentHTML('beforeend', sampleStageBadge(f.sampleStage));
+    }).finally(() => {
+      stageReads--;
+      readVisibleStages();
+    });
+  }
+}
 function renderHistFiles() {
+  stopStageReads();
   const day = histActiveDay();
   $('#histN').textContent = day ? `${day.count} 张` : '';
   if (!day || !day.files || !day.files.length) {
@@ -641,17 +788,31 @@ function renderHistFiles() {
     const tip = [f.name, f.time, histFmtSize(f.size), f.rel, '点击预览（可左右翻页）'].join(' · ');
     return `<figure data-fidx="${i}" data-gidx="${i}" title="${esc(tip)}">
       <img src="${esc(f.thumb)}" alt="${esc(f.name)}" loading="lazy">
+      ${sampleStageBadge(f.sampleStage)}
       <figcaption><span>${esc(String(f.time || '').slice(0, 5))}</span><span>${esc(histFmtSize(f.size))}</span></figcaption>
     </figure>`;
   }).join('');
+  stageObserver = new IntersectionObserver(entries => {
+    for (const { target, isIntersecting } of entries) {
+      if (!target.isConnected) continue;
+      if (isIntersecting) visibleStageFiles.set(target, day.files[target.dataset.fidx]);
+      else visibleStageFiles.delete(target);
+    }
+    readVisibleStages();
+  }, { root: $('#hist') });
+  if (window.__WB_COMPARE_SYNC__?.compareMode) renderComparePicks();
+  $$('#hist [data-fidx]').forEach(fig => {
+    const f = day.files[fig.dataset.fidx];
+    if (f.sampleStage == null && /\.png$/i.test(f.name)) stageObserver.observe(fig);
+  });
 }
 function histFileItems() {
   const day = histActiveDay();
   if (!day) return [];
   /* meta 留成 undefined：表示「还没读」，灯箱打开时按需从 PNG 里解出来（null ＝ 读过了但没有） */
   return (day.files || []).map(f => ({
-    full: f.full, meta: undefined, saved: f.rel,
-    file: { name: f.name, rel: f.rel, size: f.size, time: f.time, date: day.date }
+    full: f.full, thumb: f.thumb, meta: undefined, saved: f.rel,
+    file: { name: f.name, rel: f.rel, size: f.size, time: f.time, date: day.date, sampleStage: f.sampleStage }
   }));
 }
 
@@ -674,16 +835,19 @@ function renderHistory() {
   wbHistory.forEach((h, gi) => {
     (h.urls || []).forEach((u, ii) => {
       const sv = (h.meta && h.meta.saved && h.meta.saved[ii]) || '';
+      const meta = shotStageMeta(h.meta, ii, h.urls.length);
       const tip = ['点击预览（可左右翻页）', h.meta && h.meta.took ? '耗时 ' + fmtSec(h.meta.took) : '',
         sv ? '已存 ' + sv : ''].filter(Boolean).join(' · ');
       html.push(`<figure data-hist="${gi}" data-hi="${ii}" data-gidx="${g}" title="${esc(tip)}">
         <img src="${esc(shotImgUrl(u, sv, !!(h.meta && h.meta.remote)))}" alt="历史 ${gi + 1}-${ii + 1}" loading="lazy">
-        <figcaption>${sv ? '已存' : 'seed ' + esc(String((h.meta && h.meta.seed) || '').slice(-6))}</figcaption>
+        ${sampleStageBadge(meta?.sampleStage)}
+        <figcaption>${sv ? '已存' : 'seed ' + esc(String(shotSeed(meta) ?? '').slice(-6))}</figcaption>
       </figure>`);
       g++;
     });
   });
   $('#hist').innerHTML = html.join('');
+  if (window.__WB_COMPARE_SYNC__?.compareMode) renderComparePicks();
 }
 /* 全部历史展平成一条图带：点任意一张，左右箭头能一直翻到别的轮次去 */
 function allHistItems() {
@@ -693,7 +857,7 @@ function allHistItems() {
       const sv = (h.meta && h.meta.saved && h.meta.saved[ii]) || '';
       items.push({
         full: shotImgUrl(u, sv, !!(h.meta && h.meta.remote)),
-        meta: h.meta,
+        meta: shotStageMeta(h.meta, ii, h.urls.length),
         saved: sv,
         gi, ii
       });
@@ -707,7 +871,7 @@ function histItems(h) {
     const sv = (h.meta && h.meta.saved && h.meta.saved[i]) || '';
     return {
       full: shotImgUrl(u, sv, !!(h.meta && h.meta.remote)),
-      meta: h.meta,
+      meta: shotStageMeta(h.meta, i, h.urls.length),
       saved: sv
     };
   });
@@ -718,14 +882,14 @@ $('#hist').addEventListener('click', e => {
     if (!ff) return;
     const items = histFileItems();
     if (!items.length) return;
-    openLightbox(items, Math.max(0, Math.min(items.length - 1, +ff.dataset.fidx || 0)));
+    previewOrCompare(items, Math.max(0, Math.min(items.length - 1, +ff.dataset.fidx || 0)));
     return;
   }
   const f = e.target.closest('[data-hist]');
   if (!f) return;
   const all = allHistItems();
   const at = Math.max(0, Math.min(all.length - 1, +(f.dataset.gidx || 0)));
-  openLightbox(all, at);
+  previewOrCompare(all, at);
 });
 $('#btnClearHist').addEventListener('click', () => { wbHistory = []; renderHistory(); });
 $('#histSwitch').addEventListener('click', e => {
@@ -770,8 +934,10 @@ let logQuery = '';
   } catch (e) { LOGS = []; }
 })();
 let logSaveT = null;
-function logFlush() {
+function logFlush(force = false) {
+  if (!force && logSaveT === null) return;
   clearTimeout(logSaveT);
+  logSaveT = null;
   try { localStorage.setItem(LOG_KEY, JSON.stringify(LOGS)); }
   catch (e) {   /* 超配额：砍一半再试一次，还不行就放弃这次落盘（不打断用户操作） */
     LOGS = LOGS.slice(0, Math.max(10, Math.floor(LOGS.length / 2)));
@@ -822,8 +988,7 @@ function logHit(it) {
   return hay.indexOf(logQuery) >= 0;
 }
 function renderLogN() {
-  const el = $('#tabLogN');
-  if (el) el.textContent = LOGS.length ? String(LOGS.length) : '';
+  topbarSync.update({ logCount: LOGS.length });
   const st = $('#logStat');
   if (st) st.textContent = LOGS.length ? `最近 ${LOGS.length} 条 · 仅保存于本机` : '还没有记录';
 }
@@ -873,7 +1038,7 @@ function renderLogDetail() {
       <details class="ld-sec" ${s.open ? 'open' : ''}>
         <summary>
           <span class="ld-name">${esc(s.name)}</span>
-          <span class="ld-len">${s.text.length} 字</span>
+          <span class="ld-len">${promptSizeHtml(s.text)}</span>
           <button class="btn mini ld-copy" data-copy="${i}">复制</button>
         </summary>
         <pre class="ld-pre">${esc(s.text)}</pre>
@@ -890,13 +1055,13 @@ function setLogSel(id) {
   renderLogDetail();
 }
 async function copyText(t) {
-  try { await navigator.clipboard.writeText(t); toast('已复制 ' + t.length + ' 字'); }
+  try { await navigator.clipboard.writeText(t); toastCopiedSize(t); }
   catch (e) {
     try {
       const ta = document.createElement('textarea');
       ta.value = t; ta.style.position = 'fixed'; ta.style.opacity = '0';
       document.body.appendChild(ta); ta.select(); document.execCommand('copy'); ta.remove();
-      toast('已复制 ' + t.length + ' 字');
+      toastCopiedSize(t);
     } catch (e2) { toast('复制失败，请手动选中'); }
   }
 }
@@ -985,6 +1150,7 @@ function logAiRun(o) {
 }
 /* ---- 出图：正向 / 负面 / 参数 / 工作流 / 结果 ---- */
 function shotParamsText(clOverride) {
+  const p = cfxPass2Active(cfg.comfy) && cfxPass2Config(cfg.comfy);
   const loras = (cfg.comfy.loras || []).filter(l => l && l.name);
   const cl = clOverride !== undefined
     ? (clOverride && clOverride.name ? clOverride : null)
@@ -993,6 +1159,7 @@ function shotParamsText(clOverride) {
     '模型：' + (cfg.comfy.sel || cfg.comfy.unet || cfg.comfy.ckpt || '-'),
     '采样器：' + (cfg.comfy.sampler || '-') + ' / 调度器：' + (cfg.comfy.scheduler || '-'),
     '步数：' + (+cfg.params.steps || '-') + ' · CFG：' + (+cfg.params.cfg || '-') + ' · 张数：' + genBatchCount(),
+    ...(p ? [`二采 ${p.sel || '跟随一采'} · ${p.sampler || cfg.comfy.sampler}/${p.scheduler || cfg.comfy.scheduler} · ${p.steps} 步 · CFG ${p.cfg} · 降噪 ${p.denoise} · ${p.method} ${p.scale}× · seed ${p.seed === '' ? '跟随一采' : p.seed}`] : []),
     'LoRA：' + (loras.length ? loras.map(l => `${l.name} ×${l.w}${l.off ? '（停用）' : ''}`).join(', ') : '无'),
     ...(cl ? [`角色 LoRA：${cl.name} ×${loraW0(cl.w == null ? 1 : cl.w)}${cl.off ? '（停用）' : ''}`] : []),
     '工作流：' + (cfg.comfy.workflow ? '自定义（已做占位符替换 + 枚举校正）' : '内置最简')
@@ -1052,5 +1219,5 @@ $('#btnLogExport').addEventListener('click', logExport);
 $('#btnLogClear').addEventListener('click', () => {
   if (!LOGS.length) { toast('日志是空的'); return; }
   if (!confirm(`清空 ${LOGS.length} 条日志？清掉就找不回来了（可以先导出）。`)) return;
-  LOGS = []; logSel = ''; logFlush(); renderLog(); toast('日志已清空');
+  LOGS = []; logSel = ''; logFlush(true); renderLog(); toast('日志已清空');
 });

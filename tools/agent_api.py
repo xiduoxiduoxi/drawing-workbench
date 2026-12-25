@@ -6,9 +6,9 @@ import threading
 import time
 
 if __package__:
-    from .agent_schema import AI_MODES, MAX_BATCH, QUERIES, capabilities, validate
+    from .agent_schema import AI_MODES, MAX_BATCH, PRESET_WRITES, QUERIES, capabilities, validate
 else:
-    from agent_schema import AI_MODES, MAX_BATCH, QUERIES, capabilities, validate
+    from agent_schema import AI_MODES, MAX_BATCH, PRESET_WRITES, QUERIES, capabilities, validate
 
 
 PREFIX = '/api/agent/'
@@ -48,7 +48,7 @@ class AgentQueue:
     def unavailable(self, mode):
         if not self.pages:
             return 'workbench_offline'
-        if not any(v['v2'] for v in self.pages.values()):
+        if mode in PRESET_WRITES or not any(v['v2'] for v in self.pages.values()):
             return 'page_update_required'
         return 'ai_not_configured'
 
@@ -57,6 +57,8 @@ class AgentQueue:
         api = None if isinstance(job, str) else job.get('options', {}).get('ai_preset')
 
         def supports(page):
+            if mode in PRESET_WRITES:
+                return page['preset_write']
             if mode not in AI_MODES:
                 return True
             if api:
@@ -74,6 +76,7 @@ class AgentQueue:
         if not isinstance(apis, list) or not all(isinstance(name, str) for name in apis):
             return 400, {'error': 'invalid_apis'}
         self.pages[worker] = dict(seen=time.monotonic(), focus=focus, ready=data.get('ready') is True, apis=apis,
+                                  preset_write=data.get('preset_write') is True,
                                   v2=data.get('version') == 2, reverse=data.get('reverse') is True)
         # 空闲时长轮询，提交任务即可唤醒。领取和改状态在同一把锁内。
         def available():
@@ -103,12 +106,13 @@ class AgentQueue:
             if job['status'] == 'image' and data.get('prompt_id'):
                 job['prompt_id'] = str(data['prompt_id'])[:128]
             return 200, {'cancel': cancelling}
-        if event == 'cancelled' or (cancelling and event not in ('result', 'caption')):
+        committed = event == 'data' and job['mode'] in PRESET_WRITES
+        if event == 'cancelled' or (cancelling and not committed and event not in ('result', 'caption')):
             self.finish(job, 'cancelled')
             return 200, {'cancel': True}
         if event == 'failed':
             self.finish(job, 'failed', str(data.get('error') or 'generation_failed'))
-        elif event == 'data' and job['mode'] in (*QUERIES, 'preview') and isinstance(data.get('result'), dict):
+        elif event == 'data' and job['mode'] in (*QUERIES, *PRESET_WRITES, 'preview') and isinstance(data.get('result'), dict):
             job['results'].append(data['result'])
             self.finish(job, 'done')
         elif event in ('image', 'caption') and job['status'] in ('prompt', 'caption'):

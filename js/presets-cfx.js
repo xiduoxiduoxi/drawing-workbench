@@ -50,7 +50,12 @@ function renderLoraList() {
   const ls = cfg.comfy.loras || [];
   const offN = ls.filter(l => l && l.off).length;
   const box = $('#loraList');
-  if (box) {
+  const owner = window.__WB_CFX_SYNC__;
+  if (owner) {
+    const flash = loraFlashI;
+    loraFlashI = -1;
+    owner.update(ls, cfg.cfx.current, flash);
+  } else if (box) {
     box.innerHTML = ls.length ? ls.map((l, i) => {
       const d = loraDir(l.name);
       return `<div class="lora-row${l.off ? ' off' : ''}${i === loraFlashI ? ' flash' : ''}" data-lora="${i}">`
@@ -68,7 +73,7 @@ function renderLoraList() {
         + `</span></div>`;
     }).join('') : '<span class="empty">栈是空的 —— 上面搜个名字点一下就进来</span>';
   }
-  if (box && loraFlashI >= 0) {
+  if (!owner && box && loraFlashI >= 0) {
     const r = box.querySelector(`[data-lora="${loraFlashI}"]`);
     if (r && r.scrollIntoView) r.scrollIntoView({ block: 'nearest' });
     loraFlashI = -1;
@@ -147,8 +152,30 @@ function loraAddByName(name, quiet) {
   return true;
 }
 
+// 原生页面保留原操作。React 接管时撤下整组监听，热卸载后恢复。
+const loraListEvents = new Map();
+function onLoraList(type, listener) {
+  loraListEvents.set(type, listener);
+  $('#loraList').addEventListener(type, listener);
+}
+function wbSetLoraOwner(owner) {
+  const box = $('#loraList');
+  for (const [type, fn] of loraListEvents) {
+    if (owner) box.removeEventListener(type, fn);
+    else box.addEventListener(type, fn);
+  }
+  if (owner) box.replaceChildren();
+  window.__WB_CFX_SYNC__ = owner;
+  renderLoraList();
+}
+function wbEditLoras(edit) {
+  if (!edit(cfg.comfy.loras)) return;
+  saveCfx();
+  renderLoraList();
+}
+
 /* 点行内按钮：删 / 上下移 / 停用 / 权重 ±0.05 */
-$('#loraList').addEventListener('click', e => {
+onLoraList('click', e => {
   const row = e.target.closest('.lora-row');
   if (!row) return;
   const btn = e.target.closest('[data-act]');
@@ -184,7 +211,7 @@ $('#loraList').addEventListener('click', e => {
   }
 });
 /* 权重数字直接敲：输入过程中只写 cfg、不重渲染，否则光标会被踢掉 */
-$('#loraList').addEventListener('input', e => {
+onLoraList('input', e => {
   const inp = e.target.closest('input.w');
   if (!inp) return;
   const row = inp.closest('.lora-row');
@@ -195,7 +222,7 @@ $('#loraList').addEventListener('input', e => {
   it.w = loraW0(v);
   saveCfx();
 });
-$('#loraList').addEventListener('change', e => {
+onLoraList('change', e => {
   const inp = e.target.closest('input.w');
   if (!inp) return;
   const row = inp.closest('.lora-row');
@@ -207,7 +234,7 @@ $('#loraList').addEventListener('change', e => {
 });
 /* 拖动左边的序号换顺序（↑↓ 按钮是给键盘用户和小屏用的） */
 let loraDragI = -1;
-$('#loraList').addEventListener('dragstart', e => {
+onLoraList('dragstart', e => {
   const idx = e.target.closest('.idx');
   if (!idx) { e.preventDefault(); return; }
   const row = idx.closest('.lora-row');
@@ -215,14 +242,14 @@ $('#loraList').addEventListener('dragstart', e => {
   row.classList.add('drag');
   try { e.dataTransfer.setData('text/plain', String(loraDragI)); e.dataTransfer.effectAllowed = 'move'; } catch (er) { }
 });
-$('#loraList').addEventListener('dragover', e => {
+onLoraList('dragover', e => {
   if (loraDragI < 0) return;
   const row = e.target.closest('.lora-row');
   if (!row) return;
   e.preventDefault();
   $$('#loraList .lora-row').forEach(r => r.classList.toggle('drop', r === row));
 });
-$('#loraList').addEventListener('drop', e => {
+onLoraList('drop', e => {
   if (loraDragI < 0) return;
   const row = e.target.closest('.lora-row');
   if (!row) return;
@@ -235,7 +262,7 @@ $('#loraList').addEventListener('drop', e => {
   ls.splice(to, 0, moved);
   saveCfx(); renderLoraList();
 });
-$('#loraList').addEventListener('dragend', () => {
+onLoraList('dragend', () => {
   loraDragI = -1;
   $$('#loraList .lora-row').forEach(r => r.classList.remove('drop', 'drag'));
 });
@@ -665,6 +692,11 @@ const CFX_MOSS = {
 const CFX_MOSS_SFT_DMD = 'moss画风\\MOSS-Image-SFT-8steps-DMD_latest.safetensors';
 const CFX_MOSS_SFT_ACCEL = 'MOSS-SFT · 加速 8步';
 const CFX_MOSS_SFT_SLOW = 'MOSS-SFT · 原速 50步';
+const CFX_MOSS31_NAME = 'IMG_00031 · 二采 12+12 · SLG 22';
+const CFX_MOSS31_SEL = 'merge:moss_image_sft_detail';
+const CFX_MOSS31_LABEL = 'MOSS · Base + SFT（SFT-detail）';
+const CFX_MOSS31_BASE = 'IMG_00031\\moss_image_base_int8_convrot.safetensors';
+const CFX_MOSS31_SFT = 'moss_image_sft_bf16.safetensors';
 const CFX_MOSS_SFT_NEG = 'worst quality, bad anatomy, watermark, jpeg artifact, '
   + 'extra toes, extra fingers, low quality, blurry, text, signature';
 /* 第七套内置（2026-11-14 晚）：用户那串 <lora:名:权重> 里的 17 支「MOSS Image」画风栈。
@@ -693,26 +725,175 @@ const CFX_MOSS_STACK_LORAS = [
 ];
 /* 图本身按当前配置现搭（底模 / LoRA 栈 / 步数 / CFG / 尺寸全跟着面板走）：
    面板加一个 LoRA 就往链上多接一颗，不用手改 JSON。 */
+/* 保留已保存的 SLG 档位 0 / 0.5 / 1。自定义区间按界面百分比存，到节点时转为 0~1。 */
+function cfxSlgValue(v, fallback) {
+  if (['0','0.5','1'].includes(String(v))) return +v;
+  if (!v || typeof v !== 'object' || Array.isArray(v)) return fallback;
+  const clamp = (x, def, lo, hi) => Number.isFinite(+x) ? Math.max(lo, Math.min(hi, +x)) : def;
+  const layer = Math.round(clamp(v.layer, 22, 0, 41));
+  const start = Math.round(clamp(v.start, 0, 0, 99.9) * 10);
+  const end = Math.round(clamp(v.end, 100, 0.1, 100) * 10);
+  return { layer, start: start / 10, end: Math.max(start + 1, end) / 10 };
+}
+function cfxDirectSlg(c) {
+  return cfxSlgValue(c.directSlg, c.accel === false ? 0.5 : 0);
+}
+function cfxSlgParams(v) {
+  if (!v) return null;
+  const { layer, start, end } = typeof v === 'object' ? v : { layer: 22, start: 0, end: v * 100 };
+  return { double_layers: '', single_layers: String(layer), start_percent: start / 100, end_percent: end / 100 };
+}
+/* 未启用的旧预设不补字段。空的模型、采样器、调度器和种子按每张图的一采解析。 */
+function cfxPass2Config(c) {
+  const p = c.pass2 || {};
+  const f = p.otherFirst;
+  const num = (k, def, min, max, integer = false) => {
+    const v = p[k];
+    if (v == null || String(v).trim() === '' || !Number.isFinite(+v)) return def;
+    return Math.min(max, Math.max(min, integer ? Math.round(+v) : +v));
+  };
+  return {
+    enabled: p.enabled === true, saveFirst: p.saveFirst === true,
+    ...(f && Number.isFinite(f.steps) && f.steps >= 1 && Number.isFinite(f.cfg) && f.cfg >= 0 ? {
+      otherFirst: { sel: String(f.sel || ''), sampler: String(f.sampler || ''), scheduler: String(f.scheduler || ''),
+        steps: f.steps, cfg: f.cfg }
+    } : {}),
+    sel: String(p.sel || ''), sampler: String(p.sampler || ''), scheduler: String(p.scheduler || ''),
+    steps: num('steps', 30, 1, 150, true), cfg: num('cfg', 3, 0, 30),
+    seed: num('seed', '', 0, Number.MAX_SAFE_INTEGER, true),
+    denoise: num('denoise', 0.6, 0.01, 1), scale: num('scale', 1.5, 1, 8),
+    method: ['lanczos','bicubic','bilinear','area','nearest-exact'].includes(p.method) ? p.method : 'lanczos',
+    firstShift: num('firstShift', 5, 0.01, 100), shift: num('shift', '', 0.01, 100),
+    firstSlg: cfxSlgValue(p.firstSlg, cfxDirectSlg(c)), slg: cfxSlgValue(p.slg, '')
+  };
+}
+function cfxPass2Active(c) {
+  return c.pass2?.enabled === true && !c.krea2 && c.arch !== 'workflowReplay' && !String(c.workflow || '').trim();
+}
+/* 当前模式的首段仍由面板直接供工作流使用。切换时只交换首段，旧预设首次切换沿用原值。 */
+function cfxSwitchPass2(enabled, fromImage) {
+  const c = cfg.comfy, p = cfxPass2Config(c);
+  if (enabled !== p.enabled) {
+    const other = p.otherFirst;
+    p.otherFirst = { sel: c.sel, sampler: c.sampler, scheduler: c.scheduler,
+      steps: +cfg.params.steps, cfg: +cfg.params.cfg };
+    if (other) {
+      c.sel = other.sel || c.sel;
+      c.sampler = other.sampler;
+      c.scheduler = other.scheduler;
+      cfg.params.steps = other.steps;
+      cfg.params.cfg = other.cfg;
+    }
+  }
+  p.enabled = enabled;
+  c.pass2 = fromImage ? cfxPass2Config({ pass2: { ...fromImage, enabled, otherFirst: p.otherFirst } }) : p;
+  if (enabled) c.krea2 = false;
+  if (!fromImage) syncFirstSampling();
+}
+function cfxSlgNode(model, value) {
+  return { class_type: 'SkipLayerGuidanceDiTSimple', inputs: { model, ...cfxSlgParams(value) } };
+}
+/* 复用一采的文本条件和 VAE。同底模、同采样配置直接复用模型输出。
+   换底模时只在新模型上挂一次有效的模型权重，CLIP 已在一采链中处理。 */
+function cfxAppendPass2(wf, profile, sampleId, saveId) {
+  const c = profile.comfy;
+  if (!cfxPass2Active(c)) return;
+  const p = cfxPass2Config(c), moss = c.arch === 'mossSft';
+  const first = wf[sampleId].inputs, save = wf[saveId].inputs;
+  const image = save.images, vae = wf[image[0]].inputs.vae;
+  const add = (id, class_type, inputs) => {
+    wf[id] = { class_type, inputs };
+    return [id, 0];
+  };
+  const sel = p.sel || c.sel, other = !!p.sel && sel.replaceAll('\\', '/') !== String(c.sel).replaceAll('\\', '/');
+  const shift = p.shift === '' ? p.firstShift : p.shift;
+  const slg = p.slg === '' ? p.firstSlg : p.slg;
+  let model = first.model;
+  const sameSlg = slg === p.firstSlg || JSON.stringify(cfxSlgParams(slg)) === JSON.stringify(cfxSlgParams(p.firstSlg));
+  if (other || (moss && (shift !== p.firstShift || !sameSlg))) {
+    const m = selMode(sel);
+    if (other) {
+      if (!m.name || !['unet','ckpt'].includes(m.mode) || (moss && m.mode !== 'unet')) {
+        throw new Error('二采底模类型不匹配：' + sel);
+      }
+      if (moss && m.detail) model = cfxMossDetailModel(wf, 'p2_model');
+      else model = m.mode === 'unet'
+        ? add('p2_model', 'UNETLoader', { unet_name: m.name, weight_dtype: 'default' })
+        : add('p2_model', 'CheckpointLoaderSimple', { ckpt_name: m.name });
+    } else model = ['1', 0];
+    if (moss) {
+      model = add('p2_flow', 'ModelSamplingAuraFlow', { model, shift, sampling: 'flow' });
+      if (slg) {
+        wf.p2_slg = cfxSlgNode(model, slg);
+        model = ['p2_slg', 0];
+      }
+    }
+    const chain = [];
+    for (let n = wf[first.model[0]]; n?.class_type === 'LoraLoader'; n = wf[n.inputs.model[0]]) {
+      chain.push(n.inputs);
+    }
+    chain.reverse().forEach(({ lora_name, strength_model }, i) => {
+      model = add('p2_lora' + i, 'LoraLoaderModelOnly', { model, lora_name, strength_model });
+    });
+  }
+  const pixels = add('p2_scale', 'ImageScaleBy', { image, upscale_method: p.method, scale_by: p.scale });
+  const latent_image = add('p2_encode', 'VAEEncode', { pixels, vae });
+  const samples = add('p2_sample', 'KSampler', {
+    model, latent_image, positive: first.positive, negative: first.negative,
+    steps: p.steps, cfg: p.cfg, denoise: p.denoise, seed: p.seed === '' ? first.seed : p.seed,
+    sampler_name: p.sampler || first.sampler_name, scheduler: p.scheduler || first.scheduler
+  });
+  wf.p2_sample._meta = { title: '二采', followModel: !p.sel, followSeed: p.seed === '', followSampler: !p.sampler,
+    followScheduler: !p.scheduler, followShift: p.shift === '', followSlg: p.slg === '' };
+  if (p.saveFirst) add('p2_first', 'SaveImage', { filename_prefix: save.filename_prefix + '_first', images: image });
+  save.images = add('p2_decode', 'VAEDecode', { samples, vae });
+}
+/* IMG_00031 的 SFT-detail，按 PNG 的 merge_info 中实际生效的 51 组系数。
+   原生 ModelMergeMOSSImage 的输入值是 model1（Base）占比。
+   model2 用同架构 BF16，避开原生 get_key_patches 读取 INT8 的 weight_scale 失败。 */
+function cfxMossDetailModel(wf, id) {
+  const load = (suffix, name) => {
+    const key = id + suffix;
+    wf[key] = { class_type: 'UNETLoader', inputs: { unet_name: name, weight_dtype: 'default' } };
+    return [key, 0];
+  };
+  const inputs = {
+    model1: load('_base', CFX_MOSS31_BASE), model2: load('_sft', CFX_MOSS31_SFT),
+    'video_embedder.': 0.70, 'text_embedder.proj.': 0.70,
+    'text_embedder.blocks.0.': 0.76, 'text_embedder.blocks.1.': 0.76,
+    'time_embedding.': 0.64, 'shared_block_modulation.': 0.70,
+    'final_norm_video.': 0.70, 'final_linear_video.': 0.50, 'video_head_modulation.': 0.70
+  };
+  let layer = 0;
+  for (const [limit, base] of [[8,0.75], [14,0.68], [22,0.50], [30,0.35], [36,0.20], [42,0.10]]) {
+    while (layer < limit) inputs['layers.' + layer++ + '.'] = base;
+  }
+  wf[id] = { class_type: 'ModelMergeMOSSImage', inputs, _meta: { title: 'SFT-detail', wbMossDetail: true } };
+  return [id, 0];
+}
 function cfxMossSftGraph(pos, neg, seed, batch, opts, profile = cfg) {
   const accel = profile.comfy.accel !== false;
+  const pass = cfxPass2Active(profile.comfy) ? cfxPass2Config(profile.comfy) : null;
+  const firstSlg = pass ? pass.firstSlg : cfxDirectSlg(profile.comfy);
   const sz = (opts && +opts.w > 0 && +opts.h > 0)
     ? { w: Math.max(1, Math.round(+opts.w)), h: Math.max(1, Math.round(+opts.h)) }
     : currentSize();
   const m = selMode(profile.comfy.sel);
+  if (pass && profile.comfy.sel && m.mode !== 'unet') throw new Error('MOSS 一采底模需要选择 UNET');
   const wf = {
     '1': { class_type: 'UNETLoader', inputs: {
       unet_name: m.mode === 'unet' ? m.name : 'moss_image_sft_int8_convrot.safetensors', weight_dtype: 'default' } },
-    '2': { class_type: 'ModelSamplingAuraFlow', inputs: { model: ['1', 0], shift: 5, sampling: 'flow' } },
+    '2': { class_type: 'ModelSamplingAuraFlow', inputs: { model: ['1', 0], shift: pass?.firstShift ?? 5, sampling: 'flow' } },
     '3': { class_type: 'CLIPLoader', inputs: {
       clip_name: profile.comfy.clip || 'qwen3.5_9b_int8_convrot.safetensors',
       type: profile.comfy.clipType || 'moss_image', device: 'default' } },
     '4': { class_type: 'VAELoader', inputs: { vae_name: profile.comfy.vae || 'flux2-vae.safetensors' } }
   };
+  if (m.detail) cfxMossDetailModel(wf, '1');
   let modelRef = ['2', 0];
-  /* 原速档：作者把 SLG 放在「不走 DMD」那条分支上，负向跳层 22、只在前 50% 生效 */
-  if (!accel) {
-    wf['5'] = { class_type: 'SkipLayerGuidanceDiTSimple', inputs: {
-      model: modelRef, double_layers: '', single_layers: '22', start_percent: 0, end_percent: 0.5 } };
+  /* 未设置时维持原速档前 50% 跳过单流层 22、加速档关闭。 */
+  if (firstSlg) {
+    wf['5'] = cfxSlgNode(modelRef, firstSlg);
     modelRef = ['5', 0];
   }
   /* LoRA 栈＝面板栈，一颗不多一颗不少：不按档位补 DMD、也不按档位摘 DMD（2026-11-15 用户要求）。
@@ -753,7 +934,9 @@ function cfxMossSftGraph(pos, neg, seed, batch, opts, profile = cfg) {
     model: modelRef, positive: ['6', 0], negative: ['7', 0], latent_image: ['8', 0] } };
   wf['10'] = { class_type: 'VAEDecode', inputs: { samples: ['9', 0], vae: ['4', 0] } };
   wf['11'] = { class_type: 'SaveImage', inputs: { filename_prefix: 'wb_moss', images: ['10', 0] } };
+  if (!pass && profile.comfy.directSlg != null) wf['9']._meta = { title: '一采', wbDirectSlg: true };
   if (profile.comfy.krea2 === true) cfxAppendKrea2(wf, pos, seed);
+  else cfxAppendPass2(wf, profile, '9', '11');
   return wf;
 }
 /* Workflow-54：MOSS 与 Krea 2 的潜空间不同，先解码成像素，再用 Qwen VAE 编码。
@@ -810,6 +993,36 @@ function cfxMossStackPreset() {
   return p;
 }
 
+/* 只在「从内置模板新建」中实例化。角色、正向、画幅和一采种子由工作台控制。 */
+function cfxMoss31Preset() {
+  const p = cfxMossSftPreset(CFX_MOSS31_NAME, true);
+  p.params = { steps: 12, cfg: 3.5 };
+  p.comfy.sel = CFX_MOSS31_SEL;
+  p.comfy.directSlg = 1;
+  p.comfy.pass2 = cfxPass2Config({ pass2: {
+    enabled: true, saveFirst: true, steps: 12, cfg: 1, denoise: 0.6,
+    method: 'lanczos', scale: 1.5, seed: 478064474144695,
+    firstShift: 5, firstSlg: 1, slg: '', sampler: 'euler', scheduler: 'sgm_uniform'
+  } });
+  // 按原图 loras 数组中的 active 和实际顺序取栈，排除三支停用项。
+  p.comfy.loras = [
+    ['mossNai5E585B6E4B889.Ng66', 0.31],
+    ['salt_style_moss_uma_v1', 0.56],
+    ['siwooupp_sq_000021', 0.16],
+    ['dlss5E4BA8CE6B8B8.nPmf', 0.34],
+    ['SKP_mossv2', 0.19],
+    ['KOOK-MOSS-SFT-观澜', 0.48],
+    ['moss-masterpieces-moss-timestep', 0.75],
+    ['moss_image_sft_4step_v2.0', 1],
+    ['moss_anima_pure_text_slider_rank16', 0.76],
+    ['betanonbeet_Moss_v1_step2600', 0.21],
+    ['orangeo_style_moss_step800', 0.38],
+    ['sb10', 0.45],
+    ['Moss-画风-写真摄影_000003000', 0.46],
+    ['Moss-质感-冷白渐透大腿丝袜_000003000', 0.17]
+  ].map(([name, w]) => ({ name: 'moss画风\\' + name + '.safetensors', w }));
+  return p;
+}
 function cfxSnap() {
   return {
     fixed: { pos: cfg.fixed.pos || '', neg: cfg.fixed.neg || '', posAt: cfg.fixed.posAt === 'post' ? 'post' : 'pre', negOn: !!cfg.fixed.negOn },
@@ -819,6 +1032,8 @@ function cfxSnap() {
       sampler: cfg.comfy.sampler || '', scheduler: cfg.comfy.scheduler || '',
       workflow: cfg.comfy.workflow || '',
       ...(cfg.comfy.krea2 === true ? { krea2: true } : {}),
+      ...(cfg.comfy.directSlg != null ? { directSlg: cfxDirectSlg(cfg.comfy) } : {}),
+      ...(cfg.comfy.pass2 ? { pass2: cfxPass2Config(cfg.comfy) } : {}),
       loras: clone(cfg.comfy.loras || []),
       arch: cfg.comfy.arch || '', accel: cfg.comfy.accel !== false
     },
@@ -915,7 +1130,6 @@ function cfxPresetsInit() {
     /* 全新环境 / 被清空到 0 套：只拿当前面板快照建一套，不塞任何内置预设 */
     cfg.cfx.presets = [{ name: '默认', ...cfxSnap() }];
     cfg.cfx.current = cfg.cfx.presets[0].name;
-    try { saveCfg(); } catch (e) { }
   }
   /* 只校正 current 指针（指向被删掉的预设时回退到第一套），不碰任何预设内容 */
   const names = cfg.cfx.presets.filter(p => p && p.name).map(p => p.name);
@@ -929,12 +1143,13 @@ function cfxCur() {
 function cfxBrief(p) {
   const c = (p && p.comfy) || {}, q = (p && p.params) || {};
   if (c.arch === 'workflowReplay' && c.workflow) return '原参数复刻 · ' + cfxWfLoras(c.workflow).length + ' LoRA';
-  const model = String(c.sel || '未选模型').replace(/^(unet|ckpt):/, '');
+  const model = c.sel === CFX_MOSS31_SEL ? CFX_MOSS31_LABEL : String(c.sel || '未选模型').replace(/^(unet|ckpt):/, '');
   const n = (c.loras || []).length;
   const off = (c.loras || []).filter(l => l && l.off).length;
   return `${model} · ${c.sampler || '?'}/${c.scheduler || '?'} · ${q.steps || '?'} 步 CFG ${q.cfg != null ? q.cfg : '?'}`
     + ` · ${n ? n + ' LoRA' + (off ? `（${off} 停用）` : '') : '无 LoRA'}`
-    + `${c.arch === 'mossSft' ? (c.accel !== false ? ' · MOSS-SFT 加速图' : ' · MOSS-SFT 原速图') : (c.workflow ? ' · 自定义工作流' : ' · 内置最简图')}`;
+    + `${c.arch === 'mossSft' ? (c.accel !== false ? ' · MOSS-SFT 加速图' : ' · MOSS-SFT 原速图') : (c.workflow ? ' · 自定义工作流' : ' · 内置最简图')}`
+    + (cfxPass2Active(c) ? ` · 二采 ${c.pass2.steps} 步 CFG ${c.pass2.cfg} · 降噪 ${c.pass2.denoise} · ${c.pass2.scale}×` : '');
 }
 function cfxStash() {
   const p = cfxCur();
@@ -966,16 +1181,20 @@ function cfxApply(name, quiet) {
   cfg.comfy.arch = c.arch || '';
   cfg.comfy.accel = c.accel !== false;
   cfg.comfy.krea2 = c.krea2 === true;
+  if (c.directSlg != null) cfg.comfy.directSlg = cfxDirectSlg(c);
+  else delete cfg.comfy.directSlg;
+  if (c.pass2) cfg.comfy.pass2 = cfxPass2Config(c);
+  else delete cfg.comfy.pass2;
   if (q.steps) cfg.params.steps = +q.steps;
   if (q.cfg != null && q.cfg !== '') cfg.params.cfg = +q.cfg;
   saveCfg();
   syncCfxForm();
-  $('#steps').value = cfg.params.steps; $('#cfg').value = cfg.params.cfg;
   renderFinal();
   if (!quiet) toast(`已切到「${p.name}」：${cfxBrief(p)}`, 3200);
 }
 function renderCfxPresets() {
   const l = cfxList();
+  window.__WB_WORKBENCH_SYNC__?.syncPresets(l);
   const sel = $('#cfxPreset');
   if (sel) {
     sel.innerHTML = l.map(p => `<option value="${esc(p.name)}">${esc(p.name)}</option>`).join('');
@@ -997,16 +1216,58 @@ function cfxMovePreset(from, to) {
   saveCfg();
   renderCfxPresets();
 }
-function syncKrea2Control() {
-  $('#cfxK2Row').classList.toggle('hidden', cfg.comfy.arch !== 'mossSft' || !!(cfg.comfy.workflow || '').trim());
-  $('#cfxK2').checked = cfg.comfy.krea2 === true;
+function syncSlgControl(key, value) {
+  const custom = typeof value === 'object';
+  $('[data-pass2="' + key + '"]').value = custom ? 'custom' : value;
+  const fields = $('[data-slg="' + key + '"]');
+  fields.classList.toggle('hidden', !custom);
+  if (custom) fields.querySelectorAll('input').forEach(el => {
+    if (document.activeElement !== el) el.value = value[el.dataset.slgKey];
+  });
+}
+function syncPass2Controls() {
+  const c = cfg.comfy, moss = c.arch === 'mossSft', on = cfxPass2Active(c);
+  const custom = c.arch === 'workflowReplay' || !!String(c.workflow || '').trim();
+  $('#cfxK2Row').classList.toggle('hidden', !moss || custom);
+  $('#cfxK2').checked = c.krea2 === true;
+  $('#pass2On').checked = $('#cfxPass2').checked = on;
+  document.body.classList.toggle('pass2-on', on);
+  for (const id of ['#pass2Quick', '#cfxPass2Row']) $(id).classList.toggle('hidden', custom);
+  for (const id of ['#pass2QuickFields', '#cfxPass2Fields', '#pass2Keep', '#pass2Shared']) $(id).classList.toggle('hidden', !on);
+  $('#pass2Moss').classList.toggle('hidden', !moss);
+  $('#mossSlgRow').classList.toggle('hidden', !moss || custom);
+  $('#pass2FirstShift').classList.toggle('hidden', !on);
+  const p = on ? cfxPass2Config(c) : null;
+  if (moss && !custom) {
+    syncSlgControl('firstSlg', on ? p.firstSlg : cfxDirectSlg(c));
+    if (on) syncSlgControl('slg', p.slg);
+  }
+  if (!on) return;
+  const choices = {
+    sel: moss ? cfxMossChoices(comfy.models.filter(o => o.value.startsWith('unet:'))) : comfy.models,
+    sampler: comfy.samplers, scheduler: comfy.scheds
+  };
+  $$('[data-pass2]').forEach(el => {
+    const k = el.dataset.pass2, val = p[k];
+    if (k === 'firstSlg' || k === 'slg') return;
+    if (choices[k]) {
+      const items = choices[k].map(o => typeof o === 'string' ? new Option(o, o) : new Option(o.label, o.value));
+      if (val && !items.some(o => o.value === val)) items.unshift(new Option(modelOptLabel(val), val));
+      el.replaceChildren(new Option('跟随一采', ''), ...items);
+    }
+    if (el.type === 'checkbox') el.checked = val;
+    else if (el.type !== 'number' || document.activeElement !== el) el.value = val;
+  });
 }
 function renderCfxStat() {
-  syncKrea2Control();
+  syncPass2Controls();
   const p = cfxCur();
+  // 新建、另存与改名沿用面板里的栈，不经过 cfxApply。
+  const owner = window.__WB_CFX_SYNC__;
+  if (owner && owner.getSnapshot().preset !== cfg.cfx.current) renderLoraList();
   const n = cfxList().length;
   const st = $('#cfxStat');
-  if (st) st.textContent = `共 ${n} 套生图预设`;
+  if (st) st.textContent = `${cfg.cfx.current} · 共 ${n} 套生图预设`;
   const brief = p ? `预设「${cfg.cfx.current}」· ${cfxBrief(p)}` : '';
   const foot = $('#cfxFoot');
   if (foot) foot.textContent = brief;
@@ -1043,6 +1304,13 @@ function syncComfySrv() {
       : ((servedBase && comfyIsLocal(cfg.comfy.localBase || cfg.comfy.base)) ? servedBase : String(cfg.comfy.localBase || cfg.comfy.base || DEF.comfy.localBase));
   }
 }
+function syncFirstSampling() {
+  $('#steps').value = $('#cfxSteps').value = cfg.params.steps;
+  $('#cfg').value = $('#cfxCfg').value = cfg.params.cfg;
+  fillSelect($('#setSampler'), comfy.samplers.length ? comfy.samplers : [cfg.comfy.sampler], cfg.comfy.sampler);
+  fillSelect($('#setSched'), comfy.scheds.length ? comfy.scheds : [cfg.comfy.scheduler], cfg.comfy.scheduler);
+  if (typeof renderModelSelects === 'function') renderModelSelects();
+}
 function syncCfxForm() {
   cfxPresetsInit();
   syncComfySrv();
@@ -1051,11 +1319,7 @@ function syncCfxForm() {
   $$('input[name=fxpos]').forEach(r => { r.checked = r.value === cfg.fixed.posAt; });
   $('#setFixedNegOn').checked = !!cfg.fixed.negOn;
   $('#setWorkflow').value = cfg.comfy.workflow || '';
-  $('#cfxSteps').value = cfg.params.steps;
-  $('#cfxCfg').value = cfg.params.cfg;
-  fillSelect($('#setSampler'), comfy.samplers.length ? comfy.samplers : [cfg.comfy.sampler], cfg.comfy.sampler);
-  fillSelect($('#setSched'), comfy.scheds.length ? comfy.scheds : [cfg.comfy.scheduler], cfg.comfy.scheduler);
-  if (typeof renderModelSelects === 'function') renderModelSelects();
+  syncFirstSampling();
   if (typeof renderClipSelects === 'function') renderClipSelects();
   if ($('#loraW')) {
     $('#loraW').value = loraW0(cfg.comfy.loraW === undefined ? 0.7 : cfg.comfy.loraW);
@@ -1118,6 +1382,7 @@ function cfxMenuAction(act) {
   }
   if (act === 'harvest') {
     /* 把当前预设工作流里的 LoRA 抽到栈里（导入别人的图后手动补一步） */
+    saveCfx.flush(); // 先把刚编辑的面板栈存回当前预设，再据此合并
     const got = cfxWfLoras(cur.comfy && cur.comfy.workflow);
     if (!got.length) {
       toast(cur.comfy && cur.comfy.workflow ? '这张工作流里没找到 LoRA（只认 API 格式的 lora_str / LoraLoader）' : '「' + cur.name + '」的工作流框是空的', 4000);
@@ -1140,6 +1405,7 @@ function cfxMenuAction(act) {
        现在只作用于当前这套，且必须显式确认（补的是 Anima 底座的 14 支，MOSS 预设别用）。 */
     if (!confirm(`给当前预设「${cur.name}」补齐内置 waiANIMA 的 ${CFX_WAI_LORAS.length} 支 LoRA？\n\n`
       + '· 只补缺的，不动已有权重\n· 这是 Anima 底座清单，MOSS 预设不要用\n· 这会改动当前预设，先导出备份更稳')) return;
+    saveCfx.flush();
     if (!cur.comfy) cur.comfy = {};                  /* 导入的残破预设也可能没带 comfy */
     if (!Array.isArray(cur.comfy.loras)) cur.comfy.loras = [];
     const n = cfxLoraRepair(cur);
@@ -1157,7 +1423,8 @@ function cfxMenuAction(act) {
       { label: CFX_MOSS_NAME, make: () => clone(CFX_MOSS) },
       { label: CFX_MOSS_SFT_ACCEL, make: () => cfxMossSftPreset(CFX_MOSS_SFT_ACCEL, true) },
       { label: CFX_MOSS_SFT_SLOW, make: () => cfxMossSftPreset(CFX_MOSS_SFT_SLOW, false) },
-      { label: CFX_MOSS_STACK_NAME, make: () => cfxMossStackPreset() }
+      { label: CFX_MOSS_STACK_NAME, make: () => cfxMossStackPreset() },
+      { label: CFX_MOSS31_NAME, make: cfxMoss31Preset }
     ];
     const v = askName('从内置模板新建一套（只新增，不改动现有预设）：\n\n'
       + T.map((t, i) => `${i + 1}. ${t.label}`).join('\n') + '\n\n输入编号：', '1');
@@ -1208,6 +1475,8 @@ function cfxNormPreset(p) {
       sampler: String(c.sampler || ''), scheduler: String(c.scheduler || ''),
       workflow: String(c.workflow || ''),
       ...(c.krea2 === true ? { krea2: true } : {}),
+      ...(c.directSlg != null ? { directSlg: cfxDirectSlg(c) } : {}),
+      ...(c.pass2 ? { pass2: cfxPass2Config(c) } : {}),
       arch: String(c.arch || ''), accel: c.accel !== false,
       loras: Array.isArray(c.loras) ? c.loras.filter(l => l && l.name).map(l => {
         const wn = (l.w != null && l.w !== '' && Number.isFinite(+l.w)) ? +l.w : 1;
@@ -1363,6 +1632,7 @@ $('#cfxSaveSnap').addEventListener('click', () => {
 /* 窗口里任何改动 → 防抖后回写当前预设 + 落盘（顶层服务地址栏不跟预设走；#cfxModel/#cfxClip/#cfxSteps/#cfxCfg 已立即落盘） */
 const saveCfx = makeSaver(() => { cfxStash(); saveCfg(); renderCfxPresets(); renderCfxStat(); }, 450);
 ['input', 'change'].forEach(ev => $('#drawerCfx').addEventListener(ev, e => {
+  if (window.__WB_CFX_SYNC__ && e.target.closest('#loraList')) return;
   if (e.target && e.target.closest && e.target.closest('#cfxSrv')) return;
   if (e.target && (e.target.id === 'cfxModel' || e.target.id === 'cfxClip' || e.target.id === 'cfxSteps' || e.target.id === 'cfxCfg')) return;
   saveCfx();
@@ -1398,6 +1668,7 @@ $('#btnWfView').addEventListener('click', () => {
     const s = n.inputs || {};
     let tip = '';
     if (n.class_type === 'UNETLoader') tip = s.unet_name;
+    else if (n.class_type === 'ModelMergeMOSSImage' && n._meta?.wbMossDetail) tip = CFX_MOSS31_LABEL;
     else if (n.class_type === 'CheckpointLoaderSimple') tip = s.ckpt_name;
     else if (n.class_type === 'CLIPLoader') tip = `${s.clip_name}（${s.type}）`;
     else if (n.class_type === 'VAELoader') tip = s.vae_name;
@@ -1406,10 +1677,11 @@ $('#btnWfView').addEventListener('click', () => {
     else if (n.class_type === 'ModelSamplingAuraFlow') tip = `shift ${s.shift} · ${s.sampling}`;
     else if (n.class_type === 'SkipLayerGuidanceDiTSimple') tip = `single ${s.single_layers} · ${s.start_percent}~${s.end_percent}`;
     else if (n.class_type === 'EmptyFlux2LatentImage') tip = `${s.width}×${s.height}`;
-    else if (n.class_type === 'KSampler') tip = `${s.sampler_name}/${s.scheduler} · ${s.steps} 步 · CFG ${s.cfg}`;
+    else if (n.class_type === 'KSampler') tip = `${s.sampler_name}/${s.scheduler} · ${s.steps} 步 · CFG ${s.cfg}` + (id === 'p2_sample' ? ` · 二采降噪 ${s.denoise}` : '');
     else if (n.class_type === 'EmptyLatentImage') tip = `${s.width}×${s.height}`;
     else if (n.class_type === 'CLIPTextEncode') tip = String(s.text || '').slice(0, 46) + (String(s.text || '').length > 46 ? '…' : '');
-    else if (n.class_type === 'VAEEncode') tip = '参考图→初始 latent（图生图）';
+    else if (n.class_type === 'VAEEncode') tip = id === 'p2_encode' ? '一采放大图 → 二采 latent' : '参考图→初始 latent（图生图）';
+    else if (n.class_type === 'ImageScaleBy') tip = `${s.upscale_method} · ${s.scale_by}×`;
     else if (n.class_type === 'ImageScale') tip = `${s.width}×${s.height} · ${s.crop}`;
     else if (n.class_type === 'ImageScaleToTotalPixels') tip = `${s.megapixels}MP`;
     else if (n.class_type === 'MOSSImageControl') tip = `深度控制 ×${s.strength} · ${s.start_percent}~${s.end_percent}`;
@@ -1438,6 +1710,7 @@ $('#btnWfFill').addEventListener('click', () => {
     const s = JSON.stringify(wf, null, 1);
     $('#setWorkflow').value = s;
     cfg.comfy.workflow = s;
+    syncPass2Controls();
     saveCfx();
     const m = $('#wfMsg'); if (m) { m.textContent = `已写入 ${Object.keys(wf).length} 个节点（修改 LoRA 后需重新写入）`; m.style.color = 'var(--ok)'; }
     toast('已写入内置最简图');
@@ -1446,6 +1719,7 @@ $('#btnWfFill').addEventListener('click', () => {
 $('#btnWfClear').addEventListener('click', () => {
   $('#setWorkflow').value = '';
   cfg.comfy.workflow = '';
+  syncPass2Controls();
   saveCfx();
   const m = $('#wfMsg'); if (m) { m.textContent = '已清空，回到内置最简图'; m.style.color = 'var(--ok)'; }
 });
@@ -1455,8 +1729,6 @@ $('#btnWfClear').addEventListener('click', () => {
 function openCfx() {
   syncCfxForm();
   showDrawer('#drawerCfx');
-  /* 从设置抽屉里的按钮跳过来时，顶栏高亮也要跟着挪过去 */
-  $$('.topbar [data-view]').forEach(x => x.classList.toggle('on', x.dataset.view === 'cfx'));
   /* 还没读过 LoRA 清单就顺手拉一次，省得每次先去点 ↻（失败不吵，用户还可以手动点） */
   if (!comfy.loras.length) {
     loadComfyMeta().then(ok => { if (ok) { renderLoraPicker(); renderLoraList(); } });
@@ -1586,6 +1858,14 @@ if (saClr) saClr.addEventListener('click', () => {
   toast('已清掉服务账号 JSON');
 });
 $('#setAiKind').addEventListener('change', e => {
+  // 从已有 Key 接口选订阅时切到独立预设，不覆盖原来的地址和凭证。
+  if (e.target.value === 'codex') return aiPresetApply(aiCodexPreset().name);
+  if (cfg.ai.kind === 'codex') {
+    cfg.ai.model = e.target.value === 'gemini' ? 'gemini-4-argon' : DEF.ai.model;
+    cfg.ai.base = e.target.value === 'gemini' ? 'global' : DEF.ai.base;
+    $('#setAiModel').value = cfg.ai.model;
+    $('#setAiBase').value = cfg.ai.base;
+  }
   cfg.ai.kind = e.target.value === 'gemini' ? 'gemini' : 'openai';
   const fixed = aiKindFix(cfg.ai.kind);   /* 换协议就得换地址/模型，不然请求打不到对的门 */
   onAiFieldEdit();
@@ -1604,9 +1884,9 @@ function aiPresetNew() {
   aiPresetStash();
   const name = aiPresetUniq(raw);
   /* 新预设继承当前接口类型：在 Gemini 下点新增，就是再建一套 Gemini */
-  const kind = aiKind();
-  const defBase = kind === 'gemini' ? 'global' : DEF.ai.base;
-  const defModel = kind === 'gemini' ? 'gemini-4-argon' : DEF.ai.model;
+  const kind = aiProtocol(cfg.ai.kind);
+  const defBase = kind === 'codex' ? '' : kind === 'gemini' ? 'global' : DEF.ai.base;
+  const defModel = kind === 'codex' ? '' : kind === 'gemini' ? 'gemini-4-argon' : DEF.ai.model;
   aiPresetList().push({
     name, kind, base: defBase, model: defModel, key: '', project: '',
     auth: kind === 'gemini' && aiAuth() === 'sa' ? 'sa' : 'key', saJson: '',
@@ -1623,8 +1903,8 @@ function aiPresetNew() {
   cfg.ai.stream = false;               /* 流式默认关：新接口认不认 stream / alt=sse 得试过才知道 */
   saveCfg(); syncAiFields();
   const m = $('#aiTestMsg'); if (m) m.textContent = '';
-  setTimeout(() => $('#setAiBase').focus(), 60);
-  toast(`已新建「${name}」，填好地址 / 模型 / Key 后点测试连接`);
+  setTimeout(() => $(kind === 'codex' ? '#setAiModel' : '#setAiBase').focus(), 60);
+  toast(`已新建「${name}」` + (kind === 'codex' ? '' : '，填好地址 / 模型 / Key 后点测试连接'));
 }
 function aiPresetDup() {
   const cur = aiPresetCur();
@@ -1634,7 +1914,7 @@ function aiPresetDup() {
   aiPresetStash();
   const name = aiPresetUniq(raw);
   aiPresetList().push({
-    name, kind: aiKind(), base: cfg.ai.base, model: cfg.ai.model, key: cfg.ai.key,
+    name, kind: aiProtocol(cfg.ai.kind), base: cfg.ai.base, model: cfg.ai.model, key: cfg.ai.key,
     project: cfg.ai.project || '',
     auth: cfg.ai.auth === 'sa' ? 'sa' : 'key', saJson: cfg.ai.saJson || '',
     anti: aiAntiNorm(cfg.ai.anti), mix: aiMixNorm(cfg.ai.mix), fill: aiFillNorm(cfg.ai.fill), think: aiThinkNorm(cfg.ai.think),
@@ -1642,7 +1922,7 @@ function aiPresetDup() {
   });
   cfg.ai.current = name;
   saveCfg(); syncAiFields();
-  toast(`已复制为「${name}」，可以直接改 Key`);
+  toast(`已复制为「${name}」` + (cfg.ai.kind === 'codex' ? '' : '，可以直接改 Key'));
 }
 function aiPresetRename() {
   const cur = aiPresetCur();
@@ -1672,6 +1952,8 @@ function aiPresetDel() {
 }
 /* 导入导出只带接口这一套（名字 / 协议 / 地址 / 模型 / Key / 项目 / 接入方式 / 反截断），不碰上下文和出图配置 */
 function aiPresetPack(p) {
+  if (p.kind === 'codex') return { name: p.name, kind: 'codex', model: p.model || '',
+    think: aiThinkNorm(p.think), stream: false, fill: aiFillNorm(null) };
   return {
     name: p.name, kind: p.kind === 'gemini' ? 'gemini' : 'openai',
     base: p.base || '', model: p.model || '', key: p.key || '',
@@ -1725,9 +2007,10 @@ async function aiPresetImportFile(file) {
     if (!arr.length) { toast('这个文件里没有能认的接口预设'); return; }
     arr.forEach(p => {
       /* 重名自动加 (2)，别让导入把现有那套顶掉 */
+      if (p.kind === 'codex') p = aiPresetPack(p);
       aiPresetList().push({
         name: aiPresetUniq(p.name || p.model || '导入的预设'),
-        kind: p.kind === 'gemini' ? 'gemini' : 'openai',
+        kind: aiProtocol(p.kind),
         base: p.base || '', model: p.model || '', key: p.key || '',
         project: p.project || '', auth: p.auth === 'sa' ? 'sa' : 'key', saJson: p.saJson || '',
         anti: aiAntiNorm(p.anti), mix: aiMixNorm(p.mix), fill: aiFillNorm(p.fill), think: aiThinkNorm(p.think),
@@ -1798,6 +2081,11 @@ function previewPayload() {
     : '（没有额外条目，只发默认提示词）';
   const baseMsgs = [{ role: 'system', content: sys }]
     .concat(asst, [{ role: 'user', content: mix === 'hex' ? hexEncode(user) : user }]);
+  if (aiKind() === 'codex') {
+    const req = codexRequest(baseMsgs, aiTools());
+    return openCtxView('预览本次实际发送', req.prompt,
+      `ChatGPT 订阅 · ${req.model || 'Codex 默认'} · ${req.effort} · ${req.prompt.length} 字`);
+  }
   const builtPrev = engBuild(baseMsgs, aiTools());
   const engRebuilt = builtPrev.messages !== baseMsgs;
   const engName = typeof engCurName === 'function' ? engCurName() : '默认';
@@ -1870,7 +2158,7 @@ function previewPayload() {
 $('#ccPreview').addEventListener('click', previewPayload);
 $('#btnCtxCopy').addEventListener('click', () => {
   const s = $('#ctxViewBody').textContent;
-  navigator.clipboard.writeText(s).then(() => toast('已复制 ' + s.length + ' 字')).catch(() => toast('复制失败'));
+  navigator.clipboard.writeText(s).then(() => toastCopiedSize(s)).catch(() => toast('复制失败'));
 });
 $('#setFixedPos').addEventListener('input', e => { cfg.fixed.pos = e.target.value; saveCfg(); renderFinal(); });
 $('#setFixedNeg').addEventListener('input', e => { cfg.fixed.neg = e.target.value; saveCfg(); });
@@ -1925,8 +2213,68 @@ $('#setComfyBase').addEventListener('change', async e => {
   saveCfg();
   if (cfg.comfy.base && await comfyPing()) loadComfyMeta();
 });
-$('#cfxK2').addEventListener('change', e => { cfg.comfy.krea2 = e.target.checked; saveCfg(); });
-$('#setWorkflow').addEventListener('input', e => { cfg.comfy.workflow = e.target.value; syncKrea2Control(); saveCfg(); });
+$('#cfxK2').addEventListener('change', e => {
+  cfg.comfy.krea2 = e.target.checked;
+  if (e.target.checked && cfg.comfy.pass2?.enabled) cfxSwitchPass2(false);
+  cfxSaveNow();
+});
+for (const id of ['#pass2On', '#cfxPass2']) $(id).addEventListener('change', e => {
+  cfxSwitchPass2(e.target.checked);
+  cfxSaveNow();
+});
+$('#pass2Edit').addEventListener('click', () => {
+  openCfx();
+  requestAnimationFrame(() => {
+    const showSlg = !$('#mossSlgRow').classList.contains('hidden');
+    $(showSlg ? '#mossSlgRow' : '#cfxPass2Row').scrollIntoView({ block: 'start' });
+  });
+});
+$$('[data-pass2]').forEach(el => {
+  const k = el.dataset.pass2;
+  if (k === 'firstSlg' || k === 'slg') {
+    const fields = $('[data-slg="' + k + '"]');
+    const apply = value => {
+      const c = cfg.comfy;
+      if (k === 'firstSlg' && !cfxPass2Active(c)) c.directSlg = value;
+      else c.pass2 = { ...cfxPass2Config(c), [k]: value };
+      cfxSaveNow();
+    };
+    el.addEventListener('change', () => {
+      if (el.value !== 'custom') return apply(el.value === '' ? '' : +el.value);
+      const c = cfg.comfy, p = cfxPass2Config(c);
+      const first = cfxPass2Active(c) ? p.firstSlg : cfxDirectSlg(c);
+      const prev = k === 'firstSlg' || p.slg === '' ? first : p.slg;
+      apply(typeof prev === 'object' ? prev : { layer: 22, start: 0, end: (prev || 1) * 100 });
+    });
+    fields.addEventListener('change', e => {
+      const v = {};
+      fields.querySelectorAll('input').forEach(input => {
+        if (input.value !== '') v[input.dataset.slgKey] = +input.value;
+      });
+      if (e.target.dataset.slgKey === 'end' && v.end <= v.start) v.start = v.end - 0.1;
+      const normalized = cfxSlgValue(v);
+      e.target.value = normalized[e.target.dataset.slgKey];
+      apply(normalized);
+    });
+    return;
+  }
+  const update = () => {
+    const val = el.type === 'checkbox' ? el.checked : el.value;
+    cfg.comfy.pass2 = cfxPass2Config({ ...cfg.comfy, pass2: { ...cfg.comfy.pass2, [k]: val } });
+  };
+  if (el.type === 'number') el.addEventListener('input', () => {
+    if (!el.value && k !== 'seed' && k !== 'shift') return;
+    update();
+    $$('[data-pass2="' + k + '"]').forEach(other => { if (other !== el) other.value = cfg.comfy.pass2[k]; });
+    saveCfx();
+  });
+  el.addEventListener('change', () => {
+    update();
+    if (el.type === 'number') el.value = cfg.comfy.pass2[k];
+    cfxSaveNow();
+  });
+});
+$('#setWorkflow').addEventListener('input', e => { cfg.comfy.workflow = e.target.value; syncPass2Controls(); saveCfg(); });
 $('#setNsfw').addEventListener('change', e => { cfg.nsfw = e.target.checked; saveCfg(); renderTplNav(); renderTplList(); });
 $('#setTheme').addEventListener('change', e => { cfg.theme = e.target.value; applyTheme(); saveCfg(); });
 $('#setSampler').addEventListener('change', e => { cfg.comfy.sampler = e.target.value; saveCfg(); });
@@ -1993,6 +2341,7 @@ $('#wfFile').addEventListener('change', async e => {
     const s = JSON.stringify(g, null, 1);
     $('#setWorkflow').value = s;
     cfg.comfy.workflow = s;
+    syncPass2Controls();
     saveCfx();
     const lora = ids.filter(i => /lora/i.test(String((g[i] || {}).class_type || ''))).length;
     m.textContent = `已读入 ${f.name}：${ids.length} 个节点${lora ? `（${lora} 个 LoRA 节点）` : ''}`;

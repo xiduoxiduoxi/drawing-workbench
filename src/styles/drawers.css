@@ -1,0 +1,327 @@
+/* The same card also travels into #lyCharacters when the layout editor borrows it. */
+.drawer {
+  background: var(--scrim);
+  backdrop-filter: blur(8px);
+}
+.drawer.on {
+  padding: clamp(10px, 2vw, 24px);
+  animation: lake-backdrop var(--dur-base) var(--ease-snappy);
+}
+.drawer-card, #layoutDialog {
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-drawer);
+  background: var(--panel);
+  box-shadow: var(--shadow-drawer);
+}
+.drawer-card {
+  width: min(1180px, 96vw);
+  height: min(820px, 92dvh);
+  max-width: 100%;
+  max-height: 100%;
+  min-width: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+.drawer-card:focus-visible {
+  outline: 2px solid var(--sky);
+  outline-offset: -3px;
+}
+.drawer.on > .drawer-card, #layoutDialog[open] {
+  animation: lake-dialog var(--dur-base) var(--ease-snappy);
+}
+#drawerCc .drawer-card { width: min(1100px, 96vw); }
+:is(#drawerCfx, #drawerCtx) .drawer-card { width: min(1040px, 96vw); }
+#drawerMoss .drawer-card { width: min(900px, 94vw); }
+
+@media (min-width: 900px) {
+  :is(#drawerSet, #drawerEng, #drawerCmRec, #drawerLog, #drawerReqHis).on {
+    justify-content: flex-end;
+    align-items: stretch;
+    padding: 14px;
+  }
+  :is(#drawerSet, #drawerEng, #drawerCmRec, #drawerLog, #drawerReqHis) > .drawer-card {
+    width: min(760px, 94vw);
+    height: auto;
+    max-height: 100%;
+    animation-name: lake-sheet;
+  }
+  :is(#drawerLog, #drawerReqHis) > .drawer-card { width: min(1040px, 94vw); }
+}
+
+/* Fade the backdrop alone so the contents of the card stay opaque while opening. */
+@keyframes lake-backdrop { from { background-color: transparent; } }
+@keyframes lake-scrim { from { opacity: 0; } to { opacity: 1; } }
+@keyframes lake-dialog {
+  from { transform: scale(.985); }
+  to { transform: scale(1); }
+}
+@keyframes lake-sheet {
+  from { transform: translateX(18px); }
+  to { transform: translateX(0); }
+}
+
+.drawer-head, #layoutDialog > header {
+  flex: none;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 14px 20px;
+  background: var(--surface-elevated);
+  border-bottom: 1px solid var(--border-subtle);
+}
+.drawer-head > b, #lyTitle {
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--txt);
+  letter-spacing: .015em;
+}
+.drawer .sp, #charSrc { margin-left: auto; }
+.drawer .hint, .drawer-main h3 > span {
+  font-size: 11.5px;
+  font-weight: 400;
+  color: var(--muted);
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+  font-variant-numeric: tabular-nums;
+}
+.drawer-head .hint { flex: 0 1 auto; min-width: 0; }
+.drawer-head .hint:empty { display: none; }
+.drawer-head .btn, #layoutDialog > header .btn { min-height: 32px; }
+.drawer-head .btn[data-close] {
+  padding-inline: 13px;
+  border-radius: var(--radius-pill);
+  color: var(--muted);
+  background: var(--surface-subtle);
+}
+.drawer-head .btn[data-close]:hover {
+  color: var(--accent);
+  background: var(--accent-soft);
+  border-color: var(--border-strong);
+}
+.drawer-tools, .cfx-srv, .cfx-quick, .cc-sys, .rev-opt {
+  flex: none;
+  gap: 8px;
+  padding: 10px 20px;
+  background: var(--surface-subtle);
+  border-bottom: 1px solid var(--border-subtle);
+  font-variant-numeric: tabular-nums;
+}
+.drawer-tools > :is(input[type="text"], select), .cfx-srv > input[type="text"], .rev-opt select,
+:is(.drawer-tools, .cfx-srv, .cc-sys, .cc-foot) .btn, .cfx-quick .cfx-pre {
+  min-height: 32px;
+  padding-block: 4px;
+  font-size: 12px;
+}
+.drawer-tools > input[type="text"] { flex: 1 1 210px; min-width: 0; }
+.drawer-tools > select { flex: 0 1 300px; min-width: min(170px, 100%); }
+.cfx-quick .chips { max-height: min(15dvh, 118px); overflow: auto; }
+.cfx-srv input[type="text"] { min-width: min(200px, 100%); }
+.rev-opt label { min-width: 0; }
+.rev-opt select { min-width: 0; }
+#charCount { padding-left: 10px; border-left: 1px solid var(--border-strong); }
+.drawer-tools > .cc-menuwrap .cc-menu { transform: translateX(-50%); }
+.cc-foot {
+  position: sticky;
+  bottom: 0;
+  padding: 12px 20px;
+  background: var(--surface-elevated);
+  border-top: 1px solid var(--border-subtle);
+}
+.cc-foot .hint { flex: 1 1 50%; }
+.cc-foot .hint:empty { flex: none; }
+
+.drawer-card > :is(.drawer-main, .drawer-body, .rev-body, .cc-list, .cm-rec-list) {
+  min-height: min(180px, 36dvh);
+}
+.drawer-nav, .log-list {
+  background: var(--surface-subtle);
+  border-right: 1px solid var(--border-subtle);
+  padding: 12px 10px;
+}
+.drawer-nav { flex: 0 0 clamp(160px, 17vw, 212px); }
+.drawer-nav button {
+  padding: 8px 11px;
+  border-radius: var(--radius-pill);
+  overflow-wrap: anywhere;
+  transition: background-color var(--dur-fast) var(--ease-snappy), color var(--dur-fast);
+}
+.drawer-nav button:hover { background: var(--surface-elevated); }
+.drawer-nav button.on {
+  box-shadow: var(--shadow-sm);
+  color: var(--accent);
+  background: var(--panel);
+  font-weight: 600;
+}
+.drawer-nav button .n {
+  flex: none;
+  min-width: 3ch;
+  text-align: right;
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+.drawer-nav button.on .n { color: inherit; }
+.drawer-main, .cc-list, .cm-rec-list, .log-detail, .rev-body { padding: 16px 20px; }
+.drawer-main h3 {
+  margin: 22px 0 6px;
+  padding-left: 10px;
+  border-left: 3px solid var(--sky);
+  font-size: 13.5px;
+  font-weight: 600;
+  line-height: 1.45;
+}
+.drawer-main h3:first-child { margin-top: 2px; }
+.drawer-main h3 > span { margin-left: 4px; }
+.set-row {
+  padding: 14px 0;
+  gap: 20px;
+  border-bottom: 1px solid var(--border-subtle);
+}
+.set-row .lab { width: clamp(154px, 26%, 205px); }
+.set-row .lab b { font-size: 13px; font-weight: 600; }
+.set-row .lab small { margin-top: 4px; line-height: 1.6; color: var(--muted); }
+.set-row .ctl { gap: 8px; }
+.drawer :is(.row, .lora-add, .tpl .acts, .tpl h4, .li-top) { flex-wrap: wrap; }
+.drawer :is(.ctl, .log-detail, .rev-pane, .cm-rec-meta, .t, .tpl, .card) { overflow-wrap: anywhere; }
+.drawer .t { flex-wrap: wrap; }
+.drawer :is(.grid2, .grid3, .cc-editor .grid) > * { min-width: 0; }
+.drawer .cardgrid { grid-template-columns: repeat(auto-fill, minmax(min(156px, 100%), 1fr)); align-content: start; }
+.cc-list, .cardgrid { gap: 10px; }
+.lora-row, .cc-item, .log-item, .tpl, .card, .cm-rec-item {
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--r-sm);
+  background: var(--surface-elevated);
+  box-shadow: var(--shadow-sm);
+  transition: border-color var(--dur-fast) var(--ease-snappy), background-color var(--dur-fast), opacity var(--dur-fast);
+}
+:is(.lora-row, .cc-item, .log-item, .tpl, .card, .cm-rec-item):hover {
+  border-color: var(--border-strong);
+}
+.card.locked b { padding-right: 27px; }
+.lora-row { flex: none; padding: 6px; }
+.cc-item { flex: none; border-left-width: 3px; padding: 10px 12px; }
+.cc-item.cc-def { border-left-color: var(--accent); }
+.cc-sw input:focus-visible + i { outline: 2px solid var(--sky); outline-offset: 2px; }
+.cc-editor .grid { grid-template-columns: minmax(0, 1fr) minmax(0, 188px) minmax(0, 168px); }
+.tpl, .log-item { padding: 12px; margin-bottom: 8px; }
+.log-list { flex-basis: clamp(260px, 32%, 336px); min-width: 0; }
+.log-item.on { background: var(--accent-soft); border-color: var(--accent); }
+.cm-rec-item.cur { border-color: var(--accent); }
+#ctxViewBody { margin: 0; font: 12px/1.75 var(--mono); }
+#drawerMoss textarea {
+  flex: 1;
+  min-height: 140px;
+  width: auto;
+  margin: 16px 20px 0;
+  resize: none;
+}
+#drawerMoss .drawer-card > .hint { padding: 10px 20px 16px; }
+
+/* Give the picture and controls independent space, including expanded LoRA metadata. */
+#lightbox {
+  background: rgba(7, 12, 24, 0.92);
+  backdrop-filter: blur(10px);
+  padding: clamp(10px, 2vw, 24px);
+}
+#lightbox.on {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr) auto;
+  place-items: center;
+  animation: lake-scrim var(--dur-base) var(--ease-snappy);
+}
+#lbImg { min-height: 0; max-height: 100%; max-width: 100%; }
+#lightbox.multi img { max-width: calc(100% - 104px); }
+#lightbox .bar {
+  width: fit-content;
+  max-width: min(1100px, 100%);
+  max-height: 38dvh;
+  overflow: auto;
+  padding: 12px clamp(12px, 3vw, 32px);
+  border-radius: 36px;
+  color: #e1ebfc;
+  border: 1px solid #bdd6ff40;
+  background: #1b2b46b8;
+  backdrop-filter: blur(18px) saturate(125%);
+  box-shadow: var(--shadow-drawer);
+}
+#lbInfo, #lbLora {
+  min-width: 0;
+  flex: 0 0 100%;
+  text-align: center;
+  overflow-wrap: anywhere;
+  font-variant-numeric: tabular-nums;
+}
+#lbInfo { max-height: 10dvh; overflow: auto; }
+#lbInfo .sample-stage { position: static; font-size: inherit; padding: 2px 7px; margin-right: 8px; }
+#lightbox .bar button, #lightbox .lb-nav {
+  border: 1px solid #d0dfff52;
+  color: #f2f7ff;
+  background: #deebff12;
+  transition: background-color var(--dur-fast) var(--ease-snappy), border-color var(--dur-fast);
+}
+#lightbox .bar button { min-height: 32px; border-radius: var(--radius-pill); padding-inline: 12px; }
+#lightbox .lb-nav { border-radius: 50%; backdrop-filter: blur(12px); box-shadow: var(--shadow-md); }
+#lightbox :is(.bar button, .lb-nav):hover:enabled { background: #c2dbff30; border-color: #cfe2ff99; }
+#lightbox button:focus-visible { outline-color: #b5d5ff; }
+
+/* Native modal and its sibling picker retain their own top-layer/backdrop behavior. */
+#layoutDialog { height: 94dvh; }
+#layoutDialog::backdrop { background: var(--scrim); backdrop-filter: blur(8px); }
+#lyCharacters { height: 100dvh; overflow: hidden; }
+#lyCharacters .drawer.on { align-items: center; justify-content: center; }
+#layoutDialog .ly-main { grid-template-columns: clamp(212px, 18vw, 272px) minmax(0, 1fr) clamp(250px, 22vw, 344px); }
+#layoutDialog :is(#lyLeft, #lyRight) { background: var(--surface-subtle); }
+#layoutDialog :is(.ly-center, aside section) { border-color: var(--border-subtle); }
+#layoutDialog :is(.ly-center, #lyCode) { background: var(--surface-elevated); }
+#layoutDialog .ly-layer:not(.on, :hover) { background: var(--panel); border-color: var(--border-subtle); }
+#lyStage { background-color: var(--field); }
+#lySheet { box-shadow: var(--shadow-md); }
+#lyRewrite:hover:enabled { color: var(--accent-ink); }
+#lyTools { max-height: 24dvh; overflow: auto; }
+#layoutDialog .ly-row > * { max-width: 100%; }
+#layoutDialog > header { max-height: 28dvh; overflow: auto; }
+
+@media (max-width: 850px) {
+  #layoutDialog .ly-main { grid-template-columns: repeat(2, minmax(0, 1fr)); grid-template-rows: max(380px, 55dvh) auto; }
+  #layoutDialog > header, .drawer-head { padding: 10px 14px; }
+  .drawer-main, .log-detail, .cc-list, .cm-rec-list, .rev-body { padding: 12px 14px; }
+  .drawer-tools, .cfx-quick, .cfx-srv, .cc-sys, .cc-foot, .rev-opt { padding: 8px 14px; }
+  .rev-body { overflow: auto; grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(220px, 36dvh) auto; }
+  .rev-pane { overflow: visible; }
+  .cc-editor .grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .cc-editor .grid > :first-child { grid-column: 1 / -1; }
+}
+@media (max-width: 700px) {
+  .drawer-card { height: 100%; }
+  .drawer-head .hint:not(:empty) { order: 1; flex-basis: 100%; }
+  .drawer-tools > select { flex-basis: min(45vw, 240px); }
+  .drawer-nav { flex-basis: 143px; padding: 8px 5px; }
+  .drawer-nav button { padding-inline: 8px; }
+  .set-row { flex-direction: column; gap: 8px; }
+  .set-row :is(.lab, .ctl) { width: 100%; }
+  .drawer-body:has(.log-list) { flex-direction: column; }
+  .log-list { flex: 0 0 34%; width: auto; border-right: 0; border-bottom: 1px solid var(--border-subtle); }
+  .log-detail { min-height: 0; }
+  .cc-editor { margin-left: 0; }
+  #lightbox .bar { gap: 6px; border-radius: 22px; }
+  #lightbox .lb-nav { width: 38px; height: 38px; }
+  #lightbox .prev { left: 8px; }
+  #lightbox .next { right: 8px; }
+  #lightbox.multi img { max-width: calc(100% - 80px); }
+}
+@media (max-width: 520px) {
+  #layoutDialog .ly-main { grid-template-columns: minmax(0, 1fr); }
+  .drawer-body { flex-direction: column; }
+  .drawer-nav { flex-basis: 24%; border-right: 0; border-bottom: 1px solid var(--border-subtle); }
+  .cm-rec-item, .cc-item, .cc-acts, .lora-row { flex-wrap: wrap; }
+  .cm-rec-main { flex-basis: 100%; }
+  .cc-main, .lora-row .nm { min-width: 45%; }
+  .drawer-tools > .cc-menuwrap .cc-menu { transform: translateX(-78%); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .drawer.on, .drawer.on > .drawer-card, #layoutDialog[open], #lightbox.on,
+  :is(.drawer, #layoutDialog, #lightbox) * {
+    animation: none !important;
+    transition: none !important;
+    scroll-behavior: auto !important;
+  }
+}

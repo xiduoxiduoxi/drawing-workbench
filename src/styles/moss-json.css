@@ -1,0 +1,68 @@
+.moss-json {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+  color: var(--txt);
+  font-size: 13px;
+}
+.mj-modes {
+  display: flex;
+  align-self: flex-end;
+  padding: 3px;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-pill);
+  background: var(--surface-subtle);
+}
+.mj-modes button {
+  color: var(--muted);
+  padding: 5px 14px;
+  border-radius: inherit;
+  font-size: 12px;
+}
+.mj-modes button[aria-pressed="true"] {
+  color: var(--accent);
+  font-weight: 600;
+  background: var(--panel);
+  box-shadow: var(--shadow-sm);
+}
+.moss-json .mj-raw { width: 100%; min-height: 12rem; font: 12.5px/1.65 var(--mono); }
+.moss-json .mj-raw[hidden] { display: none; }
+.mj-cards { display: grid; min-width: 0; gap: 10px; grid-template-columns: minmax(0, 1fr); }
+.mj-card {
+  --mj-color: var(--border-strong);
+  border: 1px solid var(--border-subtle);
+  border-left: 3px solid var(--mj-color);
+  border-radius: var(--r-sm);
+  background: var(--surface-elevated);
+  box-shadow: var(--shadow-sm);
+  padding: 11px 13px;
+  overflow-wrap: anywhere;
+}
+.mj-card[data-label="character"] { --mj-color: var(--accent); }
+.mj-card[data-label="object"] { --mj-color: var(--warn); }
+.mj-card[data-label="text"] { --mj-color: color-mix(in srgb, #a968db 80%, var(--txt)); }
+.mj-card[data-label="photo_background"] { --mj-color: var(--ok); }
+.mj-head { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; min-height: 24px; }
+summary.mj-head { cursor: pointer; list-style: none; }
+summary.mj-head::-webkit-details-marker { display: none; }
+.mj-card:not([open]) > summary svg { transform: rotate(-90deg); }
+.mj-head strong { font-size: 13px; font-weight: 600; }
+.mj-tag, .mj-head code, .mj-head .mj-canvas {
+  padding: 3px 9px;
+  border-radius: var(--radius-pill);
+  background: var(--surface-subtle);
+  color: var(--muted);
+  font-size: 12px;
+}
+.mj-head code { margin-left: auto; font-family: var(--mono); }
+.mj-head .mj-canvas { margin-left: auto; width: auto; min-height: 0; }
+.mj-field { display: grid; gap: 4px; margin-top: 9px; }
+.mj-field > span:first-child { color: var(--muted); font-size: 12px; }
+.mj-field textarea, .mj-prose {
+  font-family: inherit;
+  font-size: 13px;
+  line-height: 1.65;
+  white-space: pre-wrap;
+}
+.mj-field textarea { field-sizing: content; min-height: 3.3em; resize: vertical; width: 100%; }

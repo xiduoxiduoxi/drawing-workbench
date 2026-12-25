@@ -16,155 +16,117 @@
 </svg>
 <div class="app">
 
-  <header class="topbar">
-    <div class="brand">
-      <span class="logo" aria-hidden="true"></span>
-      <div><b>绘图工作台</b><small id="libStat">词库加载中…</small></div>
-    </div>
-    <nav class="tabs" id="tabs">
-      <button data-view="work" class="on"><svg viewBox="0 0 24 24" class="ico" aria-hidden="true"><use href="#i-canvas"/></svg>工作台</button>
-      <button data-view="rev"><svg viewBox="0 0 24 24" class="ico" aria-hidden="true"><path d="M10 19H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h12a2 2 0 0 1 2 2v5M3 15l5-5 3 3m8 6 3 3"/><circle cx="16" cy="16" r="4.5"/><circle cx="14" cy="7.5" r="1"/></svg>图片反推</button>
-      <button data-view="lib"><svg viewBox="0 0 24 24" class="ico" aria-hidden="true"><path d="M4 4v16M8 4v16m4-15v15m3-15 5 14"/></svg>词库<span class="n" id="tabLibN"></span></button>
-      <button data-view="tpl"><svg viewBox="0 0 24 24" class="ico" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="3"/><path d="M3 9h18M10 9v11"/></svg>模板<span class="n" id="tabTplN"></span></button>
-      <button data-view="char"><svg viewBox="0 0 24 24" class="ico" aria-hidden="true"><circle cx="12" cy="8" r="4.4"/><path d="M4 21a8 7 0 0 1 16 0"/></svg>角色<span class="n" id="tabCharN"></span></button>
-      <button data-view="log"><svg viewBox="0 0 24 24" class="ico" aria-hidden="true"><use href="#i-text"/></svg>日志<span class="n" id="tabLogN"></span></button>
-      <button data-view="set"><svg viewBox="0 0 24 24" class="ico" aria-hidden="true"><path d="M10 2h4l.7 2.5 2 .9 2.4-.9 2 3.5-1.8 2v4l1.8 2-2 3.5-2.4-.9-2 .9L14 22h-4l-.7-2.5-2-.9-2.4.9-2-3.5 1.8-2v-4L3 8l2-3.5 2.4.9 2-.9Z"/><circle cx="12" cy="12" r="3.4"/></svg>设置</button>
-      <button data-view="ctx"><svg viewBox="0 0 24 24" class="ico" aria-hidden="true"><path d="m12 3 10 5-10 5L2 8Zm-10 9 10 5 10-5M2 16l10 5 10-5"/></svg>上下文配置</button>
-      <button data-view="cfx"><svg viewBox="0 0 24 24" class="ico" aria-hidden="true"><use href="#i-tune"/></svg>ComfyUI 生图配置</button>
-    </nav>
-    <div class="topbar-right">
-      <button class="top-entry" id="btnComicView" data-view="comic"><svg viewBox="0 0 24 24" class="ico" aria-hidden="true"><rect x="2" y="4" width="20" height="16" rx="3"/><path d="M9 4 6 20M9 12h13"/></svg>剧情连图</button>
-      <span class="wrap-comfy">
-        <button class="status" id="comfyStatus" title="点一下：手动连接 / 诊断"><span class="dot"></span><span>ComfyUI 未连接</span></button>
-        <div class="comfy-pop" id="comfyPop">
-          <div class="cp-head"><b>ComfyUI 连接</b><span class="sp" style="margin-left:auto"></span>
-            <button class="btn mini" id="btnCpClose">×</button></div>
-          <div class="cp-body">
-            <div>地址 <code id="cpAddr"></code></div>
-            <div class="cp-diag" id="cpDiag">检测中…</div>
-            <div class="row" id="cpActs"></div>
-            <div class="cp-tip" id="cpTip"></div>
-          </div>
-        </div>
-      </span>
-      <button class="icon-btn" id="btnTheme" title="切换深色/浅色" aria-label="切换深色/浅色">
-        <svg viewBox="0 0 24 24" class="ico moon" aria-hidden="true"><path d="M21 14A9.3 9.3 0 0 1 10 3a9.3 9.3 0 1 0 11 11Z"/><path d="M17 3v6m-3-3h6"/></svg>
-        <svg viewBox="0 0 24 24" class="ico sun" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5"/></svg>
-      </button>
-    </div>
-  </header>
+  <header id="wb-topbar-root" class="topbar-host"></header>
 
   <main class="main" id="mainWork">
 
-    <!-- ============ 左：需求与参数 ============ -->
-    <section class="col left">
+    <!-- ============ 左：需求与提示词 ============ -->
+    <section class="col left" aria-label="需求与提示词">
       <div class="work-fields">
-      <div class="sec">
-        <div class="sec-head"><svg viewBox="0 0 24 24" class="ico" aria-hidden="true"><path d="M14 5 19 10M4 15 16 3a2 2 0 0 1 3 0l2 2a2 2 0 0 1 0 3L9 20l-6 1Zm10 6h7"/></svg><b>需求</b><span class="hint">越具体越准</span><span class="sp"></span>
-          <button class="btn-link" id="btnReqHis" title="查看以前写过的需求，可一键载回（含追问原文与上一版）">历史<span id="reqHisN"></span></button>
-        </div>
-        <textarea id="req" rows="8" placeholder="输入画面描述（刷新恢复默认结构）"></textarea>
-        <textarea id="charLock" rows="4" placeholder="输入固定角色词，如：1girl, silver hair"></textarea>
-        <div class="row" style="margin-top:6px;align-items:flex-start">
-          <span class="hint" id="charLockHint" style="font-size:11px;color:var(--faint);flex:1;min-width:0;line-height:1.5;padding-top:5px">拼在最前，出图必带，不受 AI 修改</span>
-          <button class="btn mini" id="btnCharLib" title="打开角色库，挑一个角色的 tag">角色库</button>
-          <button class="btn mini" id="btnCharClear" title="清空锁定词">×</button>
-        </div>
-        <div class="follow-box">
-          <textarea id="follow" rows="2" placeholder="追问微调：换成俯视 / 加上雨伞 / 改成夜景…（Enter 发送，Shift+Enter 换行）"
-                    title="基于当前结果局部微调（Enter 发送，Shift+Enter 换行）"></textarea>
-          <div class="row follow-acts">
-            <button class="btn mini" id="btnFollow" title="基于当前结果微调">追问</button>
-            <button class="btn mini" id="btnFollowBoth" title="追问改词完成后自动出图">追问 + 出图</button>
+        <div class="sec request-panel">
+          <div class="sec-head"><svg viewBox="0 0 24 24" class="ico" aria-hidden="true"><path d="M14 5 19 10M4 15 16 3a2 2 0 0 1 3 0l2 2a2 2 0 0 1 0 3L9 20l-6 1Zm10 6h7"/></svg><b>需求</b><span class="hint">越具体越准</span><span class="sp"></span>
+            <button class="btn-link" id="btnReqHis" title="查看以前写过的需求，可一键载回（含追问原文与上一版）">历史<span id="reqHisN"></span></button>
           </div>
-        </div>
-        <div class="msg info hidden" id="leftMsg" style="margin-top:8px"></div>
-      </div>
-
-      <div class="sec param-sec" id="workParams">
-        <div class="sec-head" id="paramTitle">
-          <svg viewBox="0 0 24 24" class="ico" aria-hidden="true"><use href="#i-tune"/></svg><b>出图参数</b>
-          <span class="sp"></span>
-          <button class="btn mini" id="btnModels" title="刷新模型与 CLIP 列表">↻</button>
-        </div>
-        <div class="param-stack" id="paramModels">
-          <label class="fld">底模
-            <select id="ckpt"></select>
-          </label>
-          <label class="fld">CLIP
-            <select id="clip"></select>
-          </label>
-        </div>
-        <div class="char-lora-box" id="charLoraBox">
-          <div class="char-lora-bar">
-            <span class="size-lab">角色 LoRA</span>
-            <span class="sp" style="margin-left:auto"></span>
-            <span class="char-lora-wbox" id="charLoraWbox">
-              <button type="button" id="charLoraWMinus" title="−0.05">−</button>
-              <input type="number" id="charLoraW" step="0.05" min="-3" max="3" value="1">
-              <button type="button" id="charLoraWPlus" title="+0.05">＋</button>
-            </span>
-            <button type="button" class="btn mini char-lora-op" id="charLoraToggle" title="启用 / 停用">◉</button>
-            <button type="button" class="btn mini char-lora-op del" id="charLoraClear" title="清除">×</button>
-          </div>
-          <div class="lora-combo" id="charLoraCombo">
-            <input type="text" id="charLoraPick" placeholder="搜索选择 LoRA" autocomplete="off" spellcheck="false">
-            <div class="lora-pop" id="charLoraPop"></div>
-          </div>
-        </div>
-        <div class="size-box">
-          <div class="size-bar">
-            <span class="size-lab">尺寸</span>
-            <div class="size-pres" id="sizePresets">
-              <button type="button" class="btn mini" data-sp="9:16">9:16</button>
-              <button type="button" class="btn mini" data-sp="16:9">16:9</button>
-              <button type="button" class="btn mini" data-sp="1:1">1:1</button>
+          <div class="request-fields">
+            <textarea id="req" rows="7" aria-label="需求" placeholder="输入画面描述（刷新恢复默认结构）"></textarea>
+            <div class="character-fields">
+              <textarea id="charLock" rows="4" aria-label="固定角色词" placeholder="输入固定角色词，如：1girl, silver hair"></textarea>
+              <div class="row">
+                <span class="hint" id="charLockHint">拼在最前，出图必带，不受 AI 修改</span>
+                <button class="btn mini" id="btnCharLib" title="打开角色库，挑一个角色的 tag">角色库</button>
+                <button class="btn mini" id="btnCharClear" title="清空锁定词">×</button>
+              </div>
             </div>
-            <span class="size-live" id="sizeLive">720×1280</span>
           </div>
-          <div class="grid3">
-            <label class="fld">宽<input type="number" id="ratioW" min="1" max="4096" step="1"></label>
-            <label class="fld">高<input type="number" id="ratioH" min="1" max="4096" step="1"></label>
-            <label class="fld">基础值<input type="number" id="ratioBase" min="1" max="4096" step="1"></label>
+          <div class="follow-box">
+            <textarea id="follow" rows="2" placeholder="追问微调：换成俯视 / 加上雨伞 / 改成夜景…&#10;Enter 发送，Shift+Enter 换行"
+                      title="基于当前结果局部微调（Enter 发送，Shift+Enter 换行）"></textarea>
+            <div class="row follow-acts">
+              <button class="btn mini" id="btnFollow" title="基于当前结果微调">追问</button>
+              <button class="btn mini" id="btnFollowBoth" title="追问改词完成后自动出图">追问 + 出图</button>
+            </div>
           </div>
+          <div class="msg info hidden" id="leftMsg" style="margin-top:8px"></div>
         </div>
-        <div class="grid3" id="paramSampling" style="margin-top:8px">
-          <label class="fld">步数<input type="number" id="steps" min="1" max="150"></label>
-          <label class="fld">CFG<input type="number" id="cfg" min="0" max="30" step="0.5"></label>
-          <label class="fld" id="batchField">张数<input type="number" id="batch" min="1" max="8"></label>
-        </div>
-        <!-- 种子：改数字＝自动锁住，清空＝每次随机；🎲 抽一个并锁住 -->
-        <div id="paramSeed" style="margin-top:8px">
-          <div class="row" style="gap:6px;margin-bottom:4px;align-items:baseline">
-            <span style="font-size:11.5px;color:var(--muted)">种子</span>
-            <span class="hint" id="seedHint" style="font-size:11px;color:var(--faint)">随机</span>
-          </div>
-          <div class="row" style="gap:5px">
-            <input type="number" id="seed" min="0" step="1" placeholder="留空＝每次随机"
-                   title="出图用的种子：手动改数字＝自动锁住，清空＝每次随机">
-            <button class="btn mini" id="btnSeedLock" title="锁定 / 解锁当前种子">🔓</button>
-            <button class="btn mini" id="btnSeedDice" title="随机一个新种子并锁住">🎲</button>
-          </div>
-        </div>
-      </div>
 
+        <div class="prompt-panel">
+          <div class="final" id="finalBox">
+            <div class="final-head">
+              <div class="tabs2" id="finalTabs">
+                <button data-final="shot" class="on">出图串</button>
+                <button data-final="ai">纯 AI 串</button>
+              </div>
+              <span class="sp" style="margin-left:auto"></span>
+              <span id="finalFlag"></span>
+            </div>
+            <div class="final-body" id="finalBody"><span class="empty">还没有内容</span></div>
+            <div class="final-foot">
+              <span id="finalStat">0 字 · 0 Token</span>
+              <span class="sp" style="margin-left:auto"></span>
+              <button class="btn-link" id="btnEditFinal">手改</button>
+              <button class="btn-link" id="btnCopyFinal">复制</button>
+              <button class="btn-link" id="btnDiffFinal">对照</button>
+            </div>
+          </div>
+
+          <div class="sec hidden" id="secMoss">
+            <div class="sec-head"><svg viewBox="0 0 24 24" class="ico" aria-hidden="true"><use href="#i-text"/></svg><b>MOSS 正文</b><span class="sp"></span>
+              <button class="btn-link" id="btnLayout">构图编辑</button>
+              <button type="button" class="btn-link" id="btnMossCopy">复制</button>
+              <button class="btn-link" id="btnMossEdit" title="打开编辑器手改正文（点「生成提示词」会自动写好正文与负向）">编辑</button></div>
+            <div id="wbMossPromptHost" hidden></div>
+            <div class="moss-view empty" id="mossView" title="点击编辑"></div>
+            <div class="moss-meta">
+              <div class="hint" id="mossStat">还没有正文</div>
+              <div class="hint" id="mossHint">压缩为单行 JSON · 负向自动填入下方</div>
+            </div>
+            <div class="msg info ai-note" id="aiNote">AI 的说明会显示在这里</div>
+            <div class="rw-bar" id="rwBar">
+              <button type="button" class="btn mini" id="btnRewrite" title="深度审视并重写优化当前提示词">重写优化</button>
+              <button type="button" class="btn mini hidden" id="btnRewriteVer" title="在原稿与重写版之间切换">查看原稿</button>
+            </div>
+            <div class="msg info hidden" id="rwMsg"></div>
+            <!-- 流式实时正文：这个块只跟「正文」走，MOSS 下贴在正文块底部，tag 流派下由 placeLive() 挪到出图串下面 -->
+            <div class="live hidden" id="secLive">
+              <div class="live-head"><b>实时正文</b><span class="sp"></span><span id="liveStat">0 字 · 0 Token</span></div>
+              <div class="live-body" id="liveBody"></div>
+            </div>
+          </div>
+
+          <div class="sec" id="secPos">
+            <div class="sec-head"><b>正向标签</b><span class="hint" id="posN">0</span><span class="sp"></span>
+              <button class="btn-link" id="btnAddPos">＋ 选词</button></div>
+            <div class="chips scroll" id="posChips"></div>
+          </div>
+
+          <div class="sec" id="secText">
+            <div class="sec-head"><b>自然语言补充</b><span class="sp"></span><button class="btn-link" id="btnAddText">＋</button></div>
+            <div id="textList" class="chips scroll" style="flex-direction:column;align-items:stretch;gap:4px"></div>
+          </div>
+
+          <div class="sec" id="secNeg">
+            <div class="sec-head"><svg viewBox="0 0 24 24" class="ico" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M8 12h8"/></svg><b>负面标签</b><span class="hint" id="negN">0</span><span class="sp"></span>
+              <button class="btn-link" id="btnCopyNeg" title="复制负面标签">复制</button>
+              <button class="btn-link" id="btnAddNeg" title="从词库选择负面标签">＋</button></div>
+            <textarea id="negText" class="neg-text" rows="5" aria-label="负面标签" spellcheck="false" placeholder="还没有负面标签"></textarea>
+          </div>
+        </div>
       </div>
       <div class="sec work-actions">
         <div class="row">
-          <button class="btn primary wide" id="btnGenPrompt">生成提示词</button>
-          <button class="btn go wide" id="btnGenImage">出图</button>
-        </div>
-        <div class="row" style="margin-top:6px;gap:6px;align-items:stretch">
-          <button class="btn ghost" id="btnBoth" style="flex:1;min-width:0;font-size:12px;padding:6px">选词 + 出图</button>
-          <select id="aiPresetQuick" style="flex:0 0 auto;max-width:142px;font-size:11px;padding:0 6px"
+          <select id="aiPresetQuick" aria-label="AI 接口预设"
                   title="切换 AI 选词用的接口预设（设置 → AI 选词接口 里可新增/改名/删除）"></select>
+          <button class="btn primary wide" id="btnGenPrompt">生成提示词</button>
         </div>
-        <div class="ai-usage" id="usage" style="font-size:10.5px;color:var(--faint);margin-top:7px;text-align:center"></div>
+        <div class="ai-usage" id="usage"></div>
       </div>
     </section>
 
-    <!-- ============ 中：出图 ============ -->
-    <section class="col mid">
+    <div id="mainSplit" class="wb-split" role="separator" aria-orientation="vertical"
+         aria-label="调整左栏宽度" tabindex="0" hidden></div>
+
+    <!-- ============ 右：预览 / 历史与出图参数 ============ -->
+    <section class="col mid" aria-label="出图">
       <div class="stage" id="stageBox">
         <div class="stage-bar">
           <svg viewBox="0 0 24 24" class="ico" aria-hidden="true"><use href="#i-canvas"/></svg><b>出图</b>
@@ -183,93 +145,136 @@
 
       <div class="mid-split" id="midSplit" title="上下拖动，调整「出图」与「本次历史」的占比"></div>
 
-      <div class="hist-box" id="histBox">
-        <div class="hist-head"><svg viewBox="0 0 24 24" class="ico" aria-hidden="true"><path d="M3 4v6h6M3 10a9 9 0 1 1 1 7M12 7v5l3 2"/></svg><b id="histTitle">本次历史</b><span id="histN"></span>
-          <span class="hint" id="histHint" style="font-size:10.5px;color:var(--faint)">点图预览</span>
-          <span style="margin-left:auto"></span>
-          <label class="sz" title="缩略图宽度固定，不随图片数量变化（两种视图共用）">大小
-            <select id="histSize">
-              <option value="120">小</option>
-              <option value="160" selected>中</option>
-              <option value="220">大</option>
-              <option value="300">超大</option>
-            </select></label>
-          <div class="hist-switch" id="histSwitch" title="在「本次出的图」与「按日期保存的文件」之间切换">
-            <button type="button" class="on" data-hmode="session">本次历史</button>
-            <button type="button" data-hmode="files">历史文件</button>
+      <div class="output-row" id="outputRow">
+        <div class="hist-box" id="histBox">
+          <div class="hist-head"><svg viewBox="0 0 24 24" class="ico" aria-hidden="true"><path d="M3 4v6h6M3 10a9 9 0 1 1 1 7M12 7v5l3 2"/></svg><b id="histTitle">本次历史</b><span id="histN"></span>
+            <span class="hint" id="histHint" style="font-size:10.5px;color:var(--faint)">点图预览</span>
+            <span style="margin-left:auto"></span>
+            <label class="sz" title="缩略图宽度固定，不随图片数量变化（两种视图共用）">大小
+              <select id="histSize">
+                <option value="120">小</option>
+                <option value="160" selected>中</option>
+                <option value="220">大</option>
+                <option value="300">超大</option>
+              </select></label>
+            <div class="hist-switch" id="histSwitch" title="在「本次出的图」与「按日期保存的文件」之间切换">
+              <button type="button" class="on" data-hmode="session">本次历史</button>
+              <button type="button" data-hmode="files">历史文件</button>
+            </div>
+            <button type="button" class="btn-link hidden" id="btnHistCompare" aria-pressed="false">对比</button>
+            <button class="btn-link" id="btnClearHist">清空历史</button>
+            <button class="btn-link hidden" id="btnHistRefresh" title="重新扫描保存目录">刷新</button>
           </div>
-          <button class="btn-link" id="btnClearHist">清空历史</button>
-          <button class="btn-link hidden" id="btnHistRefresh" title="重新扫描保存目录">刷新</button>
-        </div>
-        <div class="hist-filebar hidden" id="histFileBar">
-          <span>日期</span>
-          <select id="histDay" title="选择要浏览的那一天"></select>
-          <span class="cnt" id="histDayN"></span>
-          <button class="btn-link" id="btnHistOpenDay" title="在文件管理器里打开这一天的目录">打开目录</button>
-        </div>
-        <div class="hist" id="hist"></div>
-      </div>
-    </section>
-
-    <!-- ============ 右：提示词 ============ -->
-    <section class="col right">
-      <div class="final" id="finalBox">
-        <div class="final-head">
-          <div class="tabs2" id="finalTabs">
-            <button data-final="shot" class="on">出图串</button>
-            <button data-final="ai">纯 AI 串</button>
+          <div class="hist-filebar hidden" id="histFileBar">
+            <span>日期</span>
+            <select id="histDay" title="选择要浏览的那一天"></select>
+            <span class="cnt" id="histDayN"></span>
+            <button class="btn-link" id="btnHistOpenDay" title="在文件管理器里打开这一天的目录">打开目录</button>
           </div>
-          <span class="sp" style="margin-left:auto"></span>
-          <span id="finalFlag"></span>
+          <div class="hist" id="hist"></div>
         </div>
-        <div class="final-body" id="finalBody"><span class="empty">还没有内容</span></div>
-        <div class="final-foot">
-          <span id="finalStat">0 字</span>
-          <span class="sp" style="margin-left:auto"></span>
-          <button class="btn-link" id="btnEditFinal">手改</button>
-          <button class="btn-link" id="btnCopyFinal">复制</button>
-          <button class="btn-link" id="btnDiffFinal">对照</button>
-        </div>
-      </div>
 
-      <div class="sec hidden" id="secMoss">
-        <div class="sec-head"><svg viewBox="0 0 24 24" class="ico" aria-hidden="true"><use href="#i-text"/></svg><b>MOSS 正文</b><span class="sp"></span>
-          <button class="btn-link" id="btnLayout">构图编辑</button>
-          <button class="btn-link" id="btnMossEdit" title="打开编辑器手改正文（点「生成提示词」会自动写好正文与负向）">编辑</button></div>
-        <div class="moss-view empty" id="mossView" title="点击编辑"></div>
-        <div class="moss-meta">
-          <div class="hint" id="mossStat">还没有正文</div>
-          <div class="hint" id="mossHint">压缩为单行 JSON · 负向自动填入下方</div>
-        </div>
-        <div class="msg info ai-note" id="aiNote">AI 的说明会显示在这里</div>
-        <div class="rw-bar" id="rwBar">
-          <button type="button" class="btn mini" id="btnRewrite" title="深度审视并重写优化当前提示词">重写优化</button>
-          <button type="button" class="btn mini hidden" id="btnRewriteVer" title="在原稿与重写版之间切换">查看原稿</button>
-        </div>
-        <div class="msg info hidden" id="rwMsg"></div>
-        <!-- 流式实时正文：这个块只跟「正文」走，MOSS 下贴在正文块底部，tag 流派下由 placeLive() 挪到出图串下面 -->
-        <div class="live hidden" id="secLive">
-          <div class="live-head"><b>实时正文</b><span class="sp"></span><span id="liveStat">0 字</span></div>
-          <div class="live-body" id="liveBody"></div>
-        </div>
-      </div>
+        <div id="outputSplit" class="wb-split" role="separator" aria-orientation="vertical"
+             aria-label="调整历史与参数占比" tabindex="0" hidden></div>
 
-      <div class="sec" id="secPos">
-        <div class="sec-head"><b>正向标签</b><span class="hint" id="posN">0</span><span class="sp"></span>
-          <button class="btn-link" id="btnAddPos">＋ 选词</button></div>
-        <div class="chips scroll" id="posChips"></div>
-      </div>
-
-      <div class="sec" id="secText">
-        <div class="sec-head"><b>自然语言补充</b><span class="sp"></span><button class="btn-link" id="btnAddText">＋</button></div>
-        <div id="textList" class="chips scroll" style="flex-direction:column;align-items:stretch;gap:4px"></div>
-      </div>
-
-      <div class="sec" id="secNeg">
-        <div class="sec-head"><svg viewBox="0 0 24 24" class="ico" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M8 12h8"/></svg><b>负面标签</b><span class="hint" id="negN">0</span><span class="sp"></span>
-          <button class="btn-link" id="btnCopyNeg" title="复制负面标签">复制</button>
-          <button class="btn-link" id="btnAddNeg" title="从词库选择负面标签">＋</button></div>
-        <textarea id="negText" class="neg-text" rows="5" spellcheck="false" placeholder="还没有负面标签"></textarea>
+        <section class="col right" aria-label="出图参数">
+          <div id="wbDrawPresetHost"></div>
+          <div class="param-sec" id="workParams">
+            <div class="sec-head" id="paramTitle">
+              <svg viewBox="0 0 24 24" class="ico" aria-hidden="true"><use href="#i-tune"/></svg><b>出图参数</b>
+              <span class="sp"></span>
+              <button class="btn mini" id="btnModels" title="刷新模型与 CLIP 列表" aria-label="刷新模型与 CLIP 列表"><svg viewBox="0 0 24 24" class="ico" aria-hidden="true"><path d="M21 4v6h-6M3 20v-6h6M4 9a8.5 8.5 0 0 1 14-3l3 4M20 15a8.5 8.5 0 0 1-14 3l-3-4"/></svg></button>
+            </div>
+            <div class="size-box">
+              <div class="size-bar">
+                <span class="size-lab">画幅</span>
+                <div class="size-pres" id="sizePresets">
+                  <button type="button" class="btn mini" data-sp="9:16">9:16</button>
+                  <button type="button" class="btn mini" data-sp="16:9">16:9</button>
+                  <button type="button" class="btn mini" data-sp="1:1">1:1</button>
+                </div>
+                <span class="size-live" id="sizeLive" hidden></span>
+              </div>
+              <div class="grid2">
+                <label class="fld">宽<input type="number" id="ratioW" aria-label="宽度（像素）" min="1" step="1"></label>
+                <label class="fld">高<input type="number" id="ratioH" aria-label="高度（像素）" min="1" step="1"></label>
+              </div>
+            </div>
+            <div class="sample-head" aria-hidden="true">
+              <span>底模</span><span>步数</span><span>CFG</span><span>降噪</span>
+            </div>
+            <div class="param-stack" id="paramModels">
+              <label class="fld model-field"><span class="model-label" data-first-label>底模</span>
+                <span class="pass-name" aria-hidden="true">一采</span>
+                <select id="ckpt"></select>
+              </label>
+              <label class="fld clip-field"><span>CLIP</span>
+                <select id="clip"></select>
+              </label>
+            </div>
+            <div class="char-lora-box" id="charLoraBox">
+              <div class="char-lora-bar">
+                <span class="size-lab">角色 LoRA</span>
+                <span class="sp" style="margin-left:auto"></span>
+                <span class="char-lora-wbox" id="charLoraWbox">
+                  <button type="button" id="charLoraWMinus" title="−0.05">−</button>
+                  <input type="number" id="charLoraW" aria-label="角色 LoRA 权重" step="0.05" min="-3" max="3" value="1">
+                  <button type="button" id="charLoraWPlus" title="+0.05">＋</button>
+                </span>
+                <button type="button" class="btn mini char-lora-op" id="charLoraToggle" title="启用 / 停用">◉</button>
+                <button type="button" class="btn mini char-lora-op del" id="charLoraClear" title="清除">×</button>
+              </div>
+              <div class="lora-combo" id="charLoraCombo">
+                <input type="text" id="charLoraPick" aria-label="角色 LoRA" placeholder="搜索选择 LoRA" autocomplete="off" spellcheck="false">
+                <div class="lora-pop" id="charLoraPop"></div>
+              </div>
+            </div>
+            <div class="grid3" id="paramSampling">
+              <label class="fld"><span data-first-label>步数</span><input type="number" id="steps" min="1" max="150"></label>
+              <label class="fld"><span data-first-label>CFG</span><input type="number" id="cfg" min="0" max="30" step="0.5"></label>
+              <label class="fld" id="batchField">张数<input type="number" id="batch" min="1" max="8"></label>
+            </div>
+            <!-- 种子：改数字＝自动锁住，清空＝每次随机；🎲 抽一个并锁住 -->
+            <div id="paramSeed">
+              <div class="seed-field">
+                <div class="row" style="gap:6px;margin-bottom:4px;align-items:baseline">
+                  <label for="seed" data-first-label class="size-lab">种子</label>
+                  <span class="hint" id="seedHint" style="font-size:11px;color:var(--faint)">随机</span>
+                </div>
+                <div class="row" style="gap:5px">
+                  <input type="number" id="seed" min="0" step="1" placeholder="留空＝每次随机"
+                         title="出图用的种子：手动改数字＝自动锁住，清空＝每次随机">
+                  <button class="btn mini" id="btnSeedLock" aria-label="锁定或解锁种子" title="锁定 / 解锁当前种子">🔓</button>
+                  <button class="btn mini" id="btnSeedDice" aria-label="随机一个新种子并锁住" title="随机一个新种子并锁住">🎲</button>
+                </div>
+              </div>
+              <div class="hidden pass2-quick" id="pass2Quick">
+                <div class="row">
+                  <label class="switch"><input type="checkbox" id="pass2On"> 二采</label>
+                  <span class="sp"></span>
+                  <button type="button" class="btn mini" id="pass2Edit">二采参数</button>
+                </div>
+                <div id="pass2QuickFields" class="hidden">
+                  <label class="fld model-field"><span class="model-label">二采底模</span>
+                    <span class="pass-name" aria-hidden="true">二采</span>
+                    <select id="pass2Model" data-pass2="sel"></select>
+                  </label>
+                  <div class="grid3">
+                    <label class="fld"><span>步数</span><input type="number" aria-label="二采步数" data-pass2="steps" min="1" max="150" step="1"></label>
+                    <label class="fld"><span>CFG</span><input type="number" aria-label="二采 CFG" data-pass2="cfg" min="0" max="30" step="0.1"></label>
+                    <label class="fld"><span>降噪</span><input type="number" aria-label="二采降噪" data-pass2="denoise" min="0.01" max="1" step="0.01"></label>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+          <div class="work-actions">
+            <div class="row">
+              <button class="btn ghost" id="btnBoth">选词 + 出图</button>
+              <button class="btn go wide" id="btnGenImage">出图</button>
+            </div>
+          </div>
+        </section>
       </div>
     </section>
   </main>
@@ -409,7 +414,7 @@
   <div class="drawer-card">
     <div class="drawer-head">
       <b id="libTitle">词库</b>
-      <span class="hint" id="libMode" style="font-size:11px;color:var(--faint)"></span>
+      <span class="hint" id="libMode"></span>
       <span class="sp"></span>
       <label class="switch"><input type="checkbox" id="libNsfw"> 含 NSFW</label>
       <button class="btn mini" id="libOnlySel">只看已选</button>
@@ -421,11 +426,11 @@
         <button data-lk="moss">MOSS 词库</button>
         <button data-lk="pos">体位库</button>
       </div>
-      <span class="hint" id="libKindDesc" style="font-size:11px;color:var(--faint)"></span>
+      <span class="hint" id="libKindDesc"></span>
     </div>
     <div class="drawer-tools">
       <input type="text" id="libSearch" placeholder="搜英文或中文，例如 silver hair / 银发 / 奶子">
-      <span class="hint" id="libCount" style="font-size:11.5px;color:var(--faint)"></span>
+      <span class="hint" id="libCount"></span>
     </div>
     <div class="drawer-body">
       <div class="drawer-nav" id="libNav"></div>
@@ -440,14 +445,14 @@
   <div class="drawer-card">
     <div class="drawer-head">
       <b>组合模板</b>
-      <span class="hint" style="font-size:11px;color:var(--faint)">点「插入」把整段标签加进右栏；「替换」会先用它替换正向标签</span>
+      <span class="hint">点「插入」把整段标签加进正向标签；「替换」会先用它替换正向标签</span>
       <span class="sp"></span>
       <label class="switch"><input type="checkbox" id="tplNsfw"> 含 NSFW</label>
       <button class="btn mini" data-close>关闭</button>
     </div>
     <div class="drawer-tools">
       <input type="text" id="tplSearch" placeholder="搜模板名 / 动作族 / 里面的 tag">
-      <span class="hint" id="tplCount" style="font-size:11.5px;color:var(--faint)"></span>
+      <span class="hint" id="tplCount"></span>
     </div>
     <div class="drawer-body">
       <div class="drawer-nav" id="tplNav"></div>
@@ -461,7 +466,7 @@
   <div class="drawer-card">
     <div class="drawer-head">
       <b>角色库</b>
-      <span class="hint" id="charHint" style="font-size:11px;color:var(--faint)"></span>
+      <span class="hint" id="charHint"></span>
       <span class="sp"></span>
       <button class="btn mini" data-close>关闭</button>
     </div>
@@ -478,8 +483,8 @@
       <label class="switch" title="trigger + tag 模式下：只带发型/瞳色/体型等外观 tag；去掉则连服装、道具、武器一起填">
         <input type="checkbox" id="charFilter" checked> 只取外观
       </label>
-      <span class="hint" id="charCount" style="font-size:11.5px;color:var(--muted);padding-left:10px;border-left:1px solid var(--line)"></span>
-      <span class="hint" id="charSrc" style="font-size:11px;color:var(--faint);margin-left:auto"></span>
+      <span class="hint" id="charCount"></span>
+      <span class="hint" id="charSrc"></span>
     </div>
     <div class="drawer-body">
       <div class="drawer-nav" id="charNav"></div>
@@ -490,10 +495,10 @@
 
 <!-- ============ 抽屉：剧情连图存档记录 ============ -->
 <div class="drawer" id="drawerCmRec">
-  <div class="drawer-card" style="width:min(680px,94vw);height:min(620px,88vh)">
+  <div class="drawer-card">
     <div class="drawer-head">
       <b>存档记录</b>
-      <span class="hint" id="cmRecStat" style="font-size:11px;color:var(--faint)"></span>
+      <span class="hint" id="cmRecStat"></span>
       <span class="sp"></span>
       <button class="btn mini primary" id="btnCmNewStory">新开一篇</button>
       <button class="btn mini" data-close>关闭</button>
@@ -504,10 +509,10 @@
 
 <!-- ============ 抽屉：需求历史 ============ -->
 <div class="drawer" id="drawerReqHis">
-  <div class="drawer-card" style="width:min(1040px,94vw)">
+  <div class="drawer-card">
     <div class="drawer-head">
       <b>需求历史</b>
-      <span class="hint" id="reqHisStat" style="font-size:11px;color:var(--faint)">仅保存于本地</span>
+      <span class="hint" id="reqHisStat">仅保存于本地</span>
       <span class="sp"></span>
       <button class="btn mini" id="btnReqHisExport" title="导出成 txt，方便对照">导出 txt</button>
       <button class="btn mini" id="btnReqHisClear">清空</button>
@@ -515,7 +520,7 @@
     </div>
     <div class="drawer-tools">
       <input type="text" id="reqHisSearch" placeholder="搜需求 / 追问 / 结果">
-      <span class="hint" id="reqHisCount" style="font-size:11.5px;color:var(--faint)"></span>
+      <span class="hint" id="reqHisCount"></span>
     </div>
     <div class="drawer-body">
       <div class="log-list" id="reqHisList"></div>
@@ -529,7 +534,7 @@
   <div class="drawer-card">
     <div class="drawer-head">
       <b>日志</b>
-      <span class="hint" id="logStat" style="font-size:11px;color:var(--faint)">仅保存于本机</span>
+      <span class="hint" id="logStat">仅保存于本机</span>
       <span class="sp"></span>
       <button class="btn mini" id="btnLogExport" title="导出成 txt，方便对照或发给别人看">导出 txt</button>
       <button class="btn mini" id="btnLogClear">清空</button>
@@ -543,7 +548,7 @@
         <button data-lf="bad">只看失败</button>
       </div>
       <input type="text" id="logSearch" placeholder="搜提示词 / 错误信息 / seed">
-      <span class="hint" id="logCount" style="font-size:11.5px;color:var(--faint)"></span>
+      <span class="hint" id="logCount"></span>
     </div>
     <div class="drawer-body">
       <div class="log-list" id="logList"></div>
@@ -566,7 +571,7 @@
     </div>
     <div class="drawer-main">
 
-      <h3 style="font-size:13px;margin:4px 0 8px">AI 选词接口 <span style="font-weight:400;color:var(--faint);font-size:11.5px">— OpenAI 兼容 / Google Gemini</span></h3>
+      <h3>AI 选词接口 <span>— OpenAI 兼容 / Google Gemini</span></h3>
       <div class="set-row"><div class="lab"><b>接口预设</b><small>每家服务商 / 每个 Key 存一套，切换即换接口</small></div>
         <div class="ctl">
           <div class="row" style="flex-wrap:wrap">
@@ -585,7 +590,7 @@
             </div>
             <input type="file" id="aiFile" accept=".json" class="hidden">
           </div>
-          <span class="hint" id="aiPresetHint" style="font-size:11px;color:var(--faint)"></span>
+          <span class="hint" id="aiPresetHint"></span>
         </div></div>
       <div class="set-row"><div class="lab"><b>接口类型</b><small>决定用哪套协议发请求</small></div>
         <div class="ctl">
@@ -593,9 +598,10 @@
             <select id="setAiKind" style="flex:1;min-width:170px">
               <option value="openai">OpenAI 兼容（DeepSeek / OpenAI / 中转站）</option>
               <option value="gemini">Google Gemini（Vertex / AI Studio）</option>
+              <option value="codex">ChatGPT 订阅（本机 Codex）</option>
             </select>
           </div>
-          <span class="hint" id="aiKindHint" style="font-size:11px;color:var(--faint);line-height:1.55"></span>
+          <span class="hint" id="aiKindHint"></span>
         </div></div>
       <div class="set-row" id="aiAuthRow" style="display:none"><div class="lab"><b>接入方式</b><small>快速模式填 API Key；完整版本用 Vertex 服务账号 JSON 鉴权</small></div>
         <div class="ctl">
@@ -606,19 +612,19 @@
             </select>
             <span class="cc-badge" id="setAiAuthBadge">快速模式</span>
           </div>
-          <span class="hint" id="setAiAuthHint" style="font-size:11px;color:var(--faint);line-height:1.55"></span>
+          <span class="hint" id="setAiAuthHint"></span>
         </div></div>
       <div class="set-row" id="aiSaRow" style="display:none"><div class="lab"><b>服务账号 JSON</b><small>整份粘进来，或点「选文件」</small></div>
         <div class="ctl">
           <div class="row" style="flex-wrap:wrap;gap:8px;align-items:center">
             <button class="btn mini" id="aiSaFileBtn">选 JSON 文件</button>
             <button class="btn mini" id="setAiSaClear">清除</button>
-            <span class="sp" style="margin-left:auto"></span>
+            <span class="sp"></span>
             <span class="cc-badge" id="setAiSaBadge">未填</span>
           </div>
           <input type="file" id="aiSaFile" accept=".json,application/json" class="hidden">
           <textarea id="setAiSaJson" rows="4" spellcheck="false" placeholder='{&#10;  "type": "service_account",&#10;  "project_id": "my-project-123",&#10;  "private_key": "-----BEGIN PRIVATE KEY-----\nMIIE...\n-----END PRIVATE KEY-----\n",&#10;  "client_email": "wb@my-project-123.iam.gserviceaccount.com"&#10;}'></textarea>
-          <span class="hint" id="setAiSaStat" style="font-size:11px;color:var(--faint);line-height:1.55"></span>
+          <span class="hint" id="setAiSaStat"></span>
         </div></div>
       <div class="set-row"><div class="lab"><b id="setAiBaseLab">接口地址</b><small id="setAiBaseTip">例 https://api.deepseek.com</small></div>
         <div class="ctl"><input type="text" id="setAiBase" placeholder="https://api.deepseek.com"></div></div>
@@ -630,7 +636,7 @@
             <input type="text" id="setAiModel" placeholder="deepseek-chat" style="flex:1;min-width:150px">
             <button class="btn mini" id="aiModelPull">拉取列表</button>
           </div>
-          <span class="hint" id="aiModelPullStat" style="font-size:11px;color:var(--faint);line-height:1.5"></span>
+          <span class="hint" id="aiModelPullStat"></span>
           <!-- 拉到的模型清单：筛选 + 点一下填进上面的框（清单只活在内存里，切协议/换预设就清空） -->
           <div class="ai-mpick" id="aiModelPick" hidden>
             <div class="row">
@@ -645,7 +651,7 @@
             <button class="btn mini" data-md="gemini-4-argon">4 Argon</button>
             <button class="btn mini" data-md="gemini-4-hydrogen">4 Hydrogen</button>
           </div>
-          <span class="hint" id="aiModelWarn" style="font-size:11px;line-height:1.55"></span>
+          <span class="hint" id="aiModelWarn"></span>
         </div></div>
       <div class="set-row"><div class="lab"><b>思考强度</b><small>推理模型先想多久；认不认是模型属性</small></div>
         <div class="ctl">
@@ -659,7 +665,7 @@
             </select>
             <span class="cc-badge" id="setAiThinkBadge">自动</span>
           </div>
-          <span class="hint" id="setAiThinkHint" style="font-size:11px;color:var(--faint);line-height:1.55"></span>
+          <span class="hint" id="setAiThinkHint"></span>
         </div></div>
       <div class="set-row"><div class="lab"><b>流式输出</b><small>边生成边显示正文</small></div>
         <div class="ctl">
@@ -674,10 +680,10 @@
       <div class="set-row" id="aiTestRow"><div class="lab"><b>连通性</b><small>发一句「回复 ok」，看这套配置通不通</small></div>
         <div class="ctl"><div class="row" style="align-items:center">
           <button class="btn mini" id="btnAiTest">测试连接</button>
-          <span id="aiTestMsg" class="hint" style="font-size:11px"></span>
+          <span id="aiTestMsg" class="hint"></span>
         </div></div></div>
 
-      <h3 style="font-size:13px;margin:18px 0 8px">图片保存 <span style="font-weight:400;color:var(--faint);font-size:11.5px">— 出图后另存到你自己的目录（由本地服务完成）</span></h3>
+      <h3>图片保存 <span>— 出图后另存到你自己的目录（由本地服务完成）</span></h3>
       <div class="set-row"><div class="lab"><b>自动另存</b><small>每张出图都会复制一份到下面这个目录</small></div>
         <div class="ctl"><label class="switch"><input type="checkbox" id="setSaveOn" checked> 出图后自动保存</label></div></div>
       <div class="set-row"><div class="lab"><b>保存目录</b><small>可填 ~ 开头；留空等于不另存</small></div>
@@ -688,10 +694,10 @@
             <button class="btn mini" id="btnSaveDirOpen">打开目录</button>
             <label class="switch"><input type="checkbox" id="setSaveSub" checked> 按日期分子目录</label>
           </div>
-          <span class="hint" id="saveMsg" style="font-size:11px"></span>
+          <span class="hint" id="saveMsg"></span>
         </div></div>
 
-      <h3 style="font-size:13px;margin:18px 0 8px">其他</h3>
+      <h3>其他</h3>
       <div class="set-row"><div class="lab"><b>NSFW 内容</b><small>关掉后检索/网格/AI 选词都不出现 NSFW 标签</small></div>
         <div class="ctl"><label class="switch"><input type="checkbox" id="setNsfw" checked> 允许 NSFW</label></div></div>
       <div class="set-row"><div class="lab"><b>主题</b><small>默认浅色</small></div>
@@ -712,8 +718,8 @@
       <button class="btn mini" data-close>关闭</button>
     </div>
     <div class="drawer-tools">
-      <span class="hint" style="font-size:11.5px;color:var(--muted);flex:none">引擎预设</span>
-      <select id="engPreset" style="flex:0 1 300px;min-width:180px"
+      <span class="hint">引擎预设</span>
+      <select id="engPreset"
               title="切换整套：反截断 / 混淆 / 填充 / 请求结构一起换"></select>
       <div class="cc-menuwrap">
         <button class="btn mini" id="engMenuBtn" title="预设操作：新建 / 另存为 / 重命名 / 导入 / 导出 / 删除">⚙</button>
@@ -729,13 +735,13 @@
       </div>
       <input type="file" id="engFile" accept=".json" class="hidden">
       <span class="cc-badge" id="engKindBadge">创世回廊</span>
-      <span class="hint" id="engPresetHint" style="font-size:11px;color:var(--faint)"></span>
+      <span class="hint" id="engPresetHint"></span>
     </div>
     <div class="drawer-main">
 
       <!-- ---------- 创世回廊 v8 专属 ---------- -->
       <div id="engGenesisSec" style="display:none">
-        <h3 style="font-size:13px;margin:4px 0 8px">创世回廊 v8 <span style="font-weight:400;color:var(--faint);font-size:11.5px">— 多轮对话自构造 · 四阶段工具链 · 流式防截断</span></h3>
+        <h3>创世回廊 v8 <span>— 多轮对话自构造 · 四阶段工具链 · 流式防截断</span></h3>
         <div class="set-row"><div class="lab"><b>多轮自构造与分阶段工具链</b><small>以星杯棋室序幕 + 四阶段只读工具往返重建请求，将规则与需求装进 tool 返回</small></div>
           <div class="ctl"><label class="switch"><input type="checkbox" id="engGenCorridor" checked> 开启</label></div></div>
         <div class="set-row"><div class="lab"><b>工具调用锁定策略</b><small>防止模型误调只读工具或用散文拒答；渠道报 400 时切到 auto</small></div>
@@ -754,8 +760,8 @@
           <div class="ctl">
             <div class="row" style="flex-wrap:wrap;gap:12px">
               <label class="switch"><input type="checkbox" id="setAiFillSysOn"> 头部填充</label>
-              <span class="hint" id="setAiFillSysStat" style="font-size:11px;color:var(--faint)"></span>
-              <span class="sp" style="margin-left:auto"></span>
+              <span class="hint" id="setAiFillSysStat"></span>
+              <span class="sp"></span>
               <button class="btn mini" id="setAiFillSysEdit">编辑</button>
             </div>
             <div class="cc-fill-edit" id="setAiFillSysBox" hidden>
@@ -764,7 +770,7 @@
                 <span class="hint">随机截取</span>
                 <input type="number" id="setAiFillSysChars" min="0" max="60000" step="100" style="width:96px">
                 <span class="hint">字 · 0＝整段</span>
-                <span class="sp" style="margin-left:auto"></span>
+                <span class="sp"></span>
                 <button class="btn mini" id="setAiFillSysLoad" title="读取本地 .txt / .md / .json 文件并填入上方文本框">读入文本</button>
                 <input type="file" id="setAiFillSysFile" accept=".txt,.md,.json,text/plain" hidden>
                 <button class="btn mini" id="setAiFillSysReset">恢复默认</button>
@@ -774,8 +780,8 @@
 
             <div class="row" style="flex-wrap:wrap;gap:12px;margin-top:2px">
               <label class="switch"><input type="checkbox" id="setAiFillUsrOn"> {{LATEST_USER_INPUT}}</label>
-              <span class="hint" id="setAiFillUsrStat" style="font-size:11px;color:var(--faint)"></span>
-              <span class="sp" style="margin-left:auto"></span>
+              <span class="hint" id="setAiFillUsrStat"></span>
+              <span class="sp"></span>
               <button class="btn mini" id="setAiFillUsrEdit">编辑</button>
             </div>
             <div class="cc-fill-edit" id="setAiFillUsrBox" hidden>
@@ -784,18 +790,18 @@
                 <span class="hint">随机截取</span>
                 <input type="number" id="setAiFillUsrChars" min="0" max="60000" step="100" style="width:96px">
                 <span class="hint">字 · 0＝整段</span>
-                <span class="sp" style="margin-left:auto"></span>
+                <span class="sp"></span>
                 <button class="btn mini" id="setAiFillUsrReset">恢复默认</button>
                 <button class="btn mini" id="setAiFillUsrClose">收起</button>
               </div>
             </div>
-            <span class="hint" id="setAiFillNote" style="font-size:11px;color:var(--faint)"></span>
+            <span class="hint" id="setAiFillNote"></span>
           </div></div>
       </div>
 
       <!-- ---------- 小猫之神专属 ---------- -->
       <div id="engMeowSec" style="display:none">
-        <h3 style="font-size:13px;margin:4px 0 8px">小猫之神引擎 <span style="font-weight:400;color:var(--faint);font-size:11.5px">— 请求整个重建：强制工具通道 + 规则装进 tool 返回 + 拒答否决尾</span></h3>
+        <h3>小猫之神引擎 <span>— 请求整个重建：强制工具通道 + 规则装进 tool 返回 + 拒答否决尾</span></h3>
         <div class="set-row"><div class="lab"><b>强制工具通道</b><small>tool_choice 用 required / Gemini 用 ANY，模型没有「回一段散文」这个选项</small></div>
           <div class="ctl"><label class="switch"><input type="checkbox" id="engMeowForce" checked> 开启</label></div></div>
         <div class="set-row"><div class="lab"><b>规则走 tool 返回</b><small>系统提示词装进一条伪造的 context 工具结果；真 system 压成一句话</small></div>
@@ -828,10 +834,10 @@
 
 <!-- ============ 抽屉：ComfyUI 生图配置（多预设） ============ -->
 <div class="drawer" id="drawerCfx">
-  <div class="drawer-card" style="width:min(1040px,96vw)">
+  <div class="drawer-card">
     <div class="drawer-head">
       <b>ComfyUI 生图配置</b>
-      <span class="hint" id="cfxStat" style="font-size:11px;color:var(--faint)"></span>
+      <span class="hint" id="cfxStat"></span>
       <span class="sp"></span>
       <button class="btn mini" data-close>关闭</button>
     </div>
@@ -843,11 +849,11 @@
       </div>
       <input type="text" id="setComfyBase" placeholder="http://127.0.0.1:8188" spellcheck="false">
       <button class="btn mini" id="btnComfyPing">测试</button>
-      <span class="hint" id="comfyTestMsg" style="font-size:11px"></span>
+      <span class="hint" id="comfyTestMsg"></span>
     </div>
     <div class="drawer-tools">
-      <span class="hint" style="font-size:11.5px;color:var(--muted);flex:none">生图预设</span>
-      <select id="cfxPreset" style="flex:0 1 280px;min-width:170px"
+      <span class="hint">生图预设</span>
+      <select id="cfxPreset"
               title="切换预设＝把那一套（固定提示词 / 采样器 / LoRA / 工作流 / 步数 CFG）整套换上来"></select>
       <div class="cc-menuwrap">
         <button class="btn mini" id="cfxMenuBtn" title="预设操作：新建 / 另存为 / 重命名 / 导入 / 导出 / 删除">⚙</button>
@@ -865,22 +871,23 @@
         </div>
       </div>
       <input type="file" id="cfxFile" accept=".json" class="hidden">
-      <span class="sp" style="margin-left:auto"></span>
+      <span class="sp"></span>
       <button class="btn mini" id="btnWfView" title="预览当前参数实际提交给 ComfyUI 的完整工作流节点与 JSON（仅预览，不提交）">预览提交工作流</button>
     </div>
     <div class="cfx-quick">
-      <span class="hint" style="font-size:11px;color:var(--faint);flex:none">一键切换</span>
+      <span class="hint">一键切换</span>
       <div class="chips" id="cfxQuick"></div>
     </div>
     <div class="drawer-main">
 
-      <h3 style="font-size:13px;margin:4px 0 8px">固定提示词 <span style="font-weight:400;color:var(--faint);font-size:11.5px">— 每次出图都会带上，不变的部分写这里</span></h3>
+      <section class="cfx-section">
+      <h3>固定提示词 <span>— 每次出图都会带上，不变的部分写这里</span></h3>
       <div class="set-row"><div class="lab"><b>固定正面</b><small>画质词、模型触发词、画风词</small></div>
         <div class="ctl"><textarea id="setFixedPos" rows="3" placeholder="masterpiece, best quality, score_9, newest"></textarea>
           <div class="row">
             <label class="switch"><input type="radio" name="fxpos" value="pre" checked> 前置</label>
             <label class="switch"><input type="radio" name="fxpos" value="post"> 后置</label>
-            <span class="hint" style="font-size:11px;color:var(--faint)">前置＝拼在 AI 标签之前</span>
+            <span class="hint">前置＝拼在 AI 标签之前</span>
           </div>
         </div></div>
       <div class="set-row"><div class="lab"><b>固定负面</b><small>每次出图都会带上</small></div>
@@ -891,25 +898,89 @@
           </div>
         </div></div>
 
-      <h3 style="font-size:13px;margin:18px 0 8px">模型与采样 <span style="font-weight:400;color:var(--faint);font-size:11.5px">— 与左栏「出图参数」同步，随预设切换</span></h3>
-      <div class="set-row"><div class="lab"><b>底模 / CLIP</b><small>点「↻ 读取模型」后从 ComfyUI 读取</small></div>
+      </section>
+      <section class="cfx-section">
+      <h3>模型与采样 <span>— 与「出图参数」同步，随预设切换</span></h3>
+      <div class="set-row"><div class="lab"><b data-first-label>底模 / CLIP</b><small>点「↻ 读取模型」后从 ComfyUI 读取</small></div>
         <div class="ctl">
           <div class="grid2"><select id="cfxModel"></select><select id="cfxClip"></select></div>
           <div class="row" style="flex-wrap:wrap;margin-top:6px">
             <button class="btn mini" id="btnModels2" title="重新读取底模 / VAE / CLIP / 采样器 / LoRA 清单">↻ 读取模型</button>
-            <span class="hint" id="cfxModelStat" style="font-size:11px;color:var(--faint)"></span>
+            <span class="hint" id="cfxModelStat"></span>
           </div>
         </div></div>
-      <div class="set-row"><div class="lab"><b>采样器 / 调度器</b><small>刷新模型后从 ComfyUI 读取</small></div>
+      <div class="set-row"><div class="lab"><b data-first-label>采样器 / 调度器</b><small>刷新模型后从 ComfyUI 读取</small></div>
         <div class="ctl"><div class="grid2"><select id="setSampler"></select><select id="setSched"></select></div></div></div>
-      <div class="set-row"><div class="lab"><b>步数 / CFG</b><small>随预设一起切换</small></div>
+      <div class="set-row"><div class="lab"><b data-first-label>步数 / CFG</b><small>随预设一起切换</small></div>
         <div class="ctl"><div class="grid2">
           <input type="number" id="cfxSteps" min="1" max="150" placeholder="步数">
           <input type="number" id="cfxCfg" min="0" max="30" step="0.5" placeholder="CFG">
         </div></div></div>
+      <div class="set-row hidden" id="mossSlgRow">
+        <div class="lab"><b data-first-label>SLG 跳层引导</b></div>
+        <div class="ctl">
+          <div class="grid2">
+            <label class="fld">跳层设置<select id="cfxSlg" data-pass2="firstSlg">
+              <option value="0">关闭</option><option value="0.5">SLG 22 · 前 50%</option>
+              <option value="1">SLG 22 · 全程</option><option value="custom">自定义</option>
+            </select></label>
+            <label class="fld hidden" id="pass2FirstShift">一采 Shift<input type="number" data-pass2="firstShift" min="0.01" max="100" step="0.01"></label>
+          </div>
+          <div class="grid3 hidden" data-slg="firstSlg">
+            <label class="fld">层号<input type="number" data-slg-key="layer" min="0" max="41" step="1"></label>
+            <label class="fld">开始 (%)<input type="number" data-slg-key="start" min="0" max="99.9" step="0.1"></label>
+            <label class="fld">结束 (%)<input type="number" data-slg-key="end" min="0.1" max="100" step="0.1"></label>
+          </div>
+        </div>
+      </div>
+      <div class="set-row hidden" id="cfxPass2Row">
+        <div class="lab"><b>二采</b><small id="pass2Shared" class="hidden">共用一采的 CLIP、VAE 和 LoRA，需选同架构底模</small></div>
+        <div class="ctl">
+          <div class="row pass2-bar">
+            <label class="switch"><input type="checkbox" id="cfxPass2"> 启用二采</label>
+            <label class="switch hidden" id="pass2Keep"><input type="checkbox" data-pass2="saveFirst"> 同时保存一采</label>
+          </div>
+          <div id="cfxPass2Fields" class="hidden">
+            <label class="fld">二采底模<select id="cfxPass2Model" data-pass2="sel"></select></label>
+            <div class="grid3">
+              <label class="fld">步数<input type="number" id="cfxPass2Steps" data-pass2="steps" min="1" max="150" step="1"></label>
+              <label class="fld">CFG<input type="number" id="cfxPass2Cfg" data-pass2="cfg" min="0" max="30" step="0.1"></label>
+              <label class="fld">降噪<input type="number" id="cfxPass2Denoise" data-pass2="denoise" min="0.01" max="1" step="0.01"></label>
+            </div>
+            <div class="grid2">
+              <label class="fld">采样器<select id="cfxPass2Sampler" data-pass2="sampler"></select></label>
+              <label class="fld">调度器<select id="cfxPass2Sched" data-pass2="scheduler"></select></label>
+            </div>
+            <div class="grid2">
+              <label class="fld">放大倍数<input type="number" id="cfxPass2Scale" data-pass2="scale" min="1" max="8" step="0.05"></label>
+              <label class="fld">放大算法<select id="cfxPass2Method" data-pass2="method">
+                <option>lanczos</option><option>bicubic</option><option>bilinear</option><option>area</option><option>nearest-exact</option>
+              </select></label>
+            </div>
+            <label class="fld">二采种子<input type="number" id="cfxPass2Seed" data-pass2="seed" min="0" max="9007199254740991" step="1" placeholder="留空跟随一采"></label>
+            <div id="pass2Moss">
+              <div class="grid2">
+                <label class="fld">二采 SLG<select id="cfxPass2Slg" data-pass2="slg">
+                  <option value="">跟随一采</option><option value="0">关闭</option><option value="0.5">SLG 22 · 前 50%</option>
+                  <option value="1">SLG 22 · 全程</option><option value="custom">自定义</option>
+                </select></label>
+                <label class="fld">二采 Shift<input type="number" data-pass2="shift" min="0.01" max="100" step="0.01" placeholder="跟随一采"></label>
+              </div>
+              <div class="grid3 hidden" data-slg="slg">
+                <label class="fld">层号<input type="number" data-slg-key="layer" min="0" max="41" step="1"></label>
+                <label class="fld">开始 (%)<input type="number" data-slg-key="start" min="0" max="99.9" step="0.1"></label>
+                <label class="fld">结束 (%)<input type="number" data-slg-key="end" min="0.1" max="100" step="0.1"></label>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
       <div class="set-row hidden" id="cfxK2Row"><div class="lab"><b>K2 二采</b></div>
         <div class="ctl"><label class="switch"><input type="checkbox" id="cfxK2"> Krea 2 Turbo · 1.5×</label></div></div>
-      <div class="set-row"><div class="lab"><b>LoRA 栈</b><small>搜名字即加；行内改权重，拖序号换顺序</small></div>
+      </section>
+      <section class="cfx-section cfx-loras">
+      <h3>LoRA 栈</h3>
+      <div class="set-row">
         <div class="ctl">
           <div class="lora-add">
             <div class="lora-combo" id="loraCombo">
@@ -925,15 +996,18 @@
             <button class="btn mini" id="btnLoraRefresh" title="重新从 ComfyUI 读取 LoRA 清单">↻</button>
           </div>
           <div class="lora-bar">
-            <span class="hint" id="loraStat" style="font-size:11px;color:var(--faint)"></span>
-            <span class="sp" style="margin-left:auto"></span>
+            <span class="hint" id="loraStat"></span>
+            <span class="sp"></span>
             <button class="btn mini" data-loraall="on" title="全部恢复加载">全部启用</button>
             <button class="btn mini" data-loraall="off" title="全部暂时不加载（配置都留着）">全部停用</button>
             <button class="btn mini" data-loraall="clear" title="清空当前预设的 LoRA 栈（确认后会立即覆盖保存）">清空</button>
           </div>
           <div class="lora-stack" id="loraList"></div>
         </div></div>
-      <div class="set-row"><div class="lab"><b>自定义工作流</b><small>粘贴 ComfyUI「保存(API格式)」的 JSON，留空用内置最简图</small></div>
+      </section>
+      <section class="cfx-section">
+      <h3>自定义工作流</h3>
+      <div class="set-row">
         <div class="ctl"><textarea id="setWorkflow" rows="5" placeholder='{"3":{"class_type":"KSampler",...}}'></textarea>
           <div class="row" style="flex-wrap:wrap">
             <button class="btn mini" id="btnWfCheck">校验 JSON</button>
@@ -941,13 +1015,14 @@
             <input type="file" id="wfFile" accept=".json" class="hidden">
             <button class="btn mini" id="btnWfFill" title="把内置最简图（当前模型 + 当前 LoRA 栈）写进上面的框，方便手改">把内置最简图写进框里</button>
             <button class="btn mini" id="btnWfClear" title="清空框，回到内置最简图">清空</button>
-            <span id="wfMsg" class="hint" style="font-size:11px"></span>
+            <span id="wfMsg" class="hint"></span>
           </div></div></div>
+      </section>
     </div>
     <div class="cc-foot">
       <div class="cc-row">
-        <span class="hint" id="cfxFoot" style="font-size:11px;color:var(--faint)"></span>
-        <span class="sp" style="margin-left:auto"></span>
+        <span class="hint" id="cfxFoot"></span>
+        <span class="sp"></span>
         <button class="btn mini" id="cfxSaveSnap" title="把窗口里现在的固定提示词 / 采样器 / LoRA / 工作流存回当前预设">存进当前预设</button>
       </div>
     </div>
@@ -956,10 +1031,10 @@
 
 <!-- ============ 抽屉：MOSS 正文编辑器 ============ -->
 <div class="drawer" id="drawerMoss">
-  <div class="drawer-card" style="width:min(900px,94vw)">
+  <div class="drawer-card">
     <div class="drawer-head">
       <b>MOSS 正文</b>
-      <span class="hint" id="mossEditStat" style="font-size:11px;color:var(--faint)"></span>
+      <span class="hint" id="mossEditStat"></span>
       <span class="sp"></span>
       <button class="btn mini" id="btnLayoutMoss">构图编辑</button>
       <button class="btn mini" id="btnMossCopy2">复制</button>
@@ -967,7 +1042,7 @@
     </div>
     <textarea id="mossCaption" rows="18" spellcheck="false"
               placeholder="输入英文自然语言描述（画风、人物、动作、环境、光线）"></textarea>
-    <div class="hint" style="font-size:11px;color:var(--faint);line-height:1.6;margin-top:6px">
+    <div class="hint">
       统一使用英文；布局 JSON 预设出图时自动压缩为单行整段发送。
     </div>
   </div>
@@ -975,10 +1050,10 @@
 
 <!-- ============ 抽屉：图片反推 ============ -->
 <div class="drawer" id="drawerRev">
-  <div class="drawer-card" style="width:min(1180px,96vw)">
+  <div class="drawer-card">
     <div class="drawer-head">
       <b>图片反推</b>
-      <span class="hint" id="revStat" style="font-size:11px;color:var(--faint)"></span>
+      <span class="hint" id="revStat"></span>
       <span class="sp"></span>
       <button class="btn mini" id="btnRevClear" title="清空图片与反推结果，需求框保留">清空</button>
       <button class="btn mini" data-close>关闭</button>
@@ -994,7 +1069,10 @@
           <div class="rev-ph" id="revEmpty">把图片拖进来<div>点击这里选文件 · 也可以 Ctrl+V 粘贴</div></div>
           <img id="revThumb" class="hidden" alt="">
         </div>
-        <div class="rev-meta" id="revMeta">还没有图片</div>
+        <div class="rev-meta-row">
+          <div class="rev-meta" id="revMeta">还没有图片</div>
+          <div id="revZoomRoot"></div>
+        </div>
       </div>
       <div class="rev-pane">
         <label class="fld">反推需求
@@ -1006,11 +1084,13 @@
           <button class="btn mini hidden" id="btnRevVer" title="在原稿与重写版之间切换">查看原稿</button>
           <button class="btn mini" id="btnRevLayout">构图编辑</button>
           <button class="btn mini" id="btnRevCopy" title="复制下面这段 JSON">复制 JSON</button>
+          <button class="btn mini" id="btnRevSendMain" disabled>送入主工作台</button>
         </div>
         <div class="msg info hidden" id="revMsg"></div>
-        <label class="fld" id="revOutWrap" style="margin-top:10px">反推结果（JSON）
+        <div class="fld" id="revOutWrap">
+          <span>反推结果（JSON）</span>
           <textarea id="revOut" rows="12" spellcheck="false" readonly placeholder="反推成功后，交稿内容会在这里显示成 JSON"></textarea>
-        </label>
+        </div>
       </div>
     </div>
   </div>
@@ -1018,10 +1098,10 @@
 
 <!-- ============ 抽屉：上下文配置（多条目预设） ============ -->
 <div class="drawer" id="drawerCc">
-  <div class="drawer-card" style="width:min(1100px,96vw)">
+  <div class="drawer-card">
     <div class="drawer-head">
       <b>上下文配置</b>
-      <span class="hint" id="ccStat" style="font-size:11px;color:var(--faint)"></span>
+      <span class="hint" id="ccStat"></span>
       <span class="sp"></span>
       <label class="switch"><input type="checkbox" id="ccOn" checked> 启用</label>
       <button class="btn mini" data-close>关闭</button>
@@ -1038,8 +1118,8 @@
       <span class="cc-sysnote" id="ccSysNote">Anima 输出逗号分隔 tag 串；MOSS 输出英文正文（开启布局 JSON 预设时为单行结构化 JSON）</span>
     </div>
     <div class="drawer-tools">
-      <span class="hint" style="font-size:11.5px;color:var(--muted);flex:none">上下文预设</span>
-      <select id="ccPreset" style="flex:0 1 300px;min-width:180px"></select>
+      <span class="hint">上下文预设</span>
+      <select id="ccPreset"></select>
       <div class="cc-menuwrap">
         <button class="btn mini" id="ccMenuBtn" title="预设操作：新建 / 保存 / 另存为 / 重命名 / 导入 / 导出 / 删除">⚙</button>
         <div class="cc-menu" id="ccMenu">
@@ -1059,7 +1139,7 @@
         <button class="btn mini" id="ccAllOn" title="把列表里的条目全部打开（正在搜索时只作用于匹配项）">全部开启</button>
         <button class="btn mini" id="ccAllOff" title="把列表里的条目全部关掉（正在搜索时只作用于匹配项）">全部关闭</button>
       </span>
-      <span class="sp" style="margin-left:auto"></span>
+      <span class="sp"></span>
       <input type="text" id="ccSearch" placeholder="搜条目名 / 内容">
       <input type="file" id="ccFile" accept=".json" class="hidden">
     </div>
@@ -1073,8 +1153,8 @@
         <label class="switch"><input type="checkbox" id="ccUser" checked> 用户消息前缀</label>
       </div>
       <div class="cc-row">
-        <span class="hint" id="ccHint" style="font-size:11px;color:var(--faint)"></span>
-        <span class="sp" style="margin-left:auto"></span>
+        <span class="hint" id="ccHint"></span>
+        <span class="sp"></span>
         <button class="btn mini" id="ccPreview">预览本次实际发送</button>
       </div>
     </div>
@@ -1082,17 +1162,16 @@
 </div>
 
 <div class="drawer" id="drawerCtx">
-  <div class="drawer-card" style="width:min(1040px,96vw)">
+  <div class="drawer-card">
     <div class="drawer-head">
       <b id="ctxViewTitle">AI 上下文</b>
-      <span class="hint" id="ctxViewStat" style="font-size:11px;color:var(--faint)"></span>
+      <span class="hint" id="ctxViewStat"></span>
       <span class="sp"></span>
       <button class="btn mini" id="btnCtxCopy">复制</button>
       <button class="btn mini" data-close>关闭</button>
     </div>
-    <div class="drawer-main" style="padding:0">
-      <pre id="ctxViewBody" style="margin:0;padding:14px 16px;white-space:pre-wrap;word-break:break-word;
-        font-family:var(--mono);font-size:12px;line-height:1.75;color:var(--txt)"></pre>
+    <div class="drawer-main">
+      <pre id="ctxViewBody" style="white-space:pre-wrap;word-break:break-word"></pre>
     </div>
   </div>
 </div>
@@ -1103,7 +1182,8 @@
   <img id="lbImg" alt="生成结果">
   <div class="bar"><span id="lbInfo"></span>
     <button class="btn mini" id="lbLayout">构图编辑</button>
-    <button class="btn mini" id="lbBackfill" title="把这张图的提示词填回右栏、生图参数与种子填回左栏，方便修改后重出">回填提示词</button>
+    <button type="button" class="btn mini hidden" id="lbCompare">选为对比</button>
+    <button class="btn mini" id="lbBackfill" title="回填这张图的提示词、生图参数与种子，方便修改后重出">回填提示词</button>
     <button class="btn mini" id="lbBackfillReq" title="把这张图出图时填的「需求」和「角色库锁定词」原样填回左侧">回填需求</button>
     <button class="btn mini" id="lbBackfillLora" title="把这张图实际加载的 LoRA 与权重写回 LoRA 栈（会替换整栈）">回填 LoRA</button>
     <button class="btn mini" id="lbOpen">新窗口打开</button>
@@ -1144,5 +1224,6 @@
 <script src="js/agent-tools.js"></script>
 <script src="js/agent.js"></script>
 <script src="js/init.js"></script>
+<div id="wb-react-root"></div>
 </body>
 </html>

@@ -19,7 +19,7 @@ async function agentStart() {
     if (!r.ok) throw new Error(out.error);
     return out;
   };
-  const configured = (a = cfg.ai) => !!String(a.kind === 'gemini' && a.auth === 'sa'
+  const configured = (a = cfg.ai) => a.kind === 'codex' || !!String(a.kind === 'gemini' && a.auth === 'sa'
     ? a.saJson || '' : a.key || '').trim();
   const busy = () => aiBusy || genBusy || cmPipeBusy || cmHelperBusy || cmImgDraining;
   const req = $('#req');
@@ -139,6 +139,10 @@ async function agentStart() {
 
     try {
       if ((await report('heartbeat')).cancel) throw abortErr();
+      if (mode.startsWith('preset_')) {
+        if (busy()) throw new Error('workbench_busy');
+        return await report('data', { result: agentPresetWrite(job) });
+      }
       const query = await agentQuery(job, snapshot);
       if (query) return await report('data', { result: query });
       const useAI = ['generate','prompt','follow','reverse'].includes(mode);
@@ -211,7 +215,8 @@ async function agentStart() {
     try {
       const rev = cfg.rev?.api && cfg.ai.presets?.find(a => a.name === cfg.rev.api);
       const apis = (cfg.ai.presets || []).filter(a => a?.name && configured(a)).map(a => a.name);
-      const job = await post('poll', { focus, ready: configured(), reverse: configured(rev || cfg.ai), version: 2, apis });
+      const job = await post('poll', { focus, ready: configured(), reverse: configured(rev || cfg.ai), version: 2, apis,
+        preset_write: typeof agentPresetWrite === 'function' });
       if (job.id) await run(job);
     } catch (e) {
       // 服务重启后重新登记页面，绝不在浏览器自行重跑任务。

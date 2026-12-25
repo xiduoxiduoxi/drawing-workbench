@@ -1,0 +1,41 @@
+#layoutDialog .ly-layer {
+  padding: 6px 8px;
+  transition: background-color var(--dur-fast), border-color var(--dur-fast);
+}
+#layoutDialog .ly-layer em {
+  flex: none;
+  min-width: 24px;
+  padding: 4px;
+  border-radius: 6px;
+  text-align: center;
+  background: var(--surface-subtle);
+  color: var(--muted);
+  font: 600 12px var(--mono);
+}
+#layoutDialog .ly-layer.on { box-shadow: inset 0 0 0 1px var(--accent); }
+#layoutDialog .ly-layer.on em { color: var(--accent-ink); background: var(--accent); }
+#layoutDialog .ly-layer.on span { color: var(--txt); }
+#lyBoxes .ly-box.on { outline-width: 2px; box-shadow: inset 0 0 0 1px white; }
+#layoutDialog[data-editor="letters"] .ly-box:not(.ly-bubble) { box-shadow: none; }
+#layoutDialog .ly-pair:has([data-field^="box."]) {
+  gap: 6px 10px;
+  padding: 9px;
+  background: var(--panel);
+  border-radius: var(--r-sm);
+  border: 1px solid var(--border-subtle);
+}
+#layoutDialog .ly-field input[type="number"], #lyZoom {
+  font-family: var(--mono);
+  font-variant-numeric: tabular-nums;
+}
+#layoutDialog .ly-field [data-field^="box."] { text-align: right; }
+#layoutDialog .ly-field:focus-within { color: var(--accent); }
+#layoutDialog .ly-foot { gap: 8px; color: var(--txt); }
+#lyZoom { min-width: 58px; }
+:root[data-theme="dark"] #layoutDialog :is(.btn:not(.primary), input, textarea, select):not(:focus, :hover) {
+  border-color: var(--border-strong);
+}
+:root[data-theme="dark"] #layoutDialog .ly-field :is(input:not([type="range"]), select, textarea) {
+  background: var(--field);
+  color: var(--txt);
+}
