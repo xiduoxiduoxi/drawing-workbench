@@ -175,6 +175,8 @@ function mossLook(tag) {
   if (L && L.x && L.x[k]) return { zh: L.x[k][0], gi: L.x[k][1] };
   const t = TAGGED.get(tag);
   if (t && t.zh) return { zh: t.zh, gi: mossGuessGroup(tag) };
+  // 部分发型分缝写法不在词库里，仍需保留手选的分缝和碎发。
+  if (/^(?:cent(?:er|re)|middle|side)[ -]?part(?:ed|ing)?(?: hair)?$/.test(k)) return { zh: '', gi: 0 };
   return null;
 }
 
@@ -200,6 +202,16 @@ function mossGuessGroup(en) {
       white hair / blue eyes / nun 就会盖掉用户自己写的锚点 —— 这两件事一起修。 */
 function aiCharLockList() {
   return aiJob?.agent?.lock != null ? splitTags(aiJob.agent.lock) : charLockList();
+}
+// 多人锁定按整张卡分组。单张卡本身可以换行，作品名和相同外观也要在每人名下保留。
+function mossCardAnchors(lock = aiJob?.agent?.lock ?? cfg.charLock) {
+  if (!lock?.includes('\n') || !pdMoss() || !mossJson()) return '';
+  const parts = charSelection(lock);
+  if (parts.length < 2) return '';
+  let n = 0;
+  return parts.map(({ card, text }) => card
+    ? `Character ${++n}: ${text}`
+    : 'Additional anchors: ' + text).join('\n');
 }
 function mossLockSplit() {
   const L = mossLib(), cen = mossCharIndex();
@@ -265,8 +277,9 @@ function mossPool(chars, extras) {
     if (mossKey(tag) && aiCharLockList().some(l => mossKey(l) === k)) return;   /* 锚点已经在池里了，别重复 */
     const hit = mossLook(tag);
     if (!hit || hit.gi < 0 || hit.gi > 4) return;      /* 5 角色 / 6 风格 不进句子 */
-    if (seen.has(hit.zh)) return;
-    seen.add(hit.zh);
+    const key = hit.zh || k;
+    if (seen.has(key)) return;
+    seen.add(key);
     /* 「握住花束 / holding bouquet」这类动词开头的东西分在道具组，但句子成分是动作，
        拼出来会变成「身边放着握住花束」——挪回动作组 */
     let gi = hit.gi;
@@ -276,9 +289,23 @@ function mossPool(chars, extras) {
   return pool;
 }
 
+/* 多人画面里单独点选的标签没有指定归属，不能混进任一角色的外观。 */
+function mossMultiDetails(pool) {
+  const lines = [];
+  const [look, cloth, act, prop, scene] = pool.map(group => group.slice(0, MOSS_LIMIT).map(p => mossKey(p.tag)));
+  const selected = [...look, ...cloth, ...act, ...prop];
+  if (selected.length) {
+    lines.push('Selected details: ' + selected.join(', ') + '.',
+      'Use the request to identify the owner of each detail. Never assign by list order or copy one change to everyone.');
+  }
+  if (scene.length) lines.push('Scene: ' + scene.join(', ') + '.');
+  return lines;
+}
+
 /* 规则底稿：lang='zh' 出中文段落，'en' 出英文段落（同一份数据，换字段而已） */
-function mossDraft(lang) {
+function mossDraft(lang, cards = mossCardAnchors()) {
   const en = (lang || mossLang()) === 'en';
+  if (en && cards) return [cards, ...mossMultiDetails(mossPool([], []))].join('\n');
   const split = mossLockSplit();
   let chars = split.chars.slice(0, 4);
   const pool = mossPool(chars, split.extras);
@@ -296,7 +323,7 @@ function mossDraft(lang) {
   const hasEyes = lookZh.some(z => /眼|瞳/.test(z));
   const hasOutfit = cloth.length > 0;
 
-  /* 多角色按人数平分，别把全部标签堆到第一个人身上 */
+  /* 旧版底稿按人数分配。JSON 多人稿在下面单列未指定归属的标签。 */
   const share = (arr, i) => {
     if (chars.length <= 1) return arr;
     const per = Math.ceil(arr.length / chars.length);
@@ -314,18 +341,24 @@ function mossDraft(lang) {
     if (hasChars) {
       lines.push((n === 1 ? 'Character: ' : 'Characters: ') + chars.map(c => mossKey(c.en)).join(', ') + '.', '');
     }
+    if (n > 1 && mossJson()) {
+      // 词池没有人物归属。保留每人的独立底稿，只按需求给对应人物覆盖同类特征。
+      lines.push('Character defaults. Override only the affected feature of the intended person.');
+      for (const c of chars) {
+        const traits = [...c.ha, ...c.ea];
+        if (c.oa.length) traits.push('wearing ' + c.oa.join(', '));
+        if (traits.length) lines.push(mossKey(c.en) + ': ' + traits.join(', ') + '.');
+      }
+      lines.push(...mossMultiDetails(pool));
+      return lines.join('\n').trim();
+    }
     chars.forEach((c, i) => {
       const segs = [];
       const lk = [];
       if (!hasHair) lk.push.apply(lk, c.ha);
       if (!hasEyes) lk.push.apply(lk, c.ea);
       lk.push.apply(lk, share(look, i).map(enOf));
-      /* 含中分锚点时，自动从底稿剔除会诱导 MOSS 画厚刘海的 Danbooru 冲突词（不改用户原选标签） */
-      const hasCenterPart = lk.some(t => /\bcenter[\s-]?part(?:ed|ing)?\b/i.test(t));
-      const lkOut = hasCenterPart
-        ? lk.filter(t => !/^(?:parted bangs|curtain bangs|wispy bangs|hair between eyes|front hair)$/i.test(t.trim()))
-        : lk;
-      if (lkOut.length) segs.push(lkOut.join(', '));
+      if (lk.length) segs.push(lk.join(', '));
       const cl = [];
       if (!hasOutfit) cl.push.apply(cl, c.oa);
       cl.push.apply(cl, share(cloth, i).map(enOf));
@@ -474,17 +507,41 @@ function mossNeg(level) {
    正文顶层只该有 summary / shot / items，多出来的一律剥掉再回写成单行 JSON。
    解析不了的不动，交给 mossJsonOf 去报结构错。 */
 const MOSS_CAP_TOP = ['summary', 'shot', 'items', 'bbox_coord_space', 'bbox_format'];
-function mossHasBbox(o) {
-  return !!(o && Array.isArray(o.items) && o.items.some(it =>
-    it && Array.isArray(it.bbox) && it.bbox.length === 4 && it.bbox.every(v => Number.isFinite(+v))
-    && +it.bbox[0] < +it.bbox[2] && +it.bbox[1] < +it.bbox[3]
-  ));
+function mossBboxSpaceOK(o) {
+  return (!('bbox_coord_space' in o) || o.bbox_coord_space === 'abs_centralized')
+    && (!('bbox_format' in o) || o.bbox_format === 'yxyx');
 }
+function mossBox(value, size) {
+  if (!Array.isArray(value) || value.length !== 4 || !value.every(Number.isFinite)) return null;
+  const b = value.map(Math.round);
+  if (!(b[0] < b[2] && b[1] < b[3])) return null;
+  if (size && (b[0] < -size.h / 2 || b[2] > size.h / 2 || b[1] < -size.w / 2 || b[3] > size.w / 2)) return null;
+  return b;
+}
+
 /* 对齐 MOSS-Image 官方 Layout 格式：含合法 bbox 时顶层带 abs_centralized / yxyx 声明，无 bbox 时不保留多余坐标系键 */
-function mossSyncBboxMeta(o) {
+function mossSyncBboxMeta(o, notes = [], size) {
   if (!o || typeof o !== 'object' || Array.isArray(o)) return false;
-  let changed = false;
-  if (mossHasBbox(o)) {
+  const compatible = mossBboxSpaceOK(o);
+  let changed = false, kept = false, removed = 0;
+  for (const it of Array.isArray(o.items) ? o.items : []) {
+    if (!it || typeof it !== 'object' || !('bbox' in it)) continue;
+    const b = compatible && mossBox(it.bbox, size);
+    if (!b) {
+      delete it.bbox;
+      removed++;
+      changed = true;
+      continue;
+    }
+    kept = true;
+    if (it.bbox?.some((v, i) => v !== b[i])) {
+      it.bbox = b;
+      changed = true;
+      notes.push('bbox 已取整');
+    }
+  }
+  if (removed) notes.push('丢掉 ' + removed + ' 个不合格 bbox' + (compatible ? '' : '（坐标系或格式不匹配）'));
+  if (kept) {
     if (o.bbox_coord_space !== 'abs_centralized') { o.bbox_coord_space = 'abs_centralized'; changed = true; }
     if (o.bbox_format !== 'yxyx') { o.bbox_format = 'yxyx'; changed = true; }
   } else {
@@ -501,12 +558,15 @@ function mossTopClean(cap) {
   if (!o || typeof o !== 'object' || Array.isArray(o)) return cap;
   const extra = Object.keys(o).filter(k => MOSS_CAP_TOP.indexOf(k) < 0);
   extra.forEach(k => { delete o[k]; });
-  const bbChanged = (o.summary && Array.isArray(o.items)) ? mossSyncBboxMeta(o) : false;
-  if (!extra.length && !bbChanged) return cap;
+  if (!extra.length) return cap;
   return JSON.stringify(o);
 }
 /* 从 finish 的 data 里取正文；模型偶尔仍按 tag 流习惯填 positive，兜一下 */
 function mossPickCaption(data) {
+  if (typeof data === 'string') {
+    const body = cleanCaption(data);
+    try { data = JSON.parse(body); } catch { return body; }
+  }
   const d = data || {};
   let cap = mossTopClean(cleanCaption(d.caption));
   if (!cap && Array.isArray(d.positive) && d.positive.length) cap = cleanCaption(d.positive.join(' '));
@@ -514,10 +574,7 @@ function mossPickCaption(data) {
      与 negative / size 平级，caption 留空。以前这种会被判「AI 交的是空的」，重交一次还是空，
      正文不落、图也出不来了（日志里 JSON 明明齐全）。这里按 JSON 流派把顶层三键重组成正文。 */
   if (!cap && d.summary && typeof d.summary === 'object' && !Array.isArray(d.summary)) {
-    const o = { summary: d.summary };
-    if (d.shot && typeof d.shot === 'object') o.shot = d.shot;
-    if (Array.isArray(d.items) && d.items.length) o.items = d.items;
-    cap = JSON.stringify(o);
+    cap = mossTopClean(cleanCaption(d));
   }
   return cap;
 }
@@ -575,7 +632,7 @@ function mossNormalizeLabels(items, infer) {
   }
   return changed;
 }
-function mossJsonOf(cap, inferLabels = false) {
+function mossJsonOf(cap, inferLabels = false, allowPartialShot = false) {
   const t = String(cap || '').trim();
   if (t.charAt(0) !== '{') return { is: false };
   const r = jsonRepair(t);
@@ -583,7 +640,7 @@ function mossJsonOf(cap, inferLabels = false) {
   const o = r.value;
   const s = (o && typeof o === 'object' && !Array.isArray(o)) ? o.summary : null;
   if (!s || typeof s !== 'object') return { is: true, ok: false, why: '缺 summary 段' };
-  if (!String(s.caption || '').trim()) return { is: true, ok: false, why: 'summary.caption 是空的' };
+  if (typeof s.caption !== 'string' || !s.caption.trim()) return { is: true, ok: false, why: 'summary.caption 是空的' };
   const items = Array.isArray(o.items) ? o.items : null;
   if (!items || !items.length) return { is: true, ok: false, why: 'items 是空的' };
   /* 2026-11-16 新增「动作与镜头」维度：shot{camera, composition, action}。
@@ -595,20 +652,16 @@ function mossJsonOf(cap, inferLabels = false) {
       return { is: true, ok: false, why: 'shot 要写成对象 {"camera":"…","composition":"…","action":"…"}' };
     }
     const miss = ['camera', 'composition', 'action'].filter(k => !String(shot[k] == null ? '' : shot[k]).trim());
-    if (miss.length) return { is: true, ok: false, why: 'shot 缺 ' + miss.join(' / ') + '（镜头、构图、人物动作三个都要写）' };
-    shotOk = true;
+    if (miss.length && !allowPartialShot) return { is: true, ok: false, why: 'shot 缺 ' + miss.join(' / ') + '（镜头、构图、人物动作三个都要写）' };
+    shotOk = !miss.length;
   }
   const labelsChanged = mossNormalizeLabels(items, inferLabels);
   if (items.some(it => !it || !MOSS_JSON_LABELS.includes(it.label))) return { is: true, ok: false, why: 'items 的 label 只能是 character / object / text / photo_background' };
-  const noTxt = items.find(it => String(it.label).toLowerCase() === 'text' && !String(it.text || '').trim());
+  const noTxt = items.find(it => String(it.label).toLowerCase() === 'text' && (typeof it.text !== 'string' || !it.text.trim()));
   if (noTxt) return { is: true, ok: false, why: 'text 项没给 text 原文' };
-  const badBb = items.find(it => it.bbox != null
-    && !(Array.isArray(it.bbox) && it.bbox.length === 4 && it.bbox.every(v => Number.isFinite(+v))));
-  if (badBb) return { is: true, ok: false, why: 'bbox 必须是 4 个数字 [y0,x0,y1,x1]' };
-  /* 2026-11-16：顺序也查。模型最容易把 yxyx 写成 xyxy，4 个数字都对但框是空的 */
-  const revBb = items.find(it => it.bbox != null
-    && !(+it.bbox[0] < +it.bbox[2] && +it.bbox[1] < +it.bbox[3]));
-  if (revBb) return { is: true, ok: false, why: 'bbox 写反了：顺序是 [y0,x0,y1,x1]、先纵后横，必须 y0<y1 且 x0<x1' };
+  if (!mossBboxSpaceOK(o) || items.some(it => 'bbox' in it && !mossBox(it.bbox))) {
+    return { is: true, ok: false, why: 'bbox 必须是 abs_centralized / yxyx 的 4 个有限数字，且 y0<y1、x0<x1' };
+  }
   return { is: true, ok: true, obj: o, shot: shotOk, text: r.fixed || labelsChanged ? JSON.stringify(o) : t, fixed: !!r.fixed };
 }
 /* ---- 交稿正文的「宽松修复」（2026-11-22，用户：「反推 加兼容，不要严格走格式」「生成提示词也一样」）----
@@ -651,7 +704,7 @@ function mossJsonText(o) {
 }
 /* 结构归一：顶层只留 summary / shot / items；summary.caption 空就按顶层 caption、items 拼；
    统一分类；bbox 不合格（非 4 数 / 坐标反）直接删 —— bbox 本来就是可选项。 */
-function mossCapNorm(o) {
+function mossCapNorm(o, size) {
   const fix = [];
   const topCap = typeof o.caption === 'string' ? o.caption.trim() : '';
   const extra = Object.keys(o).filter(k => MOSS_CAP_TOP.indexOf(k) < 0);
@@ -674,21 +727,18 @@ function mossCapNorm(o) {
   if (items.length !== o.items.length) fix.push('丢掉 ' + (o.items.length - items.length) + ' 个非对象 item');
   o.items = items;
   mossNormalizeLabels(items, true);
-  let bb = 0, em = 0;
+  let em = 0;
   items.forEach(it => {
+    if (it.label === 'text' && (typeof it.text !== 'string' || !it.text.trim())) {
+      it.label = 'object';
+      delete it.text;
+      fix.push('无可读原文的 text 项改为 object');
+    }
     if (!String(it.caption == null ? '' : it.caption).trim() && !String(it.meta == null ? '' : it.meta).trim()) {
       const t = ['text', 'desc'].map(x => String(it[x] == null ? '' : it[x]).trim()).find(Boolean);
       if (t) it.caption = t; else em++;
     }
-    if (it.bbox != null) {
-      const b = it.bbox;
-      /* bbox 是可选项：只要求 4 个数字 + 先纵后横。负数合法 —— 反推按画布中心为原点，坐标本来就该有负的 */
-      const ok = Array.isArray(b) && b.length === 4 && b.every(v => Number.isFinite(+v))
-        && +b[0] < +b[2] && +b[1] < +b[3];
-      if (!ok) { delete it.bbox; bb++; }
-    }
   });
-  if (bb) fix.push('丢掉 ' + bb + ' 个不合格 bbox');
   if (em) fix.push(em + ' 个 item 没写 caption');
   if (!String(s.caption == null ? '' : s.caption).trim() && items.length) {
     const j = items.map(it => String(it.caption || it.meta || '').trim()).filter(Boolean).join(' ');
@@ -702,7 +752,7 @@ function mossCapNorm(o) {
       else if (miss.length) fix.push('shot 缺 ' + miss.join('/') + '，其余留着');
     }
   }
-  mossSyncBboxMeta(o);
+  mossSyncBboxMeta(o, fix, size);
   return fix;
 }
 /* 结构彻底救不回来：把 JSON 文本里成句的字符串抽出来当正文（短串、URL、标签名会被滤掉） */
@@ -717,8 +767,8 @@ function mossCapText(seg) {
   const out = parts.join(' ').trim();
   return out.length >= 40 ? out : '';
 }
-function mossCapFix(cap) {
-  const t = String(cap == null ? '' : cap).trim();
+function mossCapFix(cap, size) {
+  const t = typeof cap === 'object' ? cleanCaption(cap) : String(cap ?? '').trim();
   if (!t) return { cap: '', note: '', ok: false };
   /* 不是 JSON、或前面有一大段解释（说明它其实是散文）→ 一个字不动 */
   const bare = t.replace(/```[a-zA-Z]*/g, '').trim();
@@ -735,28 +785,26 @@ function mossCapFix(cap) {
   const good = mossJsonOf(seg, true);
   const stray = (good.is && good.ok) ? Object.keys(good.obj).filter(k => MOSS_CAP_TOP.indexOf(k) < 0) : [];
   if (good.is && good.ok && !good.fixed && !stray.length) {
-    const bbSynced = mossSyncBboxMeta(good.obj);
+    const bbSynced = mossSyncBboxMeta(good.obj, notes, size);
     const clean = (!notes.length && !bbSynced) ? good.text : JSON.stringify(good.obj);
     return { cap: clean, note: notes.join('；'), ok: true };
   }
   /* jsonRepair 能「剪尾巴 + 补闭合」装出来的成功（good.fixed）也算修过：
      这种必须回写成它能解析的那份，不能把原文直接放出去 —— 原文自己还是不合法的 */
   let o = (good.is && good.ok) ? good.obj : null;
-  if (o) { if (good.fixed) notes.push('尾部有残缺，按能解析的部分重建'); }
+  if (o) { if (good.fixed) notes.push('已修复 JSON 结构'); }
   else {
     const r = jsonRepair(seg);
     if (r.ok) o = r.value;
-    else {
-      /* 尾逗号、中文引号是最常见的两种「一个字符」问题，先修再试 */
-      const seg2 = seg.replace(/,\s*([}\]])/g, '$1').replace(/[\u201c\u201d]/g, '"');
-      const r2 = jsonRepair(seg2);
-      if (r2.ok) { o = r2.value; notes.push('修掉多余逗号 / 引号'); }
-    }
   }
+  const fragmentsOnly = !o;
   if (!o) { o = mossPickCapSeg(seg); if (o) notes.push('按 caption 字段抢回可用描述'); }
   if (o && typeof o === 'object' && !Array.isArray(o)) {
-    mossCapNorm(o).forEach(x => notes.push(x));
-    if (mossJsonText(o).length >= 24) return { cap: JSON.stringify(o), note: notes.join('；'), ok: true };
+    mossCapNorm(o, size).forEach(x => notes.push(x));
+    const body = JSON.stringify(o);
+    if (mossJsonText(o).length >= 24 || mossJsonOf(body, false, true).ok) {
+      return { cap: body, note: notes.join('；'), ok: true, ...(fragmentsOnly ? { fragmentsOnly } : {}) };
+    }
   }
   const txt = mossCapText(seg);
   if (txt) return { cap: txt, note: '结构化正文解析不了，已按其中的描述当正文', ok: true };
@@ -788,7 +836,7 @@ function mossSendText(cap) {
     } catch { /* 残缺 JSON 沿用原来的修复流程 */ }
   }
   const j = mossJsonOf(t, true);
-  if (!j.ok) return t;
+  if (!j.ok) return j.is && j.why.startsWith('bbox') ? mossCapFix(t).cap : t;
   mossSyncBboxMeta(j.obj);
   return JSON.stringify(j.obj);
 }
@@ -858,13 +906,11 @@ function mossNegList(level) {
 }
 /* 合并「AI 按当前画面定制的负向（放最前面，权重最高）+ 精简画质/畸形/水印底词」：
    同时按当前正向正文执行 MOSS_NEG_DROP 冲突剔除与大小写去重。 */
-function mossNegMerge(aiNeg, posText) {
-  const caption = String(posText != null ? posText : (ST.caption || ''));
-  const pos = (mossJsonReverse() ? caption : caption + ' ' + ST.pos.join(' ')).toLowerCase();
+function mossNegConflicts(pos, layout) {
   const drop = new Set();
   MOSS_NEG_DROP.forEach(r => { if (r.trig.test(pos)) r.drop.forEach(w => drop.add(w.toLowerCase())); });
   // 偏分、正中分和真实刘海按整幅图避让，多人中任一人需要就不能全局压掉。
-  if (mossJson()) {
+  if (layout) {
     const protect = words => words.forEach(word => drop.add(word));
     if (/\b(?:side[ -]?part(?:ed|ing)?|off[ -]cent(?:er|re) part(?:ed|ing)?|parted (?:to|on) (?:one|the) side)\b/i.test(pos))
       protect(['side part', 'side parted', 'side parting', 'side-part', 'side-parted', 'side-parting']);
@@ -872,19 +918,28 @@ function mossNegMerge(aiNeg, posText) {
       protect(['center part', 'center parted', 'center parting', 'center-parted', 'middle part', 'middle parting']);
     if (/\b(?:wispy|curtain|parted|blunt|side-swept|thick|heavy) bangs\b/i.test(pos))
       protect(['bangs', 'fringe', 'covered forehead', 'wispy bangs', 'curtain bangs', 'parted bangs']);
+    if (/\b(?:bangs|fringe)\b/i.test(pos)) protect(['bangs', 'fringe']);
+    if (/\b(?:hair|strands?|locks?) between (?:the )?eyes\b/i.test(pos)) protect(['hair between eyes']);
+    if (/\b(?:eyelashes|lashes|lash line)\b/i.test(pos)) protect(['eyelashes', 'lashes', 'lash line']);
+    if (/\b(?:eyelids?|lid lines?)\b/i.test(pos)) protect(['eyelids', 'eyelid lines', 'lid lines']);
+    if (/\b(?:closed eyes|eyes (?:are )?(?:closed|shut))\b/i.test(pos)) protect(['closed eyes']);
+    if (/\b(?:eyes?|pupils?|iris|irises|gaze|gazes|gazing)\b/i.test(pos.replace(/\beye[ -](?:level|view)\b/g, '')))
+      protect(['eyes', 'open eyes', 'visible eyes', 'pupil', 'pupils', 'iris', 'irises', 'gaze', 'covered eyes']);
+    if (/\bmotion blur\b/i.test(pos)) protect(['motion blur', 'blurry']);
   }
+  return drop;
+}
+function mossFilterNeg(aiNeg, pos, layout, base) {
+  const drop = mossNegConflicts(pos, layout);
   const rawAi = Array.isArray(aiNeg) ? aiNeg : (typeof aiNeg === 'string' ? aiNeg.split(/[,，\n]/) : []);
   const aiToks = [];
   rawAi.forEach(item => {
-    String(item == null ? '' : item).split(/[,，\n]/).forEach(part => {
+    (typeof item === 'string' ? item : '').split(/[,，\n]/).forEach(part => {
       const t = normTag(part).trim();
       if (!t || /[\u4e00-\u9fa5]/.test(t)) return;
       aiToks.push(t);
     });
   });
-  const base = (typeof cfg !== 'undefined' && cfg && cfg.nsfw === false)
-    ? ['nsfw'].concat(MOSS_NEG_BASE_EN)
-    : MOSS_NEG_BASE_EN;
   const merged = aiToks.concat(base);
   const out = [], seen = new Set();
   merged.forEach(t => {
@@ -895,6 +950,23 @@ function mossNegMerge(aiNeg, posText) {
     out.push(t);
   });
   return out;
+}
+// 初稿只带当前场景仍有效的定制词。用户固定负向在 composeNeg 单独合并。
+function mossSceneNeg(aiNeg, caption, request = '') {
+  const styles = /^(?:3d|3d render|cgi|photorealistic|photorealism|anime|illustration|anime illustration|character illustration)$/i;
+  const allowStyle = /风格|画风|媒介|写实|动漫|插画|二次元|\b(?:style|medium|3d|anime|illustration|photorealis[mt]\w*)\b/i.test(request);
+  return mossFilterNeg(aiNeg, caption.toLowerCase(), true, []).filter(t =>
+    !MOSS_NEG_BASE_EN.includes(t.toLowerCase()) && !/^(?:jpeg artifacts|nsfw)$/i.test(t)
+    && (allowStyle || !styles.test(t)));
+}
+
+function mossNegMerge(aiNeg, posText, standalone = false) {
+  const caption = String(posText != null ? posText : (ST.caption || ''));
+  const pos = (standalone || mossJsonReverse() ? caption : caption + ' ' + ST.pos.join(' ')).toLowerCase();
+  const base = (typeof cfg !== 'undefined' && cfg && cfg.nsfw === false)
+    ? ['nsfw'].concat(MOSS_NEG_BASE_EN)
+    : MOSS_NEG_BASE_EN;
+  return mossFilterNeg(aiNeg, pos, standalone || mossJson(), base);
 }
 /* 规则底稿兜底已停用（2026-11-14 用户否掉）：AI 报错就照实显示报错，拿底稿顶上去只会
    让人以为「AI 写完了」，正文还被悄悄改掉。要走底稿就自己点「底稿语言」，别藏在失败路径里。 */

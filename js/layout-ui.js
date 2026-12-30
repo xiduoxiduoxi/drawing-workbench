@@ -611,7 +611,7 @@ const layoutEditor = (() => {
   $('#btnLayoutMoss').onclick=main;
   $('#btnRevLayout').onclick=()=>{
     const s=revCurrentSnap();
-    single(s?.cap||'',currentSize(),(cap,size,json)=>{
+    single(s?.cap||'',revExactSize(s?.size)||currentSize(),(cap,size,json)=>{
       applyMain(cap,size);
       revRewriteResetVer();
       revApplySnap({...s,cap,moss:true,neg:s?.neg||ST.neg,json:JSON.parse(json),size:`${size.w}x${size.h}`});

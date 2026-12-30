@@ -21,9 +21,9 @@ const close = (id: string) => fireEvent.click(byId(id).querySelector('[data-clos
 const key = (key: string, shiftKey = false) => fireEvent.keyDown(document.activeElement!, { key, shiftKey })
 const settle = () => new Promise<void>(resolve => win.queueMicrotask(resolve))
 
-function openLightbox() {
+function openLightbox(items: { full: string; meta?: object }[] = [{ full: 'about:blank' }]) {
   const gallery: { openLightbox(items: { full: string }[], at: number): void } = Reflect.get(win, 'WB')
-  gallery.openLightbox([{ full: 'about:blank' }], 0)
+  gallery.openLightbox(items, 0)
 }
 
 beforeAll(() => {
@@ -152,6 +152,30 @@ it('uses the classic primary backdrop mousedown and ignores a selection dragged 
   expect(drawer.classList.contains('on')).toBe(true)
   expect(fireEvent.mouseDown(drawer, { button: 0 })).toBe(false)
   expect(drawer.classList.contains('on')).toBe(false)
+})
+
+it('shows only the models used up to the current output and clears them when paging', () => {
+  const full = 'about:blank'
+  const base = 'unet:moss\\sft.safetensors'
+  const pass2 = { sel: 'unet:heal.safetensors' }
+  openLightbox([
+    { full, meta: { base, pass2, sampleStage: 1 } },
+    { full, meta: { base, pass2, sampleStage: 2 } },
+    { full, meta: { base, pass2: { sel: base }, sampleStage: 2 } },
+    { full, meta: { base: 'ckpt:art/A&B.safetensors', sampleStage: 'direct' } },
+    { full },
+  ])
+  const model = () => byId('lbInfo').querySelector<HTMLElement>('.lb-model')
+  expect(model()?.textContent).toBe('模型 sft')
+  expect(model()?.title).toContain('moss\\sft.safetensors')
+  byId('lbNext').click()
+  expect(model()?.textContent).toBe('模型 sft → heal')
+  byId('lbNext').click()
+  expect(model()?.textContent).toBe('模型 sft')
+  byId('lbNext').click()
+  expect(model()?.textContent).toBe('模型 A&B')
+  byId('lbNext').click()
+  expect(model()).toBeNull()
 })
 
 it('wraps within the lightbox and restores focus after classic close', async () => {

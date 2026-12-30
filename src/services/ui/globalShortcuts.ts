@@ -17,8 +17,7 @@ export function bindGlobalShortcuts(host: Window, ui: ReturnType<typeof createUi
     const key = event.key.toLowerCase()
     if (key !== 'enter' && (event.shiftKey || (key !== 'k' && key !== 'b'))) return
 
-    // The legacy follow field treats modified Enter as plain Enter too.
-    if (key === 'enter' && event.target === doc.getElementById('follow')) event.stopPropagation()
+    if (key === 'enter' && ['follow', 'swapRequest', 'swapPerson'].some(id => event.target === doc.getElementById(id))) event.stopPropagation()
     if (doc.querySelector('dialog[open]')) return
     if (key === 'k') {
       event.preventDefault()
@@ -41,7 +40,8 @@ export function bindGlobalShortcuts(host: Window, ui: ReturnType<typeof createUi
     event.preventDefault()
     event.stopPropagation()
     if (event.repeat) return
-    const id = focused?.closest('#follow') ? 'btnFollowBoth'
+    const editing = doc.querySelector('.request-modes [aria-pressed="true"]:is([data-request="follow"], [data-request="swap"])')
+    const id = focused?.closest('#follow, #requestSwap') || (editing && event.shiftKey) ? 'btnFollowBoth'
       : event.shiftKey ? 'btnBoth'
       : focused?.closest('#req, #charLock') ? 'btnGenPrompt' : 'btnGenImage'
     doc.getElementById(id)?.click()

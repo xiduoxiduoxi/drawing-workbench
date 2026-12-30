@@ -130,12 +130,12 @@ results[0].current 和有序的 results[0].names。单次批量改名请用一�
     w / c                               模型和文本编码器权重，范围 -3 到 3。w 默认 1，c 默认跟随 w。
     char_lock / fixed_positive          临时角色锁定词 / 固定正向词。锁定词主要参与模型写词。
     negative                            options 内覆盖最终负向。顶层 negative 对应 --set-negative，会编辑负向框。
-    accel / krea2                       内置 MOSS-SFT 的加速分支和 Krea 2 二采开关。不会自动增删 LoRA。
+    accel                               内置 MOSS-SFT 的加速分支。不会自动增删 LoRA。
     subdir / save_as                    当前保存目录下的单级子目录名 / 不含扩展名的文件名，重名自动加序号。
 
 预检返回 settings、自动修正项 fixes 和未能取得节点枚举的 unchecked。模型能否加载和显存是否
 足够需要实际出图才知道。自定义工作流保留其节点与普通 LoRA 栈，不能临时覆盖 loras、add_loras、
-accel、krea2、vae、clip_type。按原图复刻的预设不接受新正文，可用 --preset 改选可编辑的预设。
+accel、vae、clip_type。按原图复刻的预设不接受新正文，可用 --preset 改选可编辑的预设。
 出图每轮 results[i].settings 从提交的工作流中提取，优先读取首采。特殊节点可能缺少部分信息。
 images 中每张图有 url、path、prompt_id、seed、width、height、elapsed_ms。未落盘时 path 为 null，
 可立即从 url 取得原图。失败或中断会保留已完成的轮次，重试前先检查 results。

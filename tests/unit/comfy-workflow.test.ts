@@ -105,13 +105,45 @@ describe('MOSS-SFT', () => {
     expect(Object.keys(wf).filter(k => k.startsWith('charLora'))).toEqual(['charLora'])
   })
 
-  it('clamps pass settings and disables them for replay, Krea2 and custom workflows', () => {
+  it('clamps pass settings and disables them for replay and custom workflows', () => {
     const pass2 = { enabled: true, steps: 999, cfg: 0, scale: 0.2, denoise: 0, seed: 0 }
     expect(cfxPass2Config({ pass2 })).toMatchObject({ steps: 150, cfg: 0, scale: 1, denoise: 0.01, seed: 0 })
     expect(cfxPass2Active({ pass2 })).toBe(true)
-    for (const extra of [{ arch: 'workflowReplay' }, { krea2: true }, { workflow: '{}' }]) {
+    const legacy = { pass2, krea2: true }
+    expect(cfxPass2Active(legacy)).toBe(true)
+    for (const extra of [{ arch: 'workflowReplay' }, { workflow: '{}' }]) {
       expect(cfxPass2Active({ pass2, ...extra })).toBe(false)
     }
+  })
+
+  it('uses the normal second sampler with independent encoders for any model family', () => {
+    const pass2 = {
+      enabled: true, sel: 'unet:alternate', clip: 'second-clip', clipType: 'another_family', vae: 'second-vae',
+      saveFirst: true, seed: 0, steps: 11, cfg: 2, denoise: 0.45, scale: 1.25, sampler: 'heun', scheduler: 'beta',
+    }
+    const comfy = { arch: 'mossSft', sel: 'unet:base', krea2: true, loras: [{ name: 'style', w: 1 }] }
+    const direct = defWorkflow('p', 'n', 42, 1, {}, { comfy, params: {} })
+    expect(direct['11'].inputs.images).toEqual(['10', 0])
+    const wf = defWorkflow('p', 'n', 42, 1, {}, { comfy: { ...comfy, pass2 }, params: {} })
+    expect(wf.p2_sample.class_type).toBe('KSampler')
+    expect(wf.p2_sample.inputs).toMatchObject({
+      model: ['p2_model', 0], latent_image: ['p2_encode', 0], positive: ['p2_pos', 0], negative: ['p2_neg', 0],
+      seed: 0, steps: 11, cfg: 2, denoise: 0.45, sampler_name: 'heun', scheduler: 'beta',
+    })
+    expect(wf.p2_scale.inputs).toMatchObject({ image: ['10', 0], scale_by: 1.25 })
+    expect(wf.p2_clip.inputs).toMatchObject({ type: pass2.clipType, clip_name: pass2.clip })
+    expect(wf.p2_pos.inputs).toEqual({ clip: ['p2_clip', 0], text: 'p' })
+    expect(wf.p2_neg.inputs).toEqual({ clip: ['p2_clip', 0], text: 'n' })
+    expect(wf.p2_vae.inputs.vae_name).toBe(pass2.vae)
+    expect(wf.p2_encode.inputs.vae).toEqual(['p2_vae', 0])
+    expect(wf.p2_decode.inputs.vae).toEqual(['p2_vae', 0])
+    expect(wf.p2_first.inputs.images).toEqual(['10', 0])
+    expect(wf['11'].inputs.images).toEqual(['p2_decode', 0])
+    expect(wf.p2_flow).toBeUndefined()
+    expect(wf.p2_lora0).toBeUndefined()
+    expect(cfxInjectCharLora(wf, { name: 'hero', w: 1 })).toBe(1)
+    expect(wf.p2_sample.inputs.model).toEqual(['p2_model', 0])
+    expect(wf.p2_pos.inputs.clip).toEqual(['p2_clip', 0])
   })
 
   it('handles local addresses, remote URL encoding and mixed path separators', () => {

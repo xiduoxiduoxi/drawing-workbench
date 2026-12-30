@@ -71,6 +71,7 @@ export const MOSS_NEG_DROP = [
 ]
 
 export function cleanCaption(s: unknown) {
+  if (s && typeof s === 'object') return JSON.stringify(s)
   let t = String(s == null ? '' : s).trim()
   t = t.replace(/^```[a-zA-Z]*\s*\n?/, '').replace(/\n?```\s*$/, '').trim()
   t = t.replace(/^(?:positive(?:\s*prompt)?|prompt|caption|正向提示词)\s*[:：]\s*/i, '').trim()
@@ -97,11 +98,34 @@ function jsonClose(head: string) {
   return out + stack.reverse().join('')
 }
 
+function jsonPunctuation(raw: string) {
+  let out = '', quote = ''
+  for (let i = 0; i < raw.length; i++) {
+    const c = raw[i]
+    if (quote) {
+      if (c === '\\' && i + 1 < raw.length) { out += c + raw[++i]; continue; }
+      if (c === quote && (quote === '"' || /^\s*(?:[:,}\]]|$)/.test(raw.slice(i + 1)))) {
+        quote = ''
+        out += '"'
+      } else out += c
+    } else if (c === '"' || c === '“') {
+      quote = c === '"' ? '"' : '”'
+      out += '"'
+    } else if (c !== ',' || !/^\s*[}\]]/.test(raw.slice(i + 1))) out += c
+  }
+  return out
+}
 function jsonRepair(raw: string) {
-  const src = String(raw || '')
+  let src = String(raw || '')
   const parse = (t: string): unknown => { try { return JSON.parse(t) } catch { return undefined } }
   const v = parse(src)
   if (v !== undefined) return { ok: true, value: v, text: src, fixed: false }
+  const clean = jsonPunctuation(src)
+  if (clean !== src) {
+    src = clean
+    const repaired = parse(src)
+    if (repaired !== undefined) return { ok: true, value: repaired, text: src, fixed: true }
+  }
   const cuts = []
   {
     let inStr = false, esc = false, depth = 0
@@ -118,6 +142,11 @@ function jsonRepair(raw: string) {
       else if (ch === '}' || ch === ']') depth--
       else if (ch === ',' && depth > 0) cuts.push(i)
     }
+    if (!inStr && depth > 0) {
+      const closed = jsonClose(src)
+      const complete = parse(closed)
+      if (complete !== undefined) return { ok: true, value: complete, text: closed, fixed: true }
+    }
   }
   for (const cut of cuts.slice(-40).reverse()) {
     const t = jsonClose(src.slice(0, cut))
@@ -129,11 +158,18 @@ function jsonRepair(raw: string) {
 
 const MOSS_CAP_TOP = ['summary', 'shot', 'items', 'bbox_coord_space', 'bbox_format']
 
-function mossHasBbox(o: Partial<MossDocument>) {
-  return !!(o && Array.isArray(o.items) && o.items.some(it =>
-    it && Array.isArray(it.bbox) && it.bbox.length === 4 && it.bbox.every(v => Number.isFinite(+v))
-    && +it.bbox[0] < +it.bbox[2] && +it.bbox[1] < +it.bbox[3]
-  ))
+type CanvasSize = { w: number; h: number }
+
+function mossBboxSpaceOK(o: Partial<MossDocument>) {
+  return (!('bbox_coord_space' in o) || o.bbox_coord_space === 'abs_centralized')
+    && (!('bbox_format' in o) || o.bbox_format === 'yxyx')
+}
+function mossBox(value: unknown, size?: CanvasSize) {
+  if (!Array.isArray(value) || value.length !== 4 || !value.every(Number.isFinite)) return null
+  const b = value.map(Math.round)
+  if (!(b[0] < b[2] && b[1] < b[3])) return null
+  if (size && (b[0] < -size.h / 2 || b[2] > size.h / 2 || b[1] < -size.w / 2 || b[3] > size.w / 2)) return null
+  return b
 }
 
 function mossInferLabel(it: MossItem) {
@@ -202,7 +238,7 @@ function mossJsonText(o: MossDocument) {
   return out.join(' ').trim()
 }
 
-function mossCapNorm(o: MossDocument) {
+function mossCapNorm(o: MossDocument, size?: CanvasSize) {
   const fix: string[] = []
   const topCap = typeof o.caption === 'string' ? o.caption.trim() : ''
   const extra = Object.keys(o).filter(k => MOSS_CAP_TOP.indexOf(k) < 0)
@@ -225,21 +261,18 @@ function mossCapNorm(o: MossDocument) {
   if (items.length !== o.items.length) fix.push('丢掉 ' + (o.items.length - items.length) + ' 个非对象 item')
   o.items = items
   mossNormalizeLabels(items, true)
-  let bb = 0, em = 0
+  let em = 0
   items.forEach(it => {
+    if (it.label === 'text' && (typeof it.text !== 'string' || !it.text.trim())) {
+      it.label = 'object'
+      delete it.text
+      fix.push('无可读原文的 text 项改为 object')
+    }
     if (!String(it.caption == null ? '' : it.caption).trim() && !String(it.meta == null ? '' : it.meta).trim()) {
       const t = ['text', 'desc'].map(x => String(it[x] == null ? '' : it[x]).trim()).find(Boolean)
       if (t) it.caption = t; else em++
     }
-    if (it.bbox != null) {
-      const b = it.bbox
-      /* bbox 是可选项：只要求 4 个数字 + 先纵后横。负数合法 —— 反推按画布中心为原点，坐标本来就该有负的 */
-      const ok = Array.isArray(b) && b.length === 4 && b.every(v => Number.isFinite(+v))
-        && +b[0] < +b[2] && +b[1] < +b[3]
-      if (!ok) { delete it.bbox; bb++ }
-    }
   })
-  if (bb) fix.push('丢掉 ' + bb + ' 个不合格 bbox')
   if (em) fix.push(em + ' 个 item 没写 caption')
   if (!String(s.caption == null ? '' : s.caption).trim() && items.length) {
     const j = items.map(it => String(it.caption || it.meta || '').trim()).filter(Boolean).join(' ')
@@ -253,7 +286,7 @@ function mossCapNorm(o: MossDocument) {
       else if (miss.length) fix.push('shot 缺 ' + miss.join('/') + '，其余留着')
     }
   }
-  mossSyncBboxMeta(o)
+  mossSyncBboxMeta(o, fix, size)
   return fix
 }
 
@@ -282,8 +315,8 @@ export function mossLayoutParts(cap: unknown) {
   return { prefix: text.slice(0, start), suffix: text.slice(end + 1), doc, text }
 }
 
-export function mossCapFix(cap: unknown) {
-  const t = String(cap == null ? '' : cap).trim()
+export function mossCapFix(cap: unknown, size?: CanvasSize) {
+  const t = typeof cap === 'object' ? cleanCaption(cap) : String(cap ?? '').trim()
   if (!t) return { cap: '', note: '', ok: false }
   /* 不是 JSON、或前面有一大段解释（说明它其实是散文）→ 一个字不动 */
   const bare = t.replace(/```[a-zA-Z]*/g, '').trim()
@@ -300,35 +333,33 @@ export function mossCapFix(cap: unknown) {
   const good = mossJsonOf(seg, true)
   const stray = (good.is && good.ok) ? Object.keys(good.obj).filter(k => MOSS_CAP_TOP.indexOf(k) < 0) : []
   if (good.is && good.ok && !good.fixed && !stray.length) {
-    const bbSynced = mossSyncBboxMeta(good.obj)
+    const bbSynced = mossSyncBboxMeta(good.obj, notes, size)
     const clean = (!notes.length && !bbSynced) ? good.text : JSON.stringify(good.obj)
     return { cap: clean, note: notes.join('；'), ok: true }
   }
   /* jsonRepair 能「剪尾巴 + 补闭合」装出来的成功（good.fixed）也算修过：
      这种必须回写成它能解析的那份，不能把原文直接放出去 —— 原文自己还是不合法的 */
   let o = (good.is && good.ok) ? good.obj : null
-  if (o) { if (good.ok && good.fixed) notes.push('尾部有残缺，按能解析的部分重建') }
+  if (o) { if (good.ok && good.fixed) notes.push('已修复 JSON 结构') }
   else {
     const r = jsonRepair(seg)
     if (r.ok) o = r.value as MossDocument
-    else {
-      /* 尾逗号、中文引号是最常见的两种「一个字符」问题，先修再试 */
-      const seg2 = seg.replace(/,\s*([}\]])/g, '$1').replace(/[\u201c\u201d]/g, '"')
-      const r2 = jsonRepair(seg2)
-      if (r2.ok) { o = r2.value as MossDocument; notes.push('修掉多余逗号 / 引号') }
-    }
   }
+  const fragmentsOnly = !o
   if (!o) { o = mossPickCapSeg(seg); if (o) notes.push('按 caption 字段抢回可用描述') }
   if (o && typeof o === 'object' && !Array.isArray(o)) {
-    mossCapNorm(o).forEach(x => notes.push(x))
-    if (mossJsonText(o).length >= 24) return { cap: JSON.stringify(o), note: notes.join('；'), ok: true }
+    mossCapNorm(o, size).forEach(x => notes.push(x))
+    const body = JSON.stringify(o)
+    if (mossJsonText(o).length >= 24 || mossJsonOf(body, false, true).ok) {
+      return { cap: body, note: notes.join('；'), ok: true, ...(fragmentsOnly ? { fragmentsOnly } : {}) }
+    }
   }
   const txt = mossCapText(seg)
   if (txt) return { cap: txt, note: '结构化正文解析不了，已按其中的描述当正文', ok: true }
   return { cap: t, note: notes.join('；'), ok: false }
 }
 
-export function mossJsonOf(cap: unknown, inferLabels = false): JsonResult {
+export function mossJsonOf(cap: unknown, inferLabels = false, allowPartialShot = false): JsonResult {
   const t = String(cap || '').trim()
   if (t.charAt(0) !== '{') return { is: false }
   const r = jsonRepair(t)
@@ -336,7 +367,7 @@ export function mossJsonOf(cap: unknown, inferLabels = false): JsonResult {
   const o = r.value as MossDocument
   const s = (o && typeof o === 'object' && !Array.isArray(o)) ? o.summary : null
   if (!s || typeof s !== 'object') return { is: true, ok: false, why: '缺 summary 段' }
-  if (!String(s.caption || '').trim()) return { is: true, ok: false, why: 'summary.caption 是空的' }
+  if (typeof s.caption !== 'string' || !s.caption.trim()) return { is: true, ok: false, why: 'summary.caption 是空的' }
   const items = Array.isArray(o.items) ? o.items : null
   if (!items || !items.length) return { is: true, ok: false, why: 'items 是空的' }
   /* 2026-11-16 新增「动作与镜头」维度：shot{camera, composition, action}。
@@ -348,20 +379,16 @@ export function mossJsonOf(cap: unknown, inferLabels = false): JsonResult {
       return { is: true, ok: false, why: 'shot 要写成对象 {"camera":"…","composition":"…","action":"…"}' }
     }
     const miss = ['camera', 'composition', 'action'].filter(k => !String(shot[k] == null ? '' : shot[k]).trim())
-    if (miss.length) return { is: true, ok: false, why: 'shot 缺 ' + miss.join(' / ') + '（镜头、构图、人物动作三个都要写）' }
-    shotOk = true
+    if (miss.length && !allowPartialShot) return { is: true, ok: false, why: 'shot 缺 ' + miss.join(' / ') + '（镜头、构图、人物动作三个都要写）' }
+    shotOk = !miss.length
   }
   const labelsChanged = mossNormalizeLabels(items, inferLabels)
   if (items.some(it => !it || !MOSS_JSON_LABELS.includes(it.label ?? ''))) return { is: true, ok: false, why: 'items 的 label 只能是 character / object / text / photo_background' }
-  const noTxt = items.find(it => String(it.label).toLowerCase() === 'text' && !String(it.text || '').trim())
+  const noTxt = items.find(it => String(it.label).toLowerCase() === 'text' && (typeof it.text !== 'string' || !it.text.trim()))
   if (noTxt) return { is: true, ok: false, why: 'text 项没给 text 原文' }
-  const badBb = items.find(it => it.bbox != null
-    && !(Array.isArray(it.bbox) && it.bbox.length === 4 && it.bbox.every(v => Number.isFinite(+v))))
-  if (badBb) return { is: true, ok: false, why: 'bbox 必须是 4 个数字 [y0,x0,y1,x1]' }
-  /* 2026-11-16：顺序也查。模型最容易把 yxyx 写成 xyxy，4 个数字都对但框是空的 */
-  const revBb = items.find(it => it.bbox != null
-    && !(+it.bbox[0] < +it.bbox[2] && +it.bbox[1] < +it.bbox[3]))
-  if (revBb) return { is: true, ok: false, why: 'bbox 写反了：顺序是 [y0,x0,y1,x1]、先纵后横，必须 y0<y1 且 x0<x1' }
+  if (!mossBboxSpaceOK(o) || items.some(it => 'bbox' in it && !mossBox(it.bbox))) {
+    return { is: true, ok: false, why: 'bbox 必须是 abs_centralized / yxyx 的 4 个有限数字，且 y0<y1、x0<x1' }
+  }
   return { is: true, ok: true, obj: o, shot: shotOk, text: r.fixed || labelsChanged ? JSON.stringify(o) : t, fixed: !!r.fixed }
 }
 
@@ -424,15 +451,33 @@ export function mossSendText(cap: unknown) {
     } catch { /* 残缺 JSON 沿用原来的修复流程 */ }
   }
   const j = mossJsonOf(t, true)
-  if (!j.ok) return t
+  if (!j.ok) return j.is && j.why.startsWith('bbox') ? mossCapFix(t).cap : t
   mossSyncBboxMeta(j.obj)
   return JSON.stringify(j.obj)
 }
 
-export function mossSyncBboxMeta(o: Partial<MossDocument>) {
+export function mossSyncBboxMeta(o: Partial<MossDocument>, notes: string[] = [], size?: CanvasSize) {
   if (!o || typeof o !== 'object' || Array.isArray(o)) return false
-  let changed = false
-  if (mossHasBbox(o)) {
+  const compatible = mossBboxSpaceOK(o)
+  let changed = false, kept = false, removed = 0
+  for (const it of Array.isArray(o.items) ? o.items : []) {
+    if (!it || typeof it !== 'object' || !('bbox' in it)) continue
+    const b = compatible && mossBox(it.bbox, size)
+    if (!b) {
+      delete it.bbox
+      removed++
+      changed = true
+      continue
+    }
+    kept = true
+    if (it.bbox?.some((v, i) => v !== b[i])) {
+      it.bbox = b
+      changed = true
+      notes.push('bbox 已取整')
+    }
+  }
+  if (removed) notes.push('丢掉 ' + removed + ' 个不合格 bbox' + (compatible ? '' : '（坐标系或格式不匹配）'))
+  if (kept) {
     if (o.bbox_coord_space !== 'abs_centralized') { o.bbox_coord_space = 'abs_centralized'; changed = true }
     if (o.bbox_format !== 'yxyx') { o.bbox_format = 'yxyx'; changed = true }
   } else {
@@ -442,13 +487,11 @@ export function mossSyncBboxMeta(o: Partial<MossDocument>) {
   return changed
 }
 
-export function mossNegMerge(aiNeg: unknown, posText?: string, context: NegativeContext = {}) {
-  const caption = String(posText != null ? posText : (context.caption || ''))
-  const pos = (context.reverse && context.mossJson !== false ? caption : caption + ' ' + (context.pos ?? []).join(' ')).toLowerCase()
+function mossNegConflicts(pos: string, layout: boolean) {
   const drop = new Set<string>()
-  MOSS_NEG_DROP.forEach(r => { if (r.trig.test(pos)) r.drop.forEach(w => drop.add(w.toLowerCase())) })
+  MOSS_NEG_DROP.forEach(r => { if (r.trig.test(pos)) r.drop.forEach(w => drop.add(w.toLowerCase())); })
   // 偏分、正中分和真实刘海按整幅图避让，多人中任一人需要就不能全局压掉。
-  if (context.mossJson !== false) {
+  if (layout) {
     const protect = (words: string[]) => words.forEach(word => drop.add(word))
     if (/\b(?:side[ -]?part(?:ed|ing)?|off[ -]cent(?:er|re) part(?:ed|ing)?|parted (?:to|on) (?:one|the) side)\b/i.test(pos))
       protect(['side part', 'side parted', 'side parting', 'side-part', 'side-parted', 'side-parting'])
@@ -456,19 +499,28 @@ export function mossNegMerge(aiNeg: unknown, posText?: string, context: Negative
       protect(['center part', 'center parted', 'center parting', 'center-parted', 'middle part', 'middle parting'])
     if (/\b(?:wispy|curtain|parted|blunt|side-swept|thick|heavy) bangs\b/i.test(pos))
       protect(['bangs', 'fringe', 'covered forehead', 'wispy bangs', 'curtain bangs', 'parted bangs'])
+    if (/\b(?:bangs|fringe)\b/i.test(pos)) protect(['bangs', 'fringe'])
+    if (/\b(?:hair|strands?|locks?) between (?:the )?eyes\b/i.test(pos)) protect(['hair between eyes'])
+    if (/\b(?:eyelashes|lashes|lash line)\b/i.test(pos)) protect(['eyelashes', 'lashes', 'lash line'])
+    if (/\b(?:eyelids?|lid lines?)\b/i.test(pos)) protect(['eyelids', 'eyelid lines', 'lid lines'])
+    if (/\b(?:closed eyes|eyes (?:are )?(?:closed|shut))\b/i.test(pos)) protect(['closed eyes'])
+    if (/\b(?:eyes?|pupils?|iris|irises|gaze|gazes|gazing)\b/i.test(pos.replace(/\beye[ -](?:level|view)\b/g, '')))
+      protect(['eyes', 'open eyes', 'visible eyes', 'pupil', 'pupils', 'iris', 'irises', 'gaze', 'covered eyes'])
+    if (/\bmotion blur\b/i.test(pos)) protect(['motion blur', 'blurry'])
   }
+  return drop
+}
+function mossFilterNeg(aiNeg: unknown, pos: string, layout: boolean, base: string[]) {
+  const drop = mossNegConflicts(pos, layout)
   const rawAi = Array.isArray(aiNeg) ? aiNeg : (typeof aiNeg === 'string' ? aiNeg.split(/[,，\n]/) : [])
   const aiToks: string[] = []
   rawAi.forEach(item => {
-    String(item == null ? '' : item).split(/[,，\n]/).forEach(part => {
+    (typeof item === 'string' ? item : '').split(/[,，\n]/).forEach(part => {
       const t = normTag(part).trim()
       if (!t || /[\u4e00-\u9fa5]/.test(t)) return
       aiToks.push(t)
     })
   })
-  const base = context.nsfw === false
-    ? ['nsfw'].concat(MOSS_NEG_BASE_EN)
-    : MOSS_NEG_BASE_EN
   const merged = aiToks.concat(base)
   const out: string[] = [], seen = new Set<string>()
   merged.forEach(t => {
@@ -479,6 +531,23 @@ export function mossNegMerge(aiNeg: unknown, posText?: string, context: Negative
     out.push(t)
   })
   return out
+}
+// 初稿只带当前场景仍有效的定制词。用户固定负向在 composeNeg 单独合并。
+export function mossSceneNeg(aiNeg: unknown, caption: string, request = '') {
+  const styles = /^(?:3d|3d render|cgi|photorealistic|photorealism|anime|illustration|anime illustration|character illustration)$/i
+  const allowStyle = /风格|画风|媒介|写实|动漫|插画|二次元|\b(?:style|medium|3d|anime|illustration|photorealis[mt]\w*)\b/i.test(request)
+  return mossFilterNeg(aiNeg, caption.toLowerCase(), true, []).filter(t =>
+    !MOSS_NEG_BASE_EN.includes(t.toLowerCase()) && !/^(?:jpeg artifacts|nsfw)$/i.test(t)
+    && (allowStyle || !styles.test(t)))
+}
+
+export function mossNegMerge(aiNeg: unknown, posText?: string, context: NegativeContext = {}) {
+  const caption = String(posText != null ? posText : (context.caption || ''))
+  const pos = (context.reverse && context.mossJson !== false ? caption : caption + ' ' + (context.pos ?? []).join(' ')).toLowerCase()
+  const base = context.nsfw === false
+    ? ['nsfw'].concat(MOSS_NEG_BASE_EN)
+    : MOSS_NEG_BASE_EN
+  return mossFilterNeg(aiNeg, pos, context.mossJson !== false, base)
 }
 
 interface MossCatalog {

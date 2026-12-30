@@ -3,13 +3,15 @@ import base64
 import json
 import re
 
-AI_MODES = ('generate', 'prompt', 'follow', 'reverse')
+AI_MODES = ('generate', 'prompt', 'follow', 'reverse', 'plan_story', 'illust_draw')
 QUERIES = ('state', 'presets', 'history', 'requests', 'resources', 'search', 'inspect', 'files', 'comfy')
 PRESET_WRITES = ('preset_create', 'preset_rename', 'preset_delete', 'preset_select')
 PRESET_OPTIONS = ('preset', 'model', 'clip', 'clip_type', 'vae', 'sampler', 'scheduler',
-                  'steps', 'cfg', 'accel', 'krea2', 'loras', 'add_loras', 'fixed_positive')
+                  'steps', 'cfg', 'accel', 'loras', 'add_loras', 'fixed_positive')
 EDIT = ('caption', 'replace', 'negative', 'if_revision')
 MODES = {
+    'plan_story': ('text', 'context', 'count_min', 'count_max', 'characters', 'extra_hint', 'options'),
+    'illust_draw': ('text', 'focus', 'context', 'characters', 'extra_hint', 'draw', 'temporary', 'options'),
     'generate': ('requirement', 'options', 'temporary', 'if_revision'),
     'prompt': ('requirement', 'options', 'temporary', 'if_revision'),
     'follow': ('requirement', 'options', 'temporary', 'if_revision', 'draw'),
@@ -29,7 +31,7 @@ OPTIONS = {
     'preset': 'name', 'ai_preset': 'name', 'engine_preset': 'name', 'model': 'unet:… / ckpt:…',
     'clip': 'name', 'clip_type': 'name', 'vae': 'name', 'sampler': 'name', 'scheduler': 'name',
     'width': '256..4096 ×16', 'height': '256..4096 ×16', 'steps': '1..150', 'cfg': '0..30',
-    'seed': 'integer / random', 'seed_step': 'integer', 'accel': 'bool', 'krea2': 'bool',
+    'seed': 'integer / random', 'seed_step': 'integer', 'accel': 'bool',
     'char_lora': '{name,w} / null', 'loras': '[{name,w,c?}]', 'add_loras': '[{name,w,c?}]',
     'fixed_positive': 'text', 'negative': 'final text', 'char_lock': 'text',
     'save_as': 'filename stem', 'subdir': 'folder name',
@@ -45,6 +47,7 @@ def capabilities():
                 ai_modes=AI_MODES, default_mode='generate', limit=100, preset_options=PRESET_OPTIONS,
                 renames='[[old_name, new_name], ...] (1..256, atomic)',
                 required={'generate': ['requirement'], 'prompt': ['requirement'], 'follow': ['requirement'],
+                          'plan_story': ['text'], 'illust_draw': ['text', 'focus'],
                           **{mode: [MODES[mode][0]] for mode in PRESET_WRITES},
                           'reverse': ['image'], 'inspect': ['image'], 'resources': ['kind'], 'search': ['kind', 'query']})
 
@@ -69,6 +72,8 @@ def lora(value, key):
 
 def options(o, mode, repeat, draw):
     check(isinstance(o, dict) and not set(o) - OPTIONS.keys(), 'options')
+    if mode == 'plan_story':
+        check(set(o).issubset(('ai_preset', 'engine_preset')), 'options')
     if mode == 'preset_create':
         check(set(o).issubset(PRESET_OPTIONS), 'preset_options')
     check(('width' in o) == ('height' in o), 'size')
@@ -83,7 +88,7 @@ def options(o, mode, repeat, draw):
             check(type(v) is int and 1 <= v <= 150, k)
         elif k == 'cfg':
             check(type(v) in (int, float) and 0 <= v <= 30, k)
-        elif k in ('accel', 'krea2'):
+        elif k == 'accel':
             check(type(v) is bool, k)
         elif k == 'char_lora':
             if v is not None:
@@ -106,6 +111,33 @@ def options(o, mode, repeat, draw):
         check(type(o.get('seed')) is int and 0 <= o['seed'] + o['seed_step'] * (repeat - 1) <= MAX_SEED, 'seed_step')
 
 
+def illustration(data, planning):
+    def optional(obj, key, limit):
+        value = obj.get(key, '')
+        check(isinstance(value, str) and len(value) <= limit and '\x00' not in value, key)
+
+    check(string(data.get('text'), 64000), 'text')
+    optional(data, 'context', 32000 if planning else 16000)
+    optional(data, 'extra_hint', 4000)
+    limits = {'traits': 2000, 'outfit': 1000}
+    if planning:
+        limits['aliases'] = 512
+        lo, hi = data.setdefault('count_min', 3), data.setdefault('count_max', 4)
+        check(type(lo) is int and 1 <= lo <= 10, 'count_min')
+        check(type(hi) is int and lo <= hi <= 10, 'count_max')
+    else:
+        check(string(data.get('focus'), 8000), 'focus')
+        data.setdefault('draw', True)
+        data['temporary'] = True
+    characters = data.get('characters', [])
+    check(isinstance(characters, list) and len(characters) <= (40 if planning else 16), 'characters')
+    for item in characters:
+        check(isinstance(item, dict) and string(item.get('name'), 128)
+              and not set(item) - {'name'} - limits.keys(), 'characters')
+        for key, limit in limits.items():
+            optional(item, key, limit)
+
+
 def validate(data):
     check(isinstance(data, dict), 'job')
     mode = data.setdefault('mode', 'generate')
@@ -116,6 +148,10 @@ def validate(data):
     check(type(repeat) is int and 1 <= repeat <= (20 if mode in ('generate', 'draw') else 1), 'repeat')
     for k in ('temporary', 'draw'):
         check(type(data.get(k, False)) is bool, k)
+    if mode in ('plan_story', 'illust_draw'):
+        illustration(data, mode == 'plan_story')
+        options(data.get('options', {}), mode, repeat, data.get('draw'))
+        return data
     if mode in AI_MODES and mode != 'reverse':
         check(string(data.get('requirement'), 32000), 'requirement')
     for k in ('requirement', 'negative', 'query'):

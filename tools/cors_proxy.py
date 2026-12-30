@@ -34,7 +34,17 @@ UP = LOCAL_COMFY
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 DIST = os.path.join(ROOT, 'dist')
 DATA = os.path.join(ROOT, 'data')
+# 工作区本身可经目录联接打开。只解析项目根，库内路径仍由 _char_path 逐项校验。
+CHAR_LIB = os.path.join(os.path.realpath(ROOT), 'user_data', 'char_lib')
+LOCAL_CHAR_MAX = 100
+CHAR_IMG_MAX = 15 * 1024 * 1024
+CHAR_SRC_MAX = 40 * 1024 * 1024
+CHAR_ID = re.compile(r'[A-Za-z0-9_-]{1,64}')
+CHAR_FILE = re.compile(r'([A-Za-z0-9_-]{1,64})\.(jpg|jpeg|png|webp)')
+CHAR_EXTS = ('.png', '.jpg', '.jpeg', '.webp', '.gif')
+_char_lock = threading.Lock()
 COMFY_LAUNCHER = os.path.join(os.path.dirname(ROOT), 'MOSS内存优化', '启动ComfyUI_省内存.bat')
+COMFY_CLEAN_LAUNCHER = os.path.join(ROOT, '启动ComfyUI_纯净.bat')
 _launch_lock = threading.Lock()
 _tokenizer_lock = threading.Lock()
 _prompt_tokenizer = None
@@ -252,10 +262,11 @@ def _local_comfy_ready():
     return False
 
 
-def _start_local_comfy():
+def _start_local_comfy(*, clean=False):
     global _comfy_process
     if os.name != 'nt' or UP != LOCAL_COMFY:
         return {'error': '当前工作台未使用本机 8188 服务'}, 409
+    launcher = COMFY_CLEAN_LAUNCHER if clean else COMFY_LAUNCHER
     with _launch_lock:
         proc = _comfy_process
         if proc is not None and proc.poll() is None:
@@ -266,17 +277,17 @@ def _start_local_comfy():
                 if _local_comfy_ready():
                     return {'status': 'running'}, 200
                 return {'error': '8188 端口已占用，未检测到可用的 ComfyUI'}, 409
-            if not os.path.isfile(COMFY_LAUNCHER):
+            if not os.path.isfile(launcher):
                 return {'error': '找不到 ComfyUI 启动器'}, 404
-            # 固定路径和文件名，启动参数仍由原 bat 维护。独立最小化窗口可随时关闭。
+            # 只运行预先指定的 bat，两种启动方式共用进程锁和 8188 端口。
             info = subprocess.STARTUPINFO()
             info.dwFlags |= subprocess.STARTF_USESHOWWINDOW
             info.wShowWindow = 7  # SW_SHOWMINNOACTIVE
             try:
                 proc = subprocess.Popen(
                     [os.path.join(os.environ['SystemRoot'], 'System32', 'cmd.exe'),
-                     '/d', '/c', os.path.basename(COMFY_LAUNCHER), '<nul'],
-                    cwd=os.path.dirname(COMFY_LAUNCHER), startupinfo=info,
+                     '/d', '/c', os.path.basename(launcher), '<nul'],
+                    cwd=os.path.dirname(launcher), startupinfo=info,
                     creationflags=subprocess.CREATE_NEW_CONSOLE)
             except OSError as exc:
                 return {'error': str(exc)}, 500
@@ -291,6 +302,99 @@ def _start_local_comfy():
             return {'status': 'started'}, 200
         time.sleep(0.6)
     return {'error': '等待本地 ComfyUI 就绪超时'}, 504
+
+
+def _char_path(*parts):
+    # 文件名由调用者白名单校验。拒绝重定向到库外的链接、目录联接和设备名。
+    path = os.path.join(CHAR_LIB, *parts)
+    if (os.path.realpath(path) != os.path.abspath(path)
+            or (hasattr(os.path, 'isreserved') and os.path.isreserved(path))):
+        raise ValueError('invalid character path')
+    return path
+
+
+def _char_write(path, data):
+    tmp = path + '.tmp'
+    if os.path.lexists(tmp):
+        os.unlink(tmp)
+    try:
+        with open(tmp, 'xb') as f:
+            f.write(data)
+        os.replace(tmp, path)
+    finally:
+        if os.path.isfile(tmp):
+            os.unlink(tmp)
+
+
+def _char_library(obj):
+    if (not isinstance(obj, dict) or obj.get('v') != 1
+            or not isinstance(obj.get('seeded', False), bool)):
+        raise ValueError('invalid character library')
+    groups, items = obj.get('groups'), obj.get('items')
+    if (not isinstance(groups, list) or not all(isinstance(g, str) and g.strip() for g in groups)
+            or not isinstance(items, list) or len(items) > LOCAL_CHAR_MAX):
+        raise ValueError('invalid groups or items')
+    ids = set()
+    for c in items:
+        if not isinstance(c, dict):
+            raise ValueError('invalid character')
+        cid, img = c.get('id'), c.get('img', '')
+        if (not isinstance(cid, str) or not CHAR_ID.fullmatch(cid) or cid.lower() in ids
+                or not isinstance(img, str) or (img and not CHAR_FILE.fullmatch(img.split('?')[0]))
+                or c.get('source', 'custom') not in ('preset', 'auto', 'custom')
+                or any(not isinstance(c.get(k, ''), str) for k in ('name', 'en', 'cp', 'cpen', 'tr', 'group', 'raw'))
+                or not isinstance(c.get('tg', []), list) or not all(isinstance(t, str) for t in c.get('tg', []))):
+            raise ValueError('invalid character fields')
+        ids.add(cid.lower())
+    return {'v': 1, 'seeded': obj.get('seeded', False),
+            'groups': list(dict.fromkeys(['原创', *groups])), 'items': items}
+
+
+def _char_save(obj):
+    data = _char_library(obj)
+    keep = {c.get('img', '').split('?')[0].lower() for c in data['items']}
+    with _char_lock:
+        folder = _char_path('imgs')
+        os.makedirs(folder, exist_ok=True)
+        _char_write(_char_path('chars.json'), json.dumps(data, ensure_ascii=False, allow_nan=False).encode())
+        for f in os.scandir(folder):
+            if CHAR_FILE.fullmatch(f.name) and f.name.lower() not in keep and f.is_file(follow_symlinks=False):
+                try:
+                    os.remove(f.path)
+                except OSError:
+                    pass  # 正被读取的旧图留到下次保存再清理
+    return {'ok': True, 'count': len(data['items'])}
+
+
+def _char_thumbnail(data):
+    if not data or len(data) > CHAR_SRC_MAX:
+        raise ValueError('invalid image size')
+    try:
+        from PIL import Image, ImageOps
+    except ImportError:
+        if len(data) > CHAR_IMG_MAX:
+            raise ValueError('invalid image size')
+        if data.startswith(b'\x89PNG\r\n\x1a\n'):
+            return data, '.png'
+        if data.startswith(b'RIFF') and data[8:12] == b'WEBP':
+            return data, '.webp'
+        if data.startswith((b'\xff\xd8\xff', b'GIF87a', b'GIF89a')):
+            return data, '.jpg'
+        raise ValueError('invalid image')
+    with Image.open(io.BytesIO(data), formats=('PNG', 'JPEG', 'WEBP', 'GIF')) as im:
+        im = ImageOps.exif_transpose(im)
+    if im.mode in ('LA', 'P') or 'transparency' in im.info:
+        im = im.convert('RGBA')
+    im.thumbnail((640, 640), Image.LANCZOS)
+    if im.mode == 'RGBA':
+        background = Image.new('RGB', im.size, '#ffffff')
+        background.paste(im, mask=im.getchannel('A'))
+        im = background
+    elif im.mode != 'RGB':
+        im = im.convert('RGB')
+    buf = io.BytesIO()
+    im.save(buf, 'JPEG', quality=88)
+    return buf.getvalue(), '.jpg'
 
 
 def _static_file(base, rel):
@@ -325,7 +429,10 @@ class H(http.server.BaseHTTPRequestHandler):
 
     def _send(self, code, ctype, data, cors=True, cache=None):
         self.send_response(code)
-        if cors:
+        if isinstance(cors, dict):
+            for key, value in cors.items():
+                self.send_header(key, value)
+        elif cors:
             self._cors()
         # 缓存头单独算：跨域头不再和缓存头互斥。给了 cache 就按 cache 来（图片要能被浏览器缓存），
         # 没给就沿用接口的老规矩 no-store
@@ -349,6 +456,8 @@ class H(http.server.BaseHTTPRequestHandler):
                 or any(not part or part.endswith(('.', ' ')) for part in parts)):
             return False
 
+        if parts[0].casefold() == 'user_data':
+            return False
         if parts[0].casefold() == 'data':
             # Generated catalogs are live even when a stale copy exists in dist.
             match = re.fullmatch(r'data/([A-Za-z0-9_-]+\.js)', rel)
@@ -443,7 +552,7 @@ class H(http.server.BaseHTTPRequestHandler):
         finally:
             upstream.close()
 
-    def _proxy_to(self, method, target_base, path):
+    def _proxy_to(self, method, target_base, path, cors=True):
         if not path.startswith('/'):
             path = '/' + path
         length = int(self.headers.get('Content-Length') or 0)
@@ -464,14 +573,14 @@ class H(http.server.BaseHTTPRequestHandler):
             try:
                 with _opener_for(target_base).open(req, timeout=None) as r:
                     data = r.read()
-                    self._send(r.status, r.headers.get('Content-Type', 'application/octet-stream'), data)
+                    self._send(r.status, r.headers.get('Content-Type', 'application/octet-stream'), data, cors=cors)
                 return
             except urllib.error.HTTPError as e:
                 try:
                     data = e.read()
                 except Exception:
                     data = b''
-                self._send(e.code, e.headers.get('Content-Type') or 'application/json', data)
+                self._send(e.code, e.headers.get('Content-Type') or 'application/json', data, cors=cors)
                 return
             except Exception as e:
                 last_err = e
@@ -479,7 +588,7 @@ class H(http.server.BaseHTTPRequestHandler):
                     time.sleep(0.4)
                     continue
         msg = ('%s: %s' % (target_base, last_err)).encode('utf-8')
-        self._send(502, 'text/plain; charset=utf-8', msg)
+        self._send(502, 'text/plain; charset=utf-8', msg, cors=cors)
 
     def _proxy(self, method):
         raw = self.path
@@ -487,11 +596,17 @@ class H(http.server.BaseHTTPRequestHandler):
         self._proxy_to(method, UP, path)
 
     def _proxy_remote(self, method):
-        if not self._relay_origin_ok():
-            self._send(403, 'application/json',
-                       json.dumps({'error': 'comfy_remote_origin_blocked'}).encode('utf-8'))
-            return
         target, rest = _decode_comfy_r(self.path)
+        if not self._relay_origin_ok():
+            origin = self.headers.get('Origin')
+            # 仅允许 ComfyUI 原生取图端点，拒绝路径穿越及在基址中藏查询串。
+            if (method == 'GET' and agent_api.is_st_origin(origin) and target
+                    and rest.partition('?')[0] == '/view' and '?' not in target and '#' not in target):
+                return self._proxy_to(method, target, rest, cors={
+                    'Access-Control-Allow-Origin': origin, 'Vary': 'Origin'})
+            self._send(403, 'application/json',
+                       json.dumps({'error': 'comfy_remote_origin_blocked'}).encode('utf-8'), cors=False)
+            return
         if not target:
             self._send(400, 'application/json',
                        json.dumps({'error': 'comfy_remote_target_invalid'}).encode('utf-8'))
@@ -501,6 +616,8 @@ class H(http.server.BaseHTTPRequestHandler):
     def do_OPTIONS(self):
         if self.path.startswith(agent_api.PREFIX):
             return agent_api.handle(self)
+        if self.path.startswith(COMFY_R) and not self._relay_origin_ok():
+            return self._proxy_remote('OPTIONS')
         self._send(204, 'text/plain', b'')
 
     # ---------------------------------------------------------------- 外部接口直通（/relay）
@@ -518,8 +635,8 @@ class H(http.server.BaseHTTPRequestHandler):
         try:
             port = u.port or (443 if u.scheme == 'https' else 80)
             return port == self.server.server_address[1]
-        except Exception:
-            return True
+        except ValueError:
+            return False
 
     def _relay(self, method):
         if not self._relay_origin_ok():
@@ -639,7 +756,7 @@ class H(http.server.BaseHTTPRequestHandler):
                 pass
         return src_up
 
-    def _fetch_comfy_view(self, src_up, fn, subfolder='', ftype='output'):
+    def _fetch_comfy_view(self, src_up, fn, subfolder='', ftype='output', max_bytes=None):
         q = urllib.parse.urlencode({'filename': fn, 'subfolder': str(subfolder or ''), 'type': str(ftype or 'output')})
         req = urllib.request.Request(src_up + '/view?' + q)
         remote_src = not _is_local_url(src_up)
@@ -648,13 +765,106 @@ class H(http.server.BaseHTTPRequestHandler):
             req.add_header('ngrok-skip-browser-warning', '1')
         for attempt in range(2 if remote_src else 1):
             try:
-                with _opener_for(src_up).open(req, timeout=None) as r:
-                    return r.read()
+                with _opener_for(src_up).open(req, timeout=30 if max_bytes else None) as r:
+                    return r.read(max_bytes + 1) if max_bytes else r.read()
             except Exception:
                 if attempt == 0 and remote_src:
                     time.sleep(0.4)
                     continue
                 raise
+
+    def _char_image_source(self, obj):
+        url, path = obj.get('dataUrl'), obj.get('savedPath')
+        if url:
+            header, _, encoded = url.partition(',')
+            if not re.fullmatch(r'data:image/(png|jpeg|jpg|webp|gif);base64', header, re.I):
+                raise ValueError('invalid image data URL')
+            if len(encoded) > CHAR_IMG_MAX * 4 // 3:
+                raise ValueError('invalid image size')
+            return base64.b64decode(encoded, validate=True)
+        if path:
+            if (not os.path.isabs(path) or path.startswith(('//', '\\\\'))
+                    or '..' in re.split(r'[/\\]', path) or ':' in os.path.splitdrive(path)[1]
+                    or os.path.splitext(path)[1].lower() not in CHAR_EXTS):
+                raise ValueError('invalid image path')
+            if os.path.isfile(path):
+                with open(path, 'rb') as f:
+                    return f.read(CHAR_SRC_MAX + 1)
+        view = obj.get('viewUrl', '')
+        if not view.startswith('/view?'):
+            raise ValueError('invalid view URL')
+        query = urllib.parse.parse_qs(view[6:], keep_blank_values=True, strict_parsing=True)
+        if set(query) - {'filename', 'subfolder', 'type'} or any(len(v) != 1 for v in query.values()):
+            raise ValueError('invalid view parameters')
+        fn = query.get('filename', [''])[0]
+        sub = query.get('subfolder', [''])[0].replace('\\', '/')
+        kind = query.get('type', ['output'])[0]
+        if (os.path.splitext(fn)[1].lower() not in CHAR_EXTS or re.search(r'[/\\:\x00]', fn)
+                or sub.startswith('/') or ':' in sub or '\0' in sub or '..' in sub.split('/')
+                or kind not in ('input', 'output', 'temp')):
+            raise ValueError('invalid view path')
+        base = (obj.get('comfyBase') or '').strip().rstrip('/')
+        if base:
+            u = urllib.parse.urlsplit(base)
+            if (u.scheme not in ('http', 'https') or not u.hostname or u.username is not None
+                    or u.query or u.fragment or not (_is_local_url(base) or relay_target_ok(base))):
+                raise ValueError('invalid ComfyUI base')
+        return self._fetch_comfy_view(self._resolve_comfy_base(base), fn, sub, kind, max_bytes=CHAR_SRC_MAX)
+
+    def _char_request(self, image):
+        def reply(value, code=200):
+            self._send(code, 'application/json; charset=utf-8', json.dumps(value).encode(),
+                       cors=False, cache='no-store')
+
+        port = self.server.server_address[1]
+        host = self.headers.get('Host', '').lower()
+        origin = self.headers.get('Origin')
+        post = self.command == 'POST'
+        if (host not in (f'127.0.0.1:{port}', f'localhost:{port}')
+                or ((post or origin is not None) and origin != 'http://' + host)
+                or self.headers.get('Sec-Fetch-Site') in ('cross-site', 'same-site')):
+            self.close_connection = True
+            return reply({'ok': False}, 403)
+        try:
+            if not post:
+                if image:
+                    query = urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query)
+                    files = query.get('file', [])
+                    if len(files) != 1 or not CHAR_FILE.fullmatch(files[0]):
+                        raise ValueError('invalid image filename')
+                    with open(_char_path('imgs', files[0]), 'rb') as f:
+                        data = f.read()
+                    mime = 'image/gif' if data.startswith(b'GIF') else MIME[os.path.splitext(files[0])[1]]
+                    return self._send(200, mime, data, cors=False, cache='no-store')
+                try:
+                    with open(_char_path('chars.json'), encoding='utf-8') as f:
+                        data = _char_library(json.load(f))
+                except FileNotFoundError:
+                    data = {'v': 1, 'seeded': False, 'groups': ['原创'], 'items': []}
+                return reply({'ok': True, 'data': data})
+
+            cap = CHAR_IMG_MAX * 4 // 3 + 1024 if image else 4 * 1024 * 1024
+            if (self.headers.get_content_type() != 'application/json' or self.headers.get('Transfer-Encoding')
+                    or not 0 < int(self.headers.get('Content-Length', 0)) <= cap):
+                raise ValueError('invalid request body')
+            obj = self._json_body()
+            if not image:
+                return reply(_char_save(obj))
+            if (not isinstance(obj, dict) or not isinstance(obj.get('id'), str)
+                    or not CHAR_ID.fullmatch(obj['id'])
+                    or not all(isinstance(obj.get(k, ''), str) for k in ('dataUrl', 'viewUrl', 'savedPath', 'comfyBase'))):
+                raise ValueError('invalid character image')
+            data, ext = _char_thumbnail(self._char_image_source(obj))
+            filename = obj['id'] + ext
+            with _char_lock:
+                os.makedirs(_char_path('imgs'), exist_ok=True)
+                _char_write(_char_path('imgs', filename), data)
+            return reply({'ok': True, 'img': filename + '?t=' + str(time.time_ns() // 1000000)})
+        except FileNotFoundError:
+            return reply({'ok': False}, 404)
+        except (ValueError, TypeError, OSError, RecursionError, OverflowError) as e:
+            self.close_connection = True
+            return reply({'ok': False, 'error': str(e)}, 400)
 
     def _save_images(self):
         j = self._json_body()
@@ -959,13 +1169,18 @@ class H(http.server.BaseHTTPRequestHandler):
             self._reply({'ok': False, 'error': '%s: %s' % (type(e).__name__, e)}, 200)
 
     def do_GET(self):
+        route = self.path.partition('?')[0]
+        if route in ('/__wb_chars', '/__wb_char_img'):
+            return self._char_request(route == '/__wb_char_img')
         if self.path.startswith(PREFIX + '/ws?') and self.headers.get('Upgrade', '').lower() == 'websocket':
             return self._comfy_ws()
         if self.path.startswith(agent_api.PREFIX):
             return agent_api.handle(self)
         if self.path == '/__wb_ping':
+            local = os.name == 'nt' and UP == LOCAL_COMFY
             self._reply({'wb': 1, 'up': UP, 'comfy_r': 1,
-                         'comfy_start': os.name == 'nt' and UP == LOCAL_COMFY and os.path.isfile(COMFY_LAUNCHER)})
+                         'comfy_start': local and os.path.isfile(COMFY_LAUNCHER),
+                         'comfy_clean_start': local and os.path.isfile(COMFY_CLEAN_LAUNCHER)})
             return
         if self.path.startswith('/__wb_ckptinfo'):
             self._ckptinfo()
@@ -1021,6 +1236,8 @@ class H(http.server.BaseHTTPRequestHandler):
             return reply(503, [])
 
     def do_POST(self):
+        if self.path in ('/__wb_chars', '/__wb_char_img'):
+            return self._char_request(self.path == '/__wb_char_img')
         if self.path == '/__wb_prompt_counts':
             return self._prompt_counts()
         if self.path in ('/__wb_codex/models', '/__wb_codex/chat'):
@@ -1030,15 +1247,16 @@ class H(http.server.BaseHTTPRequestHandler):
         if self.path == '/__wb_comfy_start':
             port = self.server.server_address[1]
             host = self.headers.get('Host', '').lower()
+            action = self.headers.get('X-WB-Action')
             if (host not in ('127.0.0.1:%d' % port, 'localhost:%d' % port)
                     or self.headers.get('Origin') != 'http://' + host
-                    or self.headers.get('X-WB-Action') != 'start-local-comfy'
+                    or action not in ('start-local-comfy', 'start-local-comfy-clean')
                     or self.headers.get('Transfer-Encoding')
                     or self.headers.get('Content-Length', '0') != '0'):
                 self.close_connection = True
                 self._reply({'error': '仅支持本机工作台发起启动请求'}, 403)
                 return
-            self._reply(*_start_local_comfy())
+            self._reply(*_start_local_comfy(clean=action == 'start-local-comfy-clean'))
             return
         if self.path == '/__wb_save':
             self._save_images()

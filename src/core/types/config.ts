@@ -155,6 +155,9 @@ type Slg = 0 | 0.5 | 1 | (Extensible & { layer: number; start: number; end: numb
 export interface SecondPass extends ModelSelection, Sampling {
   enabled: boolean
   saveFirst: boolean
+  clipType?: string
+  clip?: string
+  vae?: string
   otherFirst?: ModelSelection & Sampling
   seed: number | ''
   denoise: number
@@ -175,7 +178,6 @@ export interface WorkflowConfig extends ModelSelection {
   loras: Lora[]
   arch: '' | 'mossSft' | 'workflowReplay'
   accel: boolean
-  krea2?: boolean
   directSlg?: Slg
   pass2?: SecondPass
 }

@@ -1,9 +1,8 @@
 import { useSyncExternalStore } from 'react'
 import {
-  BookOpen, ChevronDown, FileText, Images, ScanSearch, Layers, LayoutTemplate,
-  Library, Moon, PanelsTopLeft, Settings, Shield, SlidersHorizontal, Sun, UserRound, X,
+  ChevronDown, FileText, Images, ScanSearch, Layers,
+  Moon, PanelsTopLeft, Settings, Shield, SlidersHorizontal, Sun, UserRound, X,
 } from 'lucide-react'
-import { readGlobals } from '@/adapters/catalogs/readGlobals'
 import type { Snapshot, View } from '@/compat/topbar'
 import { Button } from '@/components/ui/Button'
 import {
@@ -11,11 +10,6 @@ import {
 } from '@/components/ui/DropdownMenu'
 import { cn } from '@/lib/cn'
 
-const materials = [
-  ['lib', '词库', BookOpen, 'tabLibN'],
-  ['tpl', '模板', LayoutTemplate, 'tabTplN'],
-  ['char', '角色', UserRound, 'tabCharN'],
-] as const
 const settings = [
   ['ctx', '上下文配置', Layers],
   ['set', 'AI 与设置', Settings],
@@ -23,7 +17,8 @@ const settings = [
 ] as const
 
 function ComfyCluster({ state }: { state: Readonly<Snapshot> }) {
-  const { comfyStatus, comfyPopOpen, comfyStarting } = state
+  const { comfyStatus, comfyPopOpen, comfyStarting, comfyStartAvailable, comfyCleanStartAvailable } = state
+  const canStart = comfyStatus !== 'ok' && (comfyStartAvailable || comfyCleanStartAvailable)
   return (
     <div className="wrap-comfy">
       <Button variant="ghost" id="comfyStatus" aria-expanded={comfyPopOpen} aria-controls="comfyPop"
@@ -31,9 +26,22 @@ function ComfyCluster({ state }: { state: Readonly<Snapshot> }) {
         <span className={cn('dot', comfyStatus !== 'idle' && comfyStatus)} />
         <span aria-live="polite">{state.comfyText}</span>
       </Button>
-      <Button variant="soft" size="sm" id="btnStartComfy" aria-label="启动 ComfyUI"
-        hidden={!state.comfyStartAvailable || comfyStatus === 'ok'} disabled={!!comfyStarting}
-        onClick={() => window.onStartComfyClick()}>{comfyStarting || '启动'}</Button>
+      <DropdownMenu>
+        <DropdownMenuTrigger asChild>
+          <Button variant="soft" size="sm" id="btnStartComfy" aria-label="启动 ComfyUI"
+            hidden={!canStart} disabled={!!comfyStarting}>
+            {comfyStarting || '启动'}<ChevronDown className="wb-chevron" />
+          </Button>
+        </DropdownMenuTrigger>
+        {canStart && <DropdownMenuContent align="end">
+          {comfyCleanStartAvailable && <DropdownMenuItem onSelect={() => window.onStartComfyClick('clean')}>
+            纯净启动
+          </DropdownMenuItem>}
+          {comfyStartAvailable && <DropdownMenuItem onSelect={() => window.onStartComfyClick('memory')}>
+            省内存启动
+          </DropdownMenuItem>}
+        </DropdownMenuContent>}
+      </DropdownMenu>
       <div id="comfyPop" className={cn('comfy-pop', comfyPopOpen && 'on')} hidden={!comfyPopOpen}
         role="region" aria-label="ComfyUI 连接" onClick={event => {
           const action = (event.target as Element).closest<HTMLElement>('[data-act]')?.dataset.act
@@ -63,13 +71,7 @@ export function Topbar() {
 
 function ConnectedTopbar({ subscribe, getSnapshot }: NonNullable<Window['__WB_TOPBAR_SYNC__']>) {
   const state = useSyncExternalStore(subscribe, getSnapshot)
-  const { mainView, activeDrawer, logCount, theme } = state
-  const { tags, templates, characters } = readGlobals()
-  // Both the compressed catalog and the older object array remain supported.
-  const counts = {
-    lib: tags.length, tpl: templates.length,
-    char: characters ? ('c' in characters ? characters.c.length : characters.length) : 0,
-  }
+  const { mainView, activeDrawer, logCount, charCount, theme } = state
   const open = (view: View) => window.openDrawerByView(view)
   const on = (view: View) => activeDrawer === view
   const ThemeIcon = theme === 'dark' ? Sun : Moon
@@ -80,7 +82,7 @@ function ConnectedTopbar({ subscribe, getSnapshot }: NonNullable<Window['__WB_TO
         <div className="brand">
           <span className="logo" aria-hidden="true" />
           <div><b>绘图工作台</b>
-            <small id="libStat">{counts.lib} 标签 · {counts.tpl} 模板 · {counts.char} 角色</small>
+            <small id="libStat">{charCount} / 100 角色</small>
           </div>
         </div>
         <nav className="wb-workspaces" aria-label="工作区">
@@ -96,21 +98,9 @@ function ConnectedTopbar({ subscribe, getSnapshot }: NonNullable<Window['__WB_TO
         <Button variant="ghost" data-view="rev" aria-expanded={on('rev')} onClick={() => open('rev')}>
           <ScanSearch />图片反推
         </Button>
-        <DropdownMenu>
-          <DropdownMenuTrigger asChild>
-            <Button variant="ghost" data-active={materials.some(([view]) => on(view))}>
-              <Library />素材库<ChevronDown className="wb-chevron" />
-            </Button>
-          </DropdownMenuTrigger>
-          <DropdownMenuContent align="center">
-            {materials.map(([view, label, Icon, id]) => (
-              <DropdownMenuItem key={view} data-view={view} data-active={on(view)} onSelect={() => open(view)}
-                trailing={<span id={id}>{counts[view]}</span>}>
-                <Icon />{label}
-              </DropdownMenuItem>
-            ))}
-          </DropdownMenuContent>
-        </DropdownMenu>
+        <Button variant="ghost" data-view="char" aria-expanded={on('char')} onClick={() => open('char')}>
+          <UserRound />角色库
+        </Button>
         <Button variant="soft" data-view="cfx" aria-expanded={on('cfx')} onClick={() => open('cfx')}>
           <SlidersHorizontal />生图配置
         </Button>

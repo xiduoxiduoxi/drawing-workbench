@@ -151,7 +151,7 @@ function aiThinkPayload() {
 /* Gemini 3 起改用 thinkingLevel；2.5 及更早用 thinkingBudget */
 function thinkGeminiLevel(lv) { return lv === 'off' ? 'minimal' : lv; }
 function thinkIsGemini3(model) {
-  return /gemini-(?:[3-9]|\d{2})/i.test(String(model || aiCfg().model || ''));
+  return /gemini-(?:[3-9]|\d{2}|helium\b)/i.test(String(model || aiCfg().model || ''));
 }
 /* 人类可读的「这次要发什么」，日志 / 预览共用（被模型拒过时为空＝真的没发） */
 function thinkParamText() { return thinkParamTextFor(aiThinkPayload()); }
@@ -246,6 +246,8 @@ function genesisThinkTier(model) {
   return '';
 }
 function applyGenesisThinkGemini(body, model) {
+  // Helium 支持 minimal，发送 thinkingBudget 会报 400。
+  if (/gemini-helium\b/i.test(model)) return applyThinkGemini(body, model, 'off');
   const tier = genesisThinkTier(model);
   if (tier === 'none') return;
   if (tier === 'low') { applyThinkGemini(body, model, 'low'); return; }
@@ -536,14 +538,35 @@ function jsonClose(head) {
   if (inStr) out += '"';
   return out + stack.reverse().join('');
 }
-/* 修复被 max_tokens 掐断的 JSON：
-   先原样试 → 从最后一个逗号往回剪，每次补闭合再试（最多 40 个候选）→ 都不行才认输。
-   返回 { ok, value, text, fixed }：fixed＝true 说明确实少了尾巴，交稿内容不全 */
+/* 仅修复字符串外的结构标点。原样解析优先，完整值只缺闭合符时先补齐，最后才回剪。 */
+function jsonPunctuation(raw) {
+  let out = '', quote = '';
+  for (let i = 0; i < raw.length; i++) {
+    const c = raw[i];
+    if (quote) {
+      if (c === '\\' && i + 1 < raw.length) { out += c + raw[++i]; continue; }
+      if (c === quote && (quote === '"' || /^\s*(?:[:,}\]]|$)/.test(raw.slice(i + 1)))) {
+        quote = '';
+        out += '"';
+      } else out += c;
+    } else if (c === '"' || c === '“') {
+      quote = c === '"' ? '"' : '”';
+      out += '"';
+    } else if (c !== ',' || !/^\s*[}\]]/.test(raw.slice(i + 1))) out += c;
+  }
+  return out;
+}
 function jsonRepair(raw) {
-  const src = String(raw || '');
+  let src = String(raw || '');
   const parse = t => { try { return JSON.parse(t); } catch (e) { return undefined; } };
-  let v = parse(src);
+  const v = parse(src);
   if (v !== undefined) return { ok: true, value: v, text: src, fixed: false };
+  const clean = jsonPunctuation(src);
+  if (clean !== src) {
+    src = clean;
+    const repaired = parse(src);
+    if (repaired !== undefined) return { ok: true, value: repaired, text: src, fixed: true };
+  }
   const cuts = [];
   {
     let inStr = false, esc = false, depth = 0;
@@ -559,6 +582,11 @@ function jsonRepair(raw) {
       if (ch === '{' || ch === '[') depth++;
       else if (ch === '}' || ch === ']') depth--;
       else if (ch === ',' && depth > 0) cuts.push(i);
+    }
+    if (!inStr && depth > 0) {
+      const closed = jsonClose(src);
+      const complete = parse(closed);
+      if (complete !== undefined) return { ok: true, value: complete, text: closed, fixed: true };
     }
   }
   for (const cut of cuts.slice(-40).reverse()) {
@@ -679,14 +707,17 @@ async function antiParseArgs(rawArgs) {
   const A = aiCfg();
   const partialOn = (engMeowOn() && meowNorm(A.meow).partial)
     || (typeof engGenesisOn === 'function' && engGenesisOn() && genesisNorm(A.genesis).partial);
+  if (rawArgs && typeof rawArgs === 'object') return { args: rawArgs, cut: false, note: '' };
   const text = String(rawArgs || '{}');
   /* 始终先尝试合法解析与截断补闭合（合法 JSON 零开销，断尾自动救回） */
   const r = jsonRepair(text);
-  if (r.ok) return { args: r.value, cut: !!r.fixed, note: r.fixed ? '尾部被截断，已补成完整 JSON' : '' };
-  if (partialOn) {
-    const pv = parsePartialArgs(text);
-    if (Object.keys(pv).length) return { args: pv, cut: true, note: '半截 JSON 里抢救出 ' + Object.keys(pv).join(' / ') };
+  // 回剪可能只剩 analysis，原始参数中仍有可用的半截 caption。
+  const lostCaption = r.fixed && !r.value?.caption && !r.value?.summary && /"caption"\s*:/.test(text);
+  if (lostCaption || (!r.ok && (partialOn || mossJsonReverse() || /"caption"\s*:/.test(text)))) {
+    const pv = parsePartialArgs(jsonPunctuation(text));
+    if (Object.keys(pv).length) return { args: { ...pv, ...r.value }, cut: true, note: '半截 JSON 里抢救出 ' + Object.keys(pv).join(' / ') };
   }
+  if (r.ok) return { args: r.value, cut: !!r.fixed, note: r.fixed ? '已修复 JSON 结构' : '' };
   return { args: {}, cut: true, note: '工具参数不是合法 JSON' };
 }
 
@@ -706,11 +737,12 @@ function ctxVars() {
   const reqEl = $('#req'), foEl = $('#follow'), d = new Date();
   const p2 = n => String(n).padStart(2, '0');
   const reverse = mossJsonReverse();
+  const detached = aiJob?.detachedFollow;
   return {
-    req: reverse ? (aiJob?.revRequest || '') : ((reqEl && reqEl.value) || '').trim(),
-    follow: reverse ? '' : ((foEl && foEl.value) || '').trim(),
-    style: reverse ? '' : String(cfg.style || ''),
-    lock: reverse ? '' : uniqJoin(aiCharLockList()).join(', '),
+    req: reverse ? (aiJob?.revRequest || '') : detached ? '' : ((reqEl && reqEl.value) || '').trim(),
+    follow: reverse ? '' : aiJob?.swapFollow || ((foEl && foEl.value) || '').trim(),
+    style: reverse || detached ? '' : String(cfg.style || ''),
+    lock: reverse || detached ? '' : mossCardAnchors() || uniqJoin(aiCharLockList()).join(', '),
     date: `${d.getFullYear()}-${p2(d.getMonth() + 1)}-${p2(d.getDate())}`,
     nsfw: cfg.nsfw ? '允许' : '禁止'
   };
@@ -740,11 +772,11 @@ function ctxHitWords(words, text) {
 function ctxResolve(extra) {
   if (!cfg.ctx.on) return [];
   const v = ctxVars();
-  const triggerText = mossJsonReverse() ? v.req
+  const triggerText = mossJsonReverse() ? v.req : aiJob?.detachedFollow ? v.follow
     : [v.req, v.follow, v.lock, extra || '', ST.pos.join(' ')].filter(Boolean).join('\n');
   const out = [];
   ctxEntries().forEach(e => {
-    if (!e || e.enabled === false) return;
+    if (!e || e.enabled === false || (mossJsonReverse() && e.triggerMode !== 'trigger')) return;
     const c = ctxFillVars(ctxStripComments(e.content)).trim();
     if (!c) return;
     if (e.triggerMode === 'trigger') {
@@ -831,11 +863,15 @@ function buildSystem(opt) {
   const parts = [];
   /* 破甲词固定压在最前，连「用户上下文」的声明头都排在它后面 */
   if (ctxJailOn()) parts.push(ctxJailText());
-  if (on && g.sys && cfg.ctx.head) parts.push((layout ? 'User context takes precedence over the following defaults.' : CTX_HEAD_DECL) + '\n' + g.sys);
-  if (!on || ctxDefOn()) parts.push(ctxDefText());
-  if (on && g.sys && cfg.ctx.tail) parts.push((layout ? 'User context takes precedence over the preceding defaults.' : CTX_TAIL_DECL) + '\n' + g.sys);
-  /* 默认提示词关掉后注入位置就没有参照物了：没勾位置的 system 条目也别静默丢掉 */
-  if (on && !ctxDefOn() && g.sys && !cfg.ctx.head && !cfg.ctx.tail) parts.push(g.sys);
+  if (mossJsonReverse()) {
+    if (g.sys) parts.push('Reference notes for this Request, subject to the evidence and style rules below.\n' + g.sys);
+    parts.push(rulesMossJsonRev());
+  } else {
+    if (on && g.sys && cfg.ctx.head) parts.push((layout ? 'User context takes precedence over the following defaults.' : CTX_HEAD_DECL) + '\n' + g.sys);
+    if (!on || ctxDefOn()) parts.push(ctxDefText());
+    if (on && g.sys && cfg.ctx.tail) parts.push((layout ? 'User context takes precedence over the preceding defaults.' : CTX_TAIL_DECL) + '\n' + g.sys);
+    if (on && !ctxDefOn() && g.sys && !cfg.ctx.head && !cfg.ctx.tail) parts.push(g.sys);
+  }
   const body = parts.filter(Boolean).join('\n\n');
   const tailParts = [];
   tailParts.push(o.finishBlock || finishBlock());
@@ -852,18 +888,21 @@ function buildUserText(req, follow, isFollow) {
   const layout = pdMoss() && mossJson();
   const pre = cfg.ctx.on && cfg.ctx.user && g.usr
     ? (layout ? 'Reference context:\n' : '【参考上下文】\n') + g.usr + '\n\n' : '';
-  const lock = uniqJoin(aiCharLockList());
+  const lock = aiJob?.detachedFollow ? [] : uniqJoin(aiCharLockList());
   if (pdMoss()) {
     const curCap = String(ST.override || ST.caption || '').trim();
     if (layout) {
-      const draft = isFollow ? '' : mossDraft('en');
+      const cards = aiJob?.detachedFollow ? '' : mossCardAnchors();
+      // 新稿已经逐人列出卡片，追问没有底稿时才单独附上。
+      const anchors = cards ? (isFollow ? '\n' + cards : '') : lock.join(', ');
+      const draft = isFollow ? '' : mossDraft('en', cards);
       return ctxFillMarkers(pre + [
         isFollow ? 'Local edit. Use the current caption as the baseline. Change only the requested details and dependent fields. Keep all other wording verbatim.\nEdit request: ' + follow
           : 'Request: ' + (req || 'Build a complete frame from the locked elements.'),
-        lock.length ? 'Character anchors (subject to explicit edits): ' + lock.join(', ') : '',
+        anchors && 'Character anchors (subject to explicit edits): ' + anchors,
         draft && 'Locked elements (visible features only):\n' + draft,
         'Target canvas: ' + size.w + 'x' + size.h + '. Omit bbox for ordinary single subjects. Keep width and height outside caption.',
-        cfg.style && 'Style preference: ' + cfg.style,
+        !aiJob?.detachedFollow && cfg.style && 'Style preference: ' + cfg.style,
         isFollow && curCap && 'Current caption:\n' + curCap
       ].filter(Boolean).join('\n'));
     }
@@ -873,7 +912,7 @@ function buildUserText(req, follow, isFollow) {
         '【追问改稿】请以「当前正文」为唯一基准，严格按下面的修改要求做局部修改；未提及的设定、人物、场景与画风全部原样保留，不要回退旧设定或另起炉灶。若修改涉及景别、姿态、朝向、服装、外貌、人物或光影，须同步更新 summary / shot / items（含 bbox）中所有关联字段，确保无前后冲突。',
         '修改要求：' + follow,
         lock.length ? '角色锚点（与修改要求冲突时以修改要求为准）：' + lock.join(', ') : '',
-        cfg.style ? '风格倾向：' + cfg.style : '',
+        cfg.style && !aiJob?.detachedFollow ? '风格倾向：' + cfg.style : '',
         '当前正文：\n' + curCap
       ].filter(Boolean).join('\n'));
     }

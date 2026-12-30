@@ -4,7 +4,7 @@ import { bootPage, disposePage, page } from '../legacyPage'
 
 afterAll(disposePage)
 
-it('boots the classic page and React entry without writes and keeps all Phase 4 controls on their original paths', async () => {
+it('boots the classic page and React entry with only the initial character seed and keeps all Phase 4 controls on their original paths', async () => {
   const storage = page.localStorage
   expect(storage.length).toBe(0)
   const writes = vi.spyOn(page.Storage.prototype, 'setItem')
@@ -24,9 +24,10 @@ it('boots the classic page and React entry without writes and keeps all Phase 4 
   vi.stubGlobal('window', page)
   await act(async () => { await import('@/main') })
   flush()
-  expect(writes).not.toHaveBeenCalled()
+  expect(writes.mock.calls.map(([key]) => key)).toEqual(['wb_local_chars'])
+  writes.mockClear()
   expect(storage.getItem('wb_layout_ui')).toBeNull()
-  expect(storage.length).toBe(0)
+  expect(Object.keys(storage)).toEqual(['wb_local_chars'])
   for (const [id, label, previous, next] of [
     ['mainSplit', '调整左栏宽度', '.col.left', '.col.mid'],
     ['outputSplit', '调整历史与参数占比', '#histBox', '.col.right'],
@@ -54,7 +55,8 @@ it('boots the classic page and React entry without writes and keeps all Phase 4 
   expect(preset).toBeTruthy()
   expect(prompt).toBeTruthy()
 
-  el('follow').focus()
+  fireEvent.click(document.querySelector('[data-request="follow"]')!)
+  expect(document.activeElement).toBe(el('follow'))
   const follow = vi.spyOn(el('btnFollowBoth'), 'click').mockImplementation(() => {})
   const legacy = vi.fn()
   el('follow').addEventListener('keydown', legacy)
@@ -85,7 +87,7 @@ it('boots the classic page and React entry without writes and keeps all Phase 4 
   expect(writes).not.toHaveBeenCalled()
   expect(removes).not.toHaveBeenCalled()
   expect(clears).not.toHaveBeenCalled()
-  expect(storage.length).toBe(0)
+  expect(Object.keys(storage)).toEqual(['wb_local_chars'])
 
   el('mainSplit').focus()
   key('b', true)

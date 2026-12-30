@@ -57,6 +57,18 @@
 #cfxPresetQuick { min-width: 0; height: 30px; padding: 3px 8px; font-size: 13px; }
 #btnOpenCfxQuick { display: grid; place-items: center; width: 30px; height: 30px; padding: 0; }
 
+#stageBox .shot-job .btn, #btnAbortAll { flex: none; min-height: 28px; }
+#stageBox #imgs .shot-job { cursor: default; }
+#stageBox .shot-job .btn:focus-visible, #btnAbortAll:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+@container output (width < 620px) {
+  #stageBox .stage-bar { gap: 6px; padding: 8px; }
+  #stageBox .stage-bar:has(#btnAbortAll:not([hidden])) .progress { flex: 1 1 45px; }
+  #stageBox .stage-bar .btn { padding-inline: 7px; }
+}
+
 /* The parameter grid shares its height with the preset row and the draw actions. */
 @container params (width >= 510px) and (height <= 510px) {
   #workParams {

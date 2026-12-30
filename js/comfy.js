@@ -6,7 +6,7 @@
 /* ---------------------------------------------------------------- 11. ComfyUI */
 /* ckptInfo：{模型文件名: {clip:bool, vae:bool}} —— 「这个 CKPT 里到底有没有 CLIP/VAE」的体检结果，
    只放内存（每次读模型列表重新体检），免得换了文件还留着旧结论。见下方 ckptSplit() */
-const comfy = { ok: false, models: [], clips: [], loras: [], samplers: [], scheds: [], ckptInfo: {} };
+const comfy = { ok: false, models: [], clips: [], clipTypes: [], vaes: [], loras: [], samplers: [], scheds: [], ckptInfo: {} };
 /* servedBase 只在本轮生效、不写进配置：否则用 8199 打开一次，配置里的地址会被替换成 /comfy，
    下次直接双击 index.html（file://）就变成 file:///comfy 而连不上——看起来像「设置没保存/被改坏」 */
 let servedBase = '';
@@ -84,7 +84,7 @@ async function adoptServedBase() {
     if (!j || !j.wb) return false;
     wbServerOk = true;
     wbComfyProxy = !!j.comfy_r;
-    topbarSync.update({ comfyStartAvailable: !!j.comfy_start });
+    topbarSync.update({ comfyStartAvailable: !!j.comfy_start, comfyCleanStartAvailable: !!j.comfy_clean_start });
     servedBase = location.origin + '/comfy';
     const isAuto = comfyMode() === 'local' && comfyIsLocal(cfg.comfy.localBase || cfg.comfy.base);
     if (typeof syncComfySrv === 'function') syncComfySrv();
@@ -100,13 +100,15 @@ async function comfyFetch(path, opts) {
 }
 
 /* 启动本机不改变当前生图服务或预设。 */
-async function onStartComfyClick() {
+async function onStartComfyClick(mode = 'memory') {
   const state = topbarSync.getSnapshot();
-  if (state.comfyStarting || !state.comfyStartAvailable || state.comfyStatus === 'ok') return;
+  const clean = mode === 'clean';
+  const available = clean ? state.comfyCleanStartAvailable : state.comfyStartAvailable;
+  if (state.comfyStarting || !available || state.comfyStatus === 'ok') return;
   topbarSync.update({ comfyStarting: '启动中…' });
   try {
     const r = await fetch('/__wb_comfy_start', {
-      method: 'POST', headers: { 'X-WB-Action': 'start-local-comfy' },
+      method: 'POST', headers: { 'X-WB-Action': clean ? 'start-local-comfy-clean' : 'start-local-comfy' },
       signal: AbortSignal.timeout(100000)
     });
     const result = await r.json();
@@ -133,7 +135,7 @@ async function onStartComfyClick() {
 }
 
 $('#btnFreeVram').addEventListener('click', async e => {
-  if (!comfyUrl()) { openCfx(); $('#setComfyBase').focus(); return; }
+  if (!comfyUrl()) { openCfx('service'); $('#setComfyBase').focus(); return; }
   const btn = e.currentTarget;
   const label = btn.textContent;
   btn.disabled = true;
@@ -177,28 +179,30 @@ async function comfyFetchTracked(path, opts) {
     if (genCtl === ctl) genCtl = null;
   }
 }
-let lastIntr = { t: 0, pid: null };   /* 去重：abortGen 和 catch 往往在同一瞬间各喊一次 */
-async function comfyInterrupt(pid) {
+let lastIntr = {};
+async function comfyInterrupt(pid, base = comfyUrl()) {
   const now = Date.now();
   const key = pid || null;
-  if (key === lastIntr.pid && now - lastIntr.t < 1500) return;   /* 同一个任务 1.5s 内只打一次 */
-  lastIntr = { t: now, pid: key };
   const token = genToken;
+  if (token === lastIntr.token && key === lastIntr.pid && now - lastIntr.t < 1500) return;
+  lastIntr = { t: now, pid: key, token };
   const post = async (path, body) => {
     try {
-      await comfyFetch(path, body === undefined
-        ? { method: 'POST' }
-        : { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }, 6000);
+      await fetch(base + path, {
+        method: 'POST', signal: AbortSignal.timeout(6000),
+        ...(body === undefined ? {} : { headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
+      });
     } catch (e) { }
   };
   await post('/interrupt', pid ? { prompt_id: pid } : undefined);  /* 只打断我们这一个；老版本 ComfyUI 不认 prompt_id 会退化成全局中断 */
   if (pid) await post('/queue', { delete: [pid] });                /* 还在排队的话，删掉它 */
   /* 刚提交、ComfyUI 还没开始执行时 /interrupt 抓不到（ComfyUI 自己就是这么设计的），
      1 秒后再补一枪。期间用户要是又点了出图（genToken 变了）就放过。 */
-  await sleep(900);
-  if (genToken !== token) return;
-  await post('/interrupt', pid ? { prompt_id: pid } : undefined);
-  if (pid) await post('/queue', { delete: [pid] });
+  setTimeout(async () => {
+    if (genToken !== token) return;
+    await post('/interrupt', pid ? { prompt_id: pid } : undefined);
+    if (pid) await post('/queue', { delete: [pid] });
+  }, 900);
 }
 function setComfyStatus(text, kind) {
   topbarSync.update({ comfyStatus: kind || 'idle', comfyText: text });
@@ -303,7 +307,7 @@ async function onComfyAction(act) {
   if (act === 'meta') { closeComfyPop(); const ok = await loadComfyMeta(); toast(ok ? '已读取模型列表' : '读取失败，看「ComfyUI 生图配置」里的提示'); return; }
   if (act === 'set') {
     closeComfyPop();
-    if (typeof openCfx === 'function') openCfx();
+    if (typeof openCfx === 'function') openCfx('service');
     else showDrawer('#drawerCfx');
     const row = $('#setComfyBase');
     if (row) setTimeout(() => row.scrollIntoView({ block: 'center' }), 60);
@@ -329,15 +333,16 @@ document.addEventListener('click', e => {
   if (comfyPopOpen() && !e.target.closest?.('#comfyStatus, #comfyPop')) closeComfyPop();
 });
 
-async function objectInfo(node) {
-  const r = await comfyFetch('/object_info/' + node, {}, 25000);
-  if (!r.ok) throw new Error(node + ' HTTP ' + r.status);
+async function objectInfo(node, server) {
+  const r = await fetch((server?.base ?? comfyUrl()) + '/object_info/' + node, { signal: server?.signal });
+  if (!r.ok) throw new Error((await r.text?.()) || 'HTTP ' + r.status);
   const d = await r.json();
   return d[node] || null;
 }
 function familyOf(name) {
   const n = String(name || '').toLowerCase();
   if (n.includes('moss_image')) return 'moss';
+  if (/krea[_. -]?2/.test(n)) return 'krea2';
   if (n.indexOf('anima') >= 0) return 'anima';
   if (n.indexOf('qwen') >= 0) return 'qwen';
   if (n.indexOf('pony') >= 0) return 'pony';
@@ -345,13 +350,15 @@ function familyOf(name) {
   if (n.indexOf('sdxl') >= 0) return 'sdxl';
   return 'generic';
 }
-function pickForFamily(list, family, kind) {
+function pickForFamily(list, family, kind, matchOnly = false) {
   let best = '', bestScore = -1e9;
   (list || []).forEach(name => {
     const n = String(name).toLowerCase();
     let sc = 0;
     if (family === 'moss') {
       if (kind === 'clip' ? n.includes('qwen3.5_9b') : n.includes('flux2-vae')) sc += 8;
+    } else if (family === 'krea2') {
+      if (kind === 'clip' ? normName(n).includes('qwen3vl4b') : normName(n).includes('qwenimagevae')) sc += 8;
     } else if (family === 'anima') {
       if (kind === 'clip') {
         if (n.indexOf('qwen_3') >= 0 || n.indexOf('06b') >= 0) sc += 8;
@@ -373,6 +380,7 @@ function pickForFamily(list, family, kind) {
         if (n.indexOf('qwen_image_vae') >= 0) sc += 1;
       }
     }
+    if (matchOnly && sc <= 0) return;
     sc -= n.length * 0.01;
     if (sc > bestScore) { bestScore = sc; best = name; }
   });
@@ -423,22 +431,20 @@ function usageText(m) {
     : `CKPT：${m.name}（自带 CLIP/VAE）`;
 }
 /* 选定底模后把 CLIP/VAE 定下来：空的或不在服务端清单里就按模型家族挑一个 */
-async function resolveClipVae(name) {
-  const [c, v] = await Promise.all([objectInfo('CLIPLoader'), objectInfo('VAELoader')]);
-  const clips = ((((c || {}).input || {}).required || {}).clip_name || [])[0] || [];
-  const vaes = ((((v || {}).input || {}).required || {}).vae_name || [])[0] || [];
-  const types = ((((c || {}).input || {}).required || {}).type || [])[0] || [];
-  if (clips.length) comfy.clips = clips;
+async function resolveClipVae(name, target = cfg.comfy, server) {
+  const [c, v] = await Promise.all([enumSpecOf('CLIPLoader', server), enumSpecOf('VAELoader', server)]);
+  if (!c || !v) return false;
+  const clips = c.clip_name || [], vaes = v.vae_name || [], types = c.type || [];
   const fam = familyOf(name);
-  if (cfg.comfy.clip && clips.length && clips.indexOf(cfg.comfy.clip) < 0) {
-    const wantSlash = String(cfg.comfy.clip).replace(/\\/g, '/');
+  if (target.clip && clips.length && clips.indexOf(target.clip) < 0) {
+    const wantSlash = String(target.clip).replace(/\\/g, '/');
     const hit = clips.find(x => String(x).replace(/\\/g, '/') === wantSlash);
-    if (hit) cfg.comfy.clip = hit;
+    if (hit) target.clip = hit;
   }
-  if (!cfg.comfy.clip || clips.indexOf(cfg.comfy.clip) < 0) cfg.comfy.clip = pickForFamily(clips, fam, 'clip') || clips[0] || '';
-  if (!cfg.comfy.vae || vaes.indexOf(cfg.comfy.vae) < 0) cfg.comfy.vae = pickForFamily(vaes, fam, 'vae') || vaes[0] || '';
-  cfg.comfy.clipType = (types.indexOf(cfg.comfy.clipType) >= 0) ? cfg.comfy.clipType : (types[0] || 'qwen_image');
-  renderClipSelects();
+  if (!target.clip || clips.indexOf(target.clip) < 0) target.clip = pickForFamily(clips, fam, 'clip') || clips[0] || '';
+  if (!target.vae || vaes.indexOf(target.vae) < 0) target.vae = pickForFamily(vaes, fam, 'vae') || vaes[0] || '';
+  target.clipType = (types.indexOf(target.clipType) >= 0) ? target.clipType : (types[0] || 'qwen_image');
+  if (!server) renderClipSelects();
   return true;
 }
 /* 只换了底模下拉时走这条：体检 + 定 CLIP/VAE + 刷新那行现况，不整份重读模型列表 */
@@ -537,6 +543,12 @@ function renderClipSelects() {
     if (picked) el.value = picked;
   });
 }
+function preferredModel(opts, arch) {
+  return (arch === 'mossSft' && opts.find(o => /^unet:.*moss_image_sft/i.test(o.value)))
+    || opts.find(o => /^unet:/.test(o.value) && /aesthetic/i.test(o.value) && /anima/i.test(o.value))
+    || opts.find(o => /^unet:.*anima/i.test(o.value))
+    || opts.find(o => /^unet:/.test(o.value)) || opts[0];
+}
 async function loadComfyMeta() {
   const ping = await comfyPing(true);
   if (!ping) return false;
@@ -545,10 +557,11 @@ async function loadComfyMeta() {
     const opts = [];   // {value, label}
     // 并行拉取底模 / CKPT / CLIP / 采样器 / LoRA（云端隧道下减少串行往返耗时）
     const safeInfo = node => objectInfo(node).catch(() => null);
-    const [u, ck, cl, ks, lo] = await Promise.all([
+    const [u, ck, cl, va, ks, lo] = await Promise.all([
       safeInfo('UNETLoader'),
       safeInfo('CheckpointLoaderSimple'),
-      safeInfo('CLIPLoader'),
+      enumSpecOf('CLIPLoader'),
+      enumSpecOf('VAELoader'),
       safeInfo('KSampler'),
       safeInfo('LoraLoader')
     ]);
@@ -558,7 +571,9 @@ async function loadComfyMeta() {
     ckpts.forEach(n => opts.push({ value: 'ckpt:' + n, label: 'CKPT · ' + n }));
     if (!opts.length) throw new Error('没有任何模型');
     comfy.models = opts;
-    comfy.clips = ((((cl || {}).input || {}).required || {}).clip_name || [])[0] || [];
+    comfy.clips = cl?.clip_name || [];
+    comfy.clipTypes = cl?.type || [];
+    comfy.vaes = va?.vae_name || [];
 
     /* CKPT 里常混着「只有权重」的文件（本机 Anima 那批就是），先体检一遍。
        结果只记内存：换了文件重读一次就自动更新，不会留旧结论。远端云端没有本地文件，跳过。 */
@@ -571,12 +586,7 @@ async function loadComfyMeta() {
       if (hit) cfg.comfy.sel = hit.value;
     }
     if (cfg.comfy.sel !== CFX_MOSS31_SEL && (!cfg.comfy.sel || !opts.some(o => o.value === cfg.comfy.sel))) {
-      const prefer = (cfg.comfy.arch === 'mossSft' && opts.find(o => /^unet:.*moss_image_sft/i.test(o.value)))
-        || opts.find(o => o.value.indexOf('unet:') === 0 && /aesthetic/i.test(o.value) && /anima/i.test(o.value))
-        || opts.find(o => o.value.indexOf('unet:') === 0 && /anima/i.test(o.value))
-        || opts.find(o => o.value.indexOf('unet:') === 0)
-        || opts[0];
-      cfg.comfy.sel = prefer.value;
+      cfg.comfy.sel = preferredModel(opts, cfg.comfy.arch).value;
     }
     renderModelSelects();
 
@@ -595,7 +605,9 @@ async function loadComfyMeta() {
     if (comfy.scheds.length) cfg.comfy.scheduler = $('#setSched').value;
     // LoRA
     const lreq = ((lo || {}).input || {}).required || {};
-    comfy.loras = (lreq.lora_name && lreq.lora_name[0]) || [];
+    const spec = lreq.lora_name;
+    comfy.loras = (Array.isArray(spec?.[0]) ? spec[0] : spec?.[1]?.options) || [];
+    renderAccelLoras();
     renderLoraPicker();
     if (typeof renderCharLoraPicker === 'function') renderCharLoraPicker();
     if (typeof cmRenderCharLoraPicker === 'function') cmRenderCharLoraPicker();
@@ -630,7 +642,7 @@ function defWorkflow(pos, neg, seed, batch, opts, profile = cfg) {
     /* 纯权重的 checkpoint（没有 CLIP/VAE）必须另外挂上这两个，否则 CLIPTextEncode 拿到 None、
        VAEDecode 也没 VAE —— 也就是那句「clip input is invalid: None」。自带 CLIP/VAE 的完整
        checkpoint 走原来的路（用 4 号节点的 1/2 号输出），不多加节点。 */
-    const sp = ckptSplit(m.name);
+    const sp = profile.split || ckptSplit(m.name);
     if (sp.clip) {
       wf['11'] = { class_type: 'CLIPLoader', inputs: { clip_name: profile.comfy.clip || '', type: profile.comfy.clipType || 'qwen_image' } };
       clipRef = ['11', 0];
@@ -656,7 +668,7 @@ function defWorkflow(pos, neg, seed, batch, opts, profile = cfg) {
     const wm = (l.w != null && l.w !== '' && Number.isFinite(+l.w)) ? +l.w : 1;
     const wc = (l.c === 0 || (l.c != null && l.c !== '' && Number.isFinite(+l.c))) ? +l.c : wm;
     wf[id] = { class_type: 'LoraLoader', inputs: {
-      lora_name: l.name, strength_model: wm,
+      lora_name: accelPath(l.name), strength_model: wm,
       strength_clip: wc,
       model: modelRef, clip: clipRef } };
     modelRef = [id, 0]; clipRef = [id, 1];
@@ -733,13 +745,23 @@ function findTextNode(wf, linkId, depth) {
   }
   return null;
 }
-/* 内置图写入自定义框后，保留独立的 K2 模型、采样参数与负向置零。 */
-function cfxHasK2Stage(wf) {
-  return wf.k2_sample?.class_type === 'KSamplerAdvanced' && wf.k2_clip?.inputs?.type === 'krea2';
-}
 function cfxHasPass2(wf) {
   return wf?.p2_sample?.class_type === 'KSampler' && wf.p2_encode?.class_type === 'VAEEncode'
     && wf.p2_scale?.class_type === 'ImageScaleBy' && wf.p2_decode?.class_type === 'VAEDecode';
+}
+/* 自定义图按连线保护独立二采：一采解码后经另一套 VAE 编码，放大可在像素域或潜空间。 */
+function cfxIndependentPass(wf, sampler) {
+  if (!/^KSampler(Advanced)?$/.test(sampler?.class_type)) return;
+  const node = link => Array.isArray(link) ? wf[link[0]] : undefined;
+  const s = sampler.inputs;
+  let enc = node(s?.latent_image);
+  if (/^LatentUpscale(By)?$/.test(enc?.class_type)) enc = node(enc.inputs?.samples);
+  if (enc?.class_type !== 'VAEEncode') return;
+  let src = node(enc.inputs?.pixels);
+  if (/^ImageScale(By)?$/.test(src?.class_type)) src = node(src.inputs?.image);
+  if (src?.class_type !== 'VAEDecode' || node(src.inputs?.vae) === node(enc.inputs?.vae)) return;
+  const model = node(s.model), clip = node(node(s.positive)?.inputs?.clip);
+  if (model?.class_type === 'UNETLoader' && clip?.class_type === 'CLIPLoader') return { model, clip };
 }
 /* 历史和 PNG 用实际提交的图还原参数，避免任务排队时切换预设串进记录。 */
 function cfxSlgFromNode(node) {
@@ -752,6 +774,10 @@ function cfxPass2Meta(wf) {
   if (!cfxHasPass2(wf)) {
     const meta = wf?.['9']?._meta?.wbDirectSlg ? { directSlg: cfxSlgFromNode(wf['5']) } : {};
     if (wf?.['1']?._meta?.wbMossDetail) meta.base = CFX_MOSS31_SEL;
+    for (const node of Object.values(wf || {})) {
+      const stage = cfxIndependentPass(wf, node);
+      if (stage?.model.inputs?.unet_name) meta.secondModel = 'unet:' + stage.model.inputs.unet_name;
+    }
     return meta;
   }
   const moss = wf['8']?.class_type === 'EmptyFlux2LatentImage';
@@ -764,39 +790,37 @@ function cfxPass2Meta(wf) {
   const base = model(wf[moss ? '1' : '4']);
   const p = {
     enabled: true, saveFirst: !!wf.p2_first, sel: model(wf.p2_model) || (flags.followModel === false ? base : ''),
+    clipType: wf.p2_clip?.inputs?.type, clip: wf.p2_clip?.inputs?.clip_name, vae: wf.p2_vae?.inputs?.vae_name,
     steps: s.steps, cfg: s.cfg, denoise: s.denoise, seed: flags.followSeed ? '' : s.seed,
     sampler: flags.followSampler ? '' : s.sampler_name, scheduler: flags.followScheduler ? '' : s.scheduler,
     method: scale.upscale_method, scale: scale.scale_by,
     firstShift: wf['2']?.inputs?.shift, firstSlg: cfxSlgFromNode(wf['5']),
-    shift: flags.followShift ? '' : (wf.p2_flow || wf['2'])?.inputs?.shift,
-    slg: flags.followSlg ? '' : cfxSlgFromNode(wf.p2_flow ? wf.p2_slg : wf['5'])
+    shift: wf.p2_clip || flags.followShift ? '' : (wf.p2_flow || wf['2'])?.inputs?.shift,
+    slg: wf.p2_clip || flags.followSlg ? '' : cfxSlgFromNode(wf.p2_flow ? wf.p2_slg : wf['5'])
   };
   return { pass2: cfxPass2Config({ pass2: p }), pass2Moss: moss,
     base, sampler: first.sampler_name, scheduler: first.scheduler };
 }
 function injectWorkflow(wf, o, profile = cfg) {
   const out = JSON.parse(JSON.stringify(wf));
-  let samplerId = null;
   Object.keys(out).forEach(id => {
     const n = out[id];
     if (!n || !/KSampler/i.test(n.class_type || '')) return;
     /* Flux2/MOSS 图里那颗 KSamplerSelect 只是「报个采样器名」的空壳，会被 /KSampler/i 误伤，
        面板参数灌进去等于白改（真正的步数/CFG 在 Flux2Scheduler / CFGGuider 上） */
     if (/KSamplerSelect/i.test(n.class_type || '')) return;
-    if (id === 'k2_sample' && cfxHasK2Stage(out)) {
-      if (o.seed != null) n.inputs.noise_seed = o.seed;
-      const pt = findTextNode(out, n.inputs.positive, 0);
+    const builtinPass = id === 'p2_sample' && cfxHasPass2(out);
+    if (builtinPass || cfxIndependentPass(out, n)) {
+      const pt = findTextNode(out, n.inputs.positive, 0), nt = findTextNode(out, n.inputs.negative, 0);
       if (pt) pt.inputs.text = o.pos;
-      return;
-    }
-    if (id === 'p2_sample' && cfxHasPass2(out)) {
+      if (nt && nt !== pt) nt.inputs.text = o.neg;
+      if (!builtinPass && o.seed != null && 'noise_seed' in n.inputs) n.inputs.noise_seed = o.seed;
       if (n._meta?.followSeed && o.seed != null) n.inputs.seed = o.seed;
       if (n._meta?.followSampler && o.sampler) n.inputs.sampler_name = o.sampler;
       if (n._meta?.followScheduler && o.scheduler) n.inputs.scheduler = o.scheduler;
       return;
     }
     if (cfxIsUpscaleSampler(out, id)) return;   /* 放大段那颗固定参数，别动 */
-    samplerId = id;
     const inp = n.inputs || {};
     if (o.seed != null && 'seed' in inp) inp.seed = o.seed;
     if ('steps' in inp) inp.steps = o.steps;
@@ -853,16 +877,24 @@ function cfxInjectFlux2(out, o) {
 function cfxSyncModelNode(out, profile = cfg) {
   const ms = selMode(profile.comfy.sel);
   if (!ms.name) return;
-  const mergedInputs = new Set();
+  const keep = new Set();
+  const builtin = cfxHasPass2(out);
+  if (builtin) {
+    keep.add(out.p2_model);
+    keep.add(out.p2_clip);
+  }
   for (const n of Object.values(out)) {
+    const stage = !builtin && cfxIndependentPass(out, n);
+    if (stage) {
+      keep.add(stage.model);
+      keep.add(stage.clip);
+    }
     if (n?.class_type !== 'ModelMergeMOSSImage' || !n._meta?.wbMossDetail) continue;
-    mergedInputs.add(n.inputs?.model1?.[0]);
-    mergedInputs.add(n.inputs?.model2?.[0]);
+    keep.add(out[n.inputs?.model1?.[0]]);
+    keep.add(out[n.inputs?.model2?.[0]]);
   }
   Object.keys(out).forEach(id => {
-    if (mergedInputs.has(id)) return;
-    if ((id === 'k2_model' || id === 'k2_clip') && cfxHasK2Stage(out)) return;
-    if (id === 'p2_model' && cfxHasPass2(out)) return;
+    if (keep.has(out[id])) return;
     const n = out[id] || {};
     const inp = n.inputs || {};
     const cls = String(n.class_type || '');
@@ -877,7 +909,7 @@ function cfxSyncModelNode(out, profile = cfg) {
 function cfxPatchCkptClipVae(out, profile = cfg) {
   const ms = selMode(profile.comfy.sel);
   if (ms.mode !== 'ckpt') return 0;
-  const sp = ckptSplit(ms.name);
+  const sp = profile.split || ckptSplit(ms.name);
   if (!sp.clip && !sp.vae) return 0;
   let id4 = null;
   Object.keys(out).forEach(id => {
@@ -933,7 +965,7 @@ function cfxInjectCharLora(out, clOverride) {
   const free = p => { let i = 0, s = p; while (used.has(s)) { i++; s = p + i; } used.add(s); return s; };
 
   const pickTargets = re => ids.filter(id => {
-    if (id === 'k2_sample' && cfxHasK2Stage(out)) return false;
+    if ((id === 'p2_sample' && out.p2_clip && cfxHasPass2(out)) || cfxIndependentPass(out, out[id])) return false;
     const nd = out[id];
     if (!nd || !nd.inputs || !Array.isArray(nd.inputs.model)) return false;
     const cls = String(nd.class_type || '');
@@ -1034,10 +1066,8 @@ function cfxInjectCharLora(out, clOverride) {
 function parseCustomWorkflow(text = cfg.comfy.workflow) {
   const s = (text || '').trim();
   if (!s) return null;
-  try {
-    const j = JSON.parse(s);
-    return (j && j.prompt) ? j.prompt : j;
-  } catch (e) { throw new Error('自定义工作流不是合法 JSON'); }
+  const j = JSON.parse(s);
+  return (j && j.prompt) ? j.prompt : j;
 }
 
 /* 只有明确标注 workflowReplay 的导入预设才按原图提交。
@@ -1069,18 +1099,14 @@ function cfxReplayShot() {
 
 let genBusy = false;
 function setStage(text, prog) {
-  const info = $('#stageInfo');
-  const task = genOwner === 'main' && info.querySelector('.stage-task');
-  (task || info).textContent = text;
+  $('#stageInfo').textContent = text;
   if (prog != null) $('#progBar').style.width = Math.max(0, Math.min(100, prog)) + '%';
 }
 
-/* 总表从点击出图起连续走。分表只在采样节点执行时走，不受步数回报频率和 history 轮询影响。 */
-function startStageClock(start) {
-  const info = $('#stageInfo');
+/* 每张从开始执行计时。分表只在采样节点执行时走。 */
+function startStageClock(start, info) {
   info.innerHTML = '<span class="stage-total">总用时 <strong></strong></span><span class="stage-passes"></span> <span class="stage-task"></span>';
   const total = info.querySelector('strong'), passes = info.querySelector('.stage-passes');
-  const sums = new Map();
   let active;
   const seconds = ms => (Math.max(0, ms) / 1000).toFixed(1) + 's';
   function refresh() {
@@ -1101,28 +1127,22 @@ function startStageClock(start) {
     const ms = now - start;
     el.className = '';
     el.textContent = label + ' ' + seconds(ms);
-    sums.set(label, (sums.get(label) || 0) + ms);
     refresh();
   }
   refresh();
   const timer = setInterval(refresh, 200);
   return {
     task: info.querySelector('.stage-task'),
-    reset() { active = null; passes.replaceChildren(); },
     begin(label, now) {
       active = { label, start: now, el: add('') };
       active.el.className = 'running';
       refresh();
     },
     end,
-    stop(batch) {
+    stop() {
       clearInterval(timer);
       end(performance.now());
       refresh();
-      if (batch && sums.size) {
-        passes.replaceChildren();
-        sums.forEach((ms, label) => add(label + '累计 ' + seconds(ms)));
-      }
     }
   };
 }
@@ -1145,7 +1165,7 @@ function stageAction(node) {
 }
 
 /* 每次提交独占一个 client_id。节点事件决定当前动作，步数来自 progress，交付仍以 /history 为准。 */
-async function watchSampling(wf, report, clock) {
+async function watchSampling(wf, report, clock, server) {
   const clientId = 'wbv2-' + (crypto.randomUUID?.() || Date.now() + '-' + genToken);
   const samplers = Object.keys(wf).filter(id => {
     const cls = wf[id]?.class_type || '';
@@ -1155,7 +1175,7 @@ async function watchSampling(wf, report, clock) {
   const early = [], points = [];
   function enter(id, now) {
     if (id !== node) {
-      pass = (id === 'p2_sample' || id === 'k2_sample') ? 2 : pass + 1;
+      pass = (id === 'p2_sample' || cfxIndependentPass(wf, wf[id])) ? 2 : pass + 1;
       label = samplers.length === 1 ? '采样' : ['一采', '二采'][pass - 1] || '第 ' + pass + ' 段采样';
       node = id;
       points.length = 0;
@@ -1212,8 +1232,7 @@ async function watchSampling(wf, report, clock) {
   }
   try {
     // 本机必须同源握手。云端的 /comfy_r/ 是 HTTP 代理，WebSocket 使用原服务地址。
-    const base = comfyUrl();
-    const url = new URL((base === servedBase || base === PROXY_BASE ? base : comfyRawUrl()) + '/ws', location.href);
+    const url = new URL(server.wsBase + '/ws', location.href);
     url.protocol = url.protocol === 'https:' ? 'wss:' : 'ws:';
     url.searchParams.set('clientId', clientId);
     ws = new WebSocket(url);
@@ -1227,7 +1246,16 @@ async function watchSampling(wf, report, clock) {
       if (pid) receive(msg.type, msg.data, now);
       else if (early.length < 256) early.push([msg.type, msg.data, now]); // /prompt 响应可能晚于节点启动
     };
-    await Promise.race([new Promise(resolve => { ws.onopen = ws.onclose = resolve; }), sleep(1200)]);
+    await new Promise(resolve => {
+      const ready = () => {
+        clearTimeout(timer);
+        server.signal.removeEventListener('abort', ready);
+        resolve();
+      };
+      const timer = setTimeout(ready, 1200);
+      ws.onopen = ws.onclose = ready;
+      server.signal.addEventListener('abort', ready, { once: true });
+    });
   } catch { /* 进度通道不可用也能提交和取图 */ }
   return {
     clientId,
@@ -1257,17 +1285,17 @@ async function watchSampling(wf, report, clock) {
 const PH_NUM = new Set(['seed', 'noise_seed', 'steps', 'cfg', 'cfg_scale', 'scale', 'denoise', 'width', 'height',
   'batch', 'batch_size', 'strength', 'weight', 'start_at_step', 'end_at_step', 'guidance',
   'c_quanzhong', 'c_idquanzhong', 'c_xijie', 'c_fenwei', 'inpaint_denoise']);
-async function phContext(o, profile = cfg) {
+async function phContext(o, profile = cfg, server) {
   const m = selMode(profile.comfy.sel);
   let clip = profile.comfy.clip || '', vae = profile.comfy.vae || '';
   const fam = familyOf(m.name);
   if (!vae) {
-    const s = await enumSpecOf('VAELoader');
+    const s = await enumSpecOf('VAELoader', server);
     const list = (s && s.vae_name) || [];
     vae = pickForFamily(list, fam, 'vae') || list[0] || '';
   }
   if (!clip) {
-    const s = await enumSpecOf('CLIPLoader');
+    const s = await enumSpecOf('CLIPLoader', server);
     const list = (s && s.clip_name) || [];
     clip = pickForFamily(list, fam, 'clip') || list[0] || '';
   }
@@ -1282,8 +1310,8 @@ async function phContext(o, profile = cfg) {
     width: o.w, height: o.h, batch: o.batch, batch_size: o.batch, denoise: 1
   };
 }
-async function applyPlaceholders(wf, o, profile = cfg) {
-  const ctx = await phContext(o, profile);
+async function applyPlaceholders(wf, o, profile = cfg, server) {
+  const ctx = await phContext(o, profile, server);
   const left = [];
   Object.keys(wf).forEach(id => {
     const node = wf[id] || {};
@@ -1322,10 +1350,10 @@ function svcBase() {
   if (/^https?:$/.test(location.protocol) && servedBase) return location.origin;
   return 'http://127.0.0.1:8199';
 }
-async function svcPost(path, body) {
+async function svcPost(path, body, signal) {
   const r = await fetch(svcBase() + path, {
     method: 'POST', headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(body || {})
+    body: JSON.stringify(body || {}), signal
   });
   const txt = await r.text();
   let j = null;
@@ -1335,8 +1363,7 @@ async function svcPost(path, body) {
   return j;
 }
 let saveWarned = false;
-async function autoSaveImages(urls, baseOverride, saveOpt) {
-  const s = cfg.save || {};
+async function autoSaveImages(urls, baseOverride, saveOpt, s = cfg.save || {}, signal) {
   if (!s.on) return [];
   const dir = String(s.dir || '').trim();
   if (!dir) return [];
@@ -1349,13 +1376,22 @@ async function autoSaveImages(urls, baseOverride, saveOpt) {
   }).filter(f => f.filename);
   if (!files.length) return [];
   try {
-    const payload = { dir, sub: !!s.sub, files, base: baseOverride || comfyRawUrl() };
+    const payload = { dir, sub: !!s.sub, files, base: baseOverride ?? comfyRawUrl() };
     if (so.subdir) payload.subdir = so.subdir;
-    const d = await svcPost('/__wb_save', payload);
-    if (d.errors && d.errors.length) toast('有图没存成：' + d.errors[0], 5200);
+    const d = await svcPost('/__wb_save', payload, signal);
+    if (so.background) {
+      if (d.errors?.length && (so.saveAs || so.subdir)) throw new Error(d.errors.join('\n'));
+      return d.saved || [];
+    }
+    if (d.errors?.length) toast(d.errors.join('\n'), 5200);
     saveWarned = false;
     return d.saved || [];
   } catch (e) {
+    if (signal?.aborted) throw abortErr();
+    if (so.background) {
+      if (so.saveAs || so.subdir) throw e;
+      return [];
+    }
     if (!saveWarned) {
       saveWarned = true;
       toast(String((e && e.message) || e), 6500);
@@ -1368,11 +1404,12 @@ async function autoSaveImages(urls, baseOverride, saveOpt) {
    先把工作流里所有「下拉型」参数（模型/VAE/CLIP/LoRA/采样器/调度器/类型…）跟 /object_info 对一遍：
    只是大小写或下划线/空格不同就当场修好，确实不存在就明确报「哪个节点、哪个参数、当前值、可选值」。 */
 const enumCache = new Map();       // class_type -> { inputName: [可选项] }
-async function enumSpecOf(cls) {
-  if (enumCache.has(cls)) return enumCache.get(cls);
+async function enumSpecOf(cls, server) {
+  const cache = server?.cache || enumCache;
+  if (cache.has(cls)) return cache.get(cls);
   let spec = null;
   try {
-    const info = await objectInfo(cls);
+    const info = await objectInfo(cls, server);
     const bag = Object.assign({}, (info && info.input && info.input.required) || {},
       (info && info.input && info.input.optional) || {});
     spec = {};
@@ -1384,24 +1421,35 @@ async function enumSpecOf(cls) {
       if (v.length && v.every(x => typeof x === 'string')) spec[k] = v;          // 旧版：直接给数组
     });
   } catch (e) { spec = null; }
-  enumCache.set(cls, spec);
+  if (!server?.signal.aborted) cache.set(cls, spec);
   return spec;
 }
 function normName(s) { return String(s).toLowerCase().replace(/[\s_\-.\\/]+/g, ''); }
-async function preflightWorkflow(wf) {
+async function preflightWorkflow(wf, server) {
   const classes = Object.keys(wf).map(id => wf[id] && wf[id].class_type).filter(Boolean);
+  // 部分自定义工作流把路径嵌在 LoraStack 的 JSON 串里，没有 lora_name 枚举。
+  if (Object.values(wf).some(n => typeof n?.inputs?.lora_str === 'string')) classes.push('LoraLoader');
   const uniq = classes.filter((c, i) => classes.indexOf(c) === i);
-  await Promise.all(uniq.map(c => enumSpecOf(c)));
+  await Promise.all(uniq.map(c => enumSpecOf(c, server)));
+  const cache = server?.cache || enumCache;
   const issues = [], fixes = [];
   Object.keys(wf).forEach(id => {
     const node = wf[id];
     if (!node || !node.inputs) return;
-    const spec = enumCache.get(node.class_type);
+    const spec = cache.get(node.class_type);
+    if (typeof node.inputs.lora_str === 'string') {
+      const files = cache.get('LoraLoader')?.lora_name;
+      if (files) resolveAccelStackPaths(node.inputs, files);
+    }
     if (!spec) return;
     Object.keys(node.inputs).forEach(k => {
       const opts = spec[k], val = node.inputs[k];
       if (!opts || typeof val !== 'string') return;        // 连线是数组，跳过
       if (opts.indexOf(val) >= 0) return;
+      if (k === 'lora_name') {
+        const path = accelPath(val, opts);
+        if (path !== val) { node.inputs[k] = path; return; }
+      }
       const cand = opts.filter(o => normName(o) === normName(val))[0];
       if (cand) { node.inputs[k] = cand; fixes.push(`${k}：${val} → ${cand}`); return; }
       issues.push({ id, cls: node.class_type, k, val, opts });
@@ -1416,341 +1464,377 @@ function fmtIssues(issues) {
     return `· 节点 ${it.id}（${it.cls}）参数 ${it.k} = "${it.val}" 在 ComfyUI 里找不到。可选：${show}${more}`;
   }).join('\n');
 }
-/* 用户点「中断」：先立标记位 + 掐断本地等待，再让 ComfyUI 停手。
-   不直接用 AbortController 走正常流程，是因为循环里有 sleep 和多处 await，
-   标记位能让它们在任何一处醒过来就退出，且已出的图不会丢。 */
-function abortGen() {
-  if (!genBusy || genOwner !== 'main' || genAbort) return;
-  genAbort = true;
-  const btn = $('#btnGenImage');
-  if (btn) { btn.className = 'btn danger wide'; btn.disabled = true; btn.innerHTML = '<span class="spin"></span> 中断中…'; }
-  setStage('正在中断…', null);
-  if (genCtl) { try { genCtl.abort(); } catch (e) { } }
-  comfyInterrupt(curPid);
+/* 只有执行中的一张独占 ComfyUI。等待项没有 prompt_id，取消时不向服务端发请求。 */
+const genQueue = [];
+let runningGen = null, nextGenId = 0;
+
+function genQueueState() {
+  const describe = job => Object.freeze({
+    id: job.id, status: job === runningGen ? 'running' : 'queued',
+    label: job.shot.label, seed: job.shot.seed, w: job.shot.w, h: job.shot.h
+  });
+  return Object.freeze({
+    running: runningGen && describe(runningGen),
+    queued: Object.freeze(genQueue.map(describe)), owner: genOwner, busy: genBusy
+  });
 }
-// 张数是同一条提示词的重复次数。锁种子只改变本次有效值，保留用户原来的张数。
+function syncGenQueue() {
+  genQueue.forEach(({ card }, i) => {
+    card.querySelector('strong').textContent = '排队中 · 第 ' + (i + 1) + ' 位';
+  });
+  const count = genQueue.length;
+  $('#btnAbortAll').hidden = !runningGen?.card && !count;
+  if (runningGen?.card) {
+    setStage((genAbort ? '中断中…' : '生成中') + ' · 排队 ' + count);
+  } else if (count) setStage('排队 ' + count, 0);
+  syncStagePlaceholder();
+}
+function abortGen() {
+  const job = runningGen;
+  if (!job || genOwner !== 'main' || genAbort) return;
+  genAbort = true;
+  if (job.card) {
+    const button = job.card.querySelector('button');
+    button.disabled = true;
+    button.textContent = '中断中…';
+    syncGenQueue();
+  }
+  genCtl.abort();
+  if (curPid) job.interrupt = comfyInterrupt(curPid, job.shot.base);
+}
+function removeQueued(jobs) {
+  for (const job of jobs) {
+    job.card.remove();
+    job.resolve();
+  }
+  syncGenQueue();
+  if (!runningGen?.card && !genQueue.length) setStage('已取消', 0);
+}
+function cancelGenJob(id) {
+  if (runningGen && runningGen.id === String(id)) return abortGen();
+  const i = genQueue.findIndex(job => job.id === String(id));
+  if (i >= 0) removeQueued(genQueue.splice(i, 1));
+}
+function abortAllGen() {
+  if (genQueue.length) removeQueued(genQueue.splice(0));
+  if (runningGen?.card) abortGen();
+}
 function genBatchCount() {
   return cfg.seedLock ? 1 : Math.max(1, Math.min(8, parseInt(cfg.params.batch, 10) || 1));
 }
 
+/* 所有面板读取都在首次 await 之前完成。同一次点击共享只读快照，执行时只修改副本。 */
+function freezeShot(value) {
+  if (value && typeof value === 'object' && !Object.isFrozen(value)) {
+    Object.values(value).forEach(freezeShot);
+    Object.freeze(value);
+  }
+  return value;
+}
 async function generateImage(opts) {
   const agent = opts?.agent;
   if (agent && genBusy) throw new Error('workbench_busy');
-  if (genBusy) return;
-  let replay;
-  try { replay = agent?.plan || cfxReplayShot(); } catch (e) { if (agent) throw e; toast(e.message); return; }
+  let replay, invalid;
+  try { replay = agent?.plan || cfxReplayShot(); }
+  catch (e) { if (agent) throw e; invalid = e; }
   if (agent && replay && !agent.plan) throw new Error('workflow_replay');
-  /* queue：[{pos, neg, label}] —— 随机组合出图走这条，一条一组提示词；
-     不传就是原来的「右栏最终提示词 × 张数」。两种模式共用后面整套提交/等待/落盘逻辑。 */
-  const queue = (!replay && opts && Array.isArray(opts.queue) && opts.queue.length) ? opts.queue : null;
-  const pos0 = agent ? agent.positive : replay ? replay.pos : queue ? String(queue[0].pos || '').trim() : composeShot().trim();
-  if (!pos0) { toast('提示词是空的：先点「生成提示词」或手动加 tag'); return; }
-  const neg0 = agent ? agent.negative : replay ? replay.neg : composeNeg(true);
-  /* 出图当时左侧填的「需求」原文和「角色库」锁定词：存进 meta，
-     灯箱的「回填需求」靠它把这两块原样搬回去（提示词是合成结果，需求是原料，两码事） */
-  const reqNow = agent ? agent.requirement : replay ? '' : String(($('#req') && $('#req').value) || '').trim();
-  const lockNow = agent?.plan?.lock ?? (replay ? '' : String(cfg.charLock || '').trim());
-  genBusy = true;
-  genOwner = 'main';
-  genAbort = false;
-  curPid = null;
-  ++genToken;
-  /* 出图期间这颗按钮就是「中断」：不额外加按钮，出图中想停就在同一个位置停 */
-  const btn = $('#btnGenImage');
-  btn.className = 'btn danger wide';
-  btn.disabled = false;
-  btn.textContent = '■ 中断';
-  /* 张数 = 分开排队 N 个任务（每个 batch=1）。
-     这样每张算完就能立刻贴上去，真正做到「一张一张出」；
-     如果合并成一个 batch，ComfyUI 要等整批算完才一次性返回，看起来就是「一口全出来」。 */
-  const total = (agent || replay) ? 1 : queue ? queue.length : genBatchCount();
-  const images = [];
-  const sz = replay ? { w: replay.w, h: replay.h } : currentSize();
-  const tAll = Date.now();
-  let done = 0, at = 0;
-  let lastShot = null;          /* 失败时用它记下「最后一张发出去的参数」 */
-  clearShots();
-  const batchId = shotBatchId;
-  const asyncDl = !agent && comfyIsRemote(comfyRawUrl()) && !!(cfg.save && cfg.save.on && String(cfg.save.dir || '').trim());
-  let dlPending = 0, wallDone = 0;
-  $('#stageMsg').innerHTML = '';
-  $('#stagePh').classList.add('hidden');
-  let progress;
-  const clock = startStageClock(tAll);
-  const doneText = () => dlPending ? `出图完成 · ${done} 张（后台下载 ${dlPending} 张…）` : `完成 · ${done} 张`;
-  setStage(total > 1 ? `准备 0/${total}…` : '提交任务…', 0);
-  try {
-    if (!comfy.ok && !(await comfyPing(true))) {
-      throw new Error('ComfyUI 未连接。启动时加 --enable-cors-header=*（本机可用 ComfyUI-cors-enabled.bat），再点右上角状态重试');
-    }
-    if (!agent?.plan && !cfg.comfy.sel) {
-      const ok = await loadComfyMeta();
-      if (!ok) throw new Error('读不到模型列表');
-    }
-    /* CKPT 但文件里没自带 CLIP/VAE：出图前先把面板那套定下来（空的话按家族自动挑一个），
-       否则 CLIPLoader 会带着空名字提交，报 Value not in list。 */
-    const mPre = selMode();
-    if (!agent?.plan && mPre.mode === 'ckpt') {
-      const spPre = ckptSplit(mPre.name);
-      if ((spPre.clip && !cfg.comfy.clip) || (spPre.vae && !cfg.comfy.vae)) await resolveClipVae(mPre.name);
-    }
-    let ckptRetried = false;      /* 「以为自带 CLIP/VAE，其实没有」只自动重来一次 */
-    for (let n = 1; n <= total; n++) {
-      if (!queue && n > 1 && cfg.seedLock) break;
-      at = n;
-      checkAbort();
-      /* 随机组合模式下，这一张用自己的提示词；普通模式全用同一串 */
-      const q = queue ? queue[n - 1] : null;
-      const pos = q ? String(q.pos || '').trim() : pos0;
-      const posF = pos;
-      const neg = q ? (q.neg || neg0) : neg0;
-      const lbl = (q && q.label) ? String(q.label) : '';
-      /* 多张时始终把「已出几张」写在前面，用户随时知道进度（不是一闪而过） */
-      const pre = total > 1 ? `已出 ${n - 1}/${total} · ` : '';
-      const tag = total > 1 ? `第 ${n} 张 ` : '';
-      const who = lbl ? lbl + ' · ' : '';
-      const span = 100 / total;
-      const base = (n - 1) * span;
-      const show = (text, fraction) => setStage(pre + tag + who + text, fraction == null ? null : base + span * fraction);
-      clock.reset();
-      show('提交任务…', 0);
-      const seed = replay ? replay.seed : cfg.seedLock ? cfg.seed : Math.floor(Math.random() * 1e15);
-      if (!replay) { cfg.seed = seed; refreshSeedUI(); }
-      const o = replay || { pos: posF, neg, seed, steps: (+cfg.params.steps >= 1 ? +cfg.params.steps : 28),
-        cfg: (cfg.params.cfg !== '' && cfg.params.cfg != null && Number.isFinite(+cfg.params.cfg) && +cfg.params.cfg >= 0) ? +cfg.params.cfg : 7,
-        sampler: cfg.comfy.sampler, scheduler: cfg.comfy.scheduler, w: sz.w, h: sz.h, batch: 1 };
-      let wf = replay ? replay.wf : parseCustomWorkflow();
-      if (!wf) wf = defWorkflow(posF, neg, seed, 1);   // 一张一个任务：batch 固定 1
-      else if (!replay) wf = injectWorkflow(wf, o);
-      const wfLoras = agent?.plan?.settings.loras ?? shotLoras(wf);   /* 这一张实际加载的 LoRA（含工作流里写死的 / 图内自动补的） */
-      lastShot = { n, total, pos: posF, neg, seed, o, sz, wf, lbl, loras: wfLoras };
-      if (!agent && cfg.comfy.workflow && n === 1) toast('用自定义工作流出图');
+  const rows = !agent && !replay && Array.isArray(opts?.queue) ? opts.queue : null;
+  const total = agent || replay || invalid || cfg.seedLock ? 1 : rows?.length ?? genBatchCount();
+  if (rows && !rows.length) return;
+  const pos = agent ? agent.positive : replay ? replay.pos : rows ? rows[0].pos : composeShot().trim();
+  if (!invalid && !String(pos || '').trim()) { toast('提示词是空的：先点「生成提示词」或手动加 tag'); return; }
+  const neg = agent ? agent.negative : replay ? replay.neg : composeNeg(true);
+  const profile = clone(cfxSnap()), charLora = clone(charLoraActive());
+  const model = selMode(profile.comfy.sel);
+  if (model.mode === 'ckpt' && model.name) profile.split = ckptSplit(model.name);
+  const base = comfyUrl(), raw = comfyRawUrl();
+  const { w, h } = replay || currentSize();
+  const lock = replay ? replay.lock || '' : opts?.reverseRequest != null ? '' : String(cfg.charLock || '');
+  const shared = freezeShot({
+    profile, charLora, replay: replay && clone(replay), w, h,
+    base, raw, wsBase: base === servedBase || base === PROXY_BASE ? base : raw,
+    preset: agent?.plan?.preset ?? cfg.cfx?.current ?? '', save: clone(cfg.save || {}), saveOpt: clone(agent?.saveOpt || {}),
+    req: agent ? agent.requirement : replay ? '' : opts?.reverseRequest ?? $('#req').value.trim(),
+    lock, charIds: charOutputIds(lock),
+    params: replay?.params || shotParamsText(charLora), total,
+    steps: replay?.steps ?? profile.params.steps, cfg: replay?.cfg ?? profile.params.cfg,
+    sampler: replay?.sampler ?? profile.comfy.sampler, scheduler: replay?.scheduler ?? profile.comfy.scheduler
+  });
+  const cache = new Map();
+  const pending = Array.from({ length: total }, (_, i) => {
+    const row = rows?.[i];
+    const seed = replay ? replay.seed : cfg.seedLock ? cfg.seed : seedRand();
+    if (!replay && !cfg.seedLock) { cfg.seed = seed; refreshSeedUI(); }
+    const shot = Object.freeze({ ...shared, seed, n: i + 1, batch: 1,
+      pos: row ? String(row.pos || '').trim() : pos, neg: String(row?.neg ?? neg ?? ''),
+      label: String(row?.label || '') });
+    const id = String(++nextGenId);
+    const card = agent?.background ? null : addJobCard(id, shot);
+    return new Promise((resolve, reject) => genQueue.push({ id, shot, agent, invalid, card, cache, resolve, reject }));
+  });
+  if (genBusy) syncGenQueue();
+  else drainGenQueue();
+  const results = await Promise.all(pending);
+  if (agent) return results[0];
+}
 
-      /* 先填占位符（%vae% / %MODEL_NAME% / %prompt% …），再体检枚举值 */
-      const leftPh = replay ? [] : await applyPlaceholders(wf, o);
-      if (leftPh.length) {
-        throw new Error('工作流里有填不上的占位符（这类 %xxx% 是酒馆/智绘姬模板的变量）：\n' + fmtLeftPh(leftPh)
-          + '\n模型 / VAE / CLIP / 提示词 / 步数 / 尺寸这些能自动填的已经填了；剩下这些请手动改成实际值，'
-          + '或在「ComfyUI 生图配置」里清空「自定义工作流」改用内置最简图。');
+async function drainGenQueue() {
+  if (genBusy) return;
+  while (genQueue.length) {
+    const job = runningGen = genQueue.shift();
+    const { card, shot, agent } = job;
+    genBusy = true;
+    genOwner = 'main';
+    genAbort = false;
+    genCtl = new AbortController();
+    ++genToken;
+    try {
+      if (card) {
+        card.className = 'shot-job is-running';
+        card.querySelector('strong').textContent = '生成中';
+        const button = card.querySelector('button');
+        button.classList.add('danger');
+        button.textContent = '中断';
+        job.clock = startStageClock(Date.now(), card.querySelector('.job-clock'));
+        syncGenQueue();
       }
-      /* 提交前先把「值不在列表」这类问题在本地拦下来，并给出人话解释 */
-      const pf = await preflightWorkflow(wf);
-      if (pf.fixes.length) { toast('已自动修正参数写法：' + pf.fixes[0], 3800); }
-      if (pf.issues.length) {
-        throw new Error('工作流里有参数值 ComfyUI 不认（就是那句 Value not in list）：\n' + fmtIssues(pf.issues)
-          + (cfg.comfy.workflow ? '\n用的是自定义工作流，去「ComfyUI 生图配置」改掉那个参数，或清空自定义工作流改用内置的。'
-            : '\n点左上「↻ 模型」刷新列表后重新选一次，多半是模型/VAE/CLIP 被移动或改名了。'));
-      }
-
-      checkAbort();
-      if (agent) agent.settings = agentGraphMeta(wf).settings;
-      progress = await watchSampling(wf, show, clock);
-      checkAbort();
-      const r = await comfyFetchTracked('/prompt', {
-        method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ prompt: wf, client_id: progress.clientId })
-      }, 30000);
-      const d = await r.json().catch(() => ({}));
-      if (!r.ok || d.error) {
-        /* 报错只留 ComfyUI 原文（2026-11-18 用户要求）：不拼中文前缀、不加「参数 / 值 / 节点」注释、不截断、不列可选项 */
-        const lines = [];
-        const add = t => {
-          const s = String(t === undefined || t === null ? '' : t).trim();
-          if (s && !lines.some(x => x === s || x.indexOf(s) >= 0)) lines.push(s);
-        };
-        add((d.error && (d.error.message || d.error.type)) || ('HTTP ' + r.status));
-        if (d.node_errors) {
-          const k = Object.keys(d.node_errors)[0];
-          const ne = d.node_errors[k] || {};
-          const e0 = (ne.errors || [])[0] || {};
-          add(e0.message);
-          add(e0.details);
-        }
-        throw new Error(lines.join('\n'));
-      }
-      const pid = d.prompt_id;
-      if (!pid) throw new Error('没拿到任务号');
-      curPid = pid;
-      checkAbort();      /* 提交成功后才点的中断：任务已在队列里，交给 catch 里的 comfyInterrupt 收尾 */
-      const t0 = Date.now();
-      progress.start(pid);
-      let urls = [];
-      const outputStages = [];
-      let retryThis = false;       /* 这轮作废，回 for 顶部按「分离加载」重搭一次图 */
-      while (true) {
-        checkAbort();
-        await sleep(1000);
-        checkAbort();
-        let h;
-        try { const hr = await comfyFetchTracked('/history/' + pid, {}); h = await hr.json(); }
-        catch (e) {
-          if (genAbort) throw abortErr();   /* 中断时这里会 abort 掉请求，别当成网络抖动丢掉 */
-          continue;
-        }
-        checkAbort();
-        const job = h && h[pid];
-        if (!job) continue;
-        if (job.status && job.status.status_str === 'error') {
-          const msgs = (job.status.messages || []).filter(m => m[0] === 'execution_error');
-          const e0 = msgs.length ? msgs[msgs.length - 1][1] : {};
-          /* 报错直出 ComfyUI 原文（2026-11-18 用户要求）：不改写成「显存不够」「模型没 CLIP/VAE」，
-             不截首行、不追加节点类型。下面只保留「自动补挂 CLIP/VAE 重跑一次」这个行为。 */
-          const m = e0.exception_message || 'ComfyUI 执行报错';
-          const noCV = /clip input is invalid|vae input is invalid/i.test(m)
-            || /clip(?: input)? is (?:None|invalid)/i.test(m);
-          if (noCV) {
-            /* 兜底：万一体检没查到（本地服务没起 / 模型名不像 Anima），这一张报错就等于告诉我们
-               「这文件里没有 CLIP/VAE」。记下来、改成补挂加载节点，重跑同一张，不打断整批。 */
-            const mc = selMode();
-            if (!agent?.plan && !ckptRetried && !cfg.comfy.workflow && mc.mode === 'ckpt' && mc.name) {
-              ckptRetried = true;
-              const cur = Object.assign({ keys: 0, prefix: '' }, ckptInfo(mc.name) || {});
-              cur.clip = false; cur.vae = false;
-              comfy.ckptInfo[mc.name] = cur;
-              await resolveClipVae(mc.name);
-              saveCfg();
-              retryThis = true;
-              toast('这个 CKPT 里没有 CLIP/VAE，已改用分离加载重试（以后会记住）', 4200);
-              break;
-            }
-          }
-          throw new Error(m);
-        }
-        urls = collectImages(job.outputs, wf, !agent, outputStages);
-        if (urls.length || (job.status && job.status.completed)) break;
-      }
-      progress.close();
-      progress = null;
-      if (retryThis) { n--; continue; }     /* for 末尾的 n++ 会把张号补回来，等于原地重跑 */
-      if (!urls.length) throw new Error('等太久没出图，去 ComfyUI 队列看看');
-      const took = Date.now() - t0;                 // 从任务被接收算到出图：排队 + 生成
-      const passMeta = { sampler: o.sampler, scheduler: o.scheduler, ...cfxPass2Meta(wf) };
-      if (outputStages.some(Boolean)) passMeta.outputStages = outputStages;
-      if (asyncDl) {
-        /* 云端模式：跑图与下图解耦 —— 立即把下一张提交给云端 GPU，当前图在后台单次下载落盘后秒切本地渲染 */
-        const dlBase = comfyRawUrl();
-        const dlUrls = urls.slice();
-        const dlMeta = {
-          pos, neg, seed, w: sz.w, h: sz.h, steps: o.steps, cfg: o.cfg,
-          loras: wfLoras, base: replay?.base || cfg.comfy.sel,
-          ...passMeta, req: reqNow, lock: lockNow, took, label: lbl, remote: true
-        };
-        const shotIdxs = dlUrls.map((u, k) => appendShot(u, { ...shotStageMeta(dlMeta, k, dlUrls.length), savedPath: '', downloading: true }));
-        const dlWf = JSON.stringify(wf, null, 2);
-        const dlParams = replay?.params || shotParamsText();
-        const dlTitle = `出图${total > 1 ? ` · ${n}/${total}` : ''}${lbl ? ' · ' + lbl : ''} · ${sz.w}×${sz.h}`;
-        dlPending++;
-        autoSaveImages(dlUrls, dlBase).then(saved => {
-          dlUrls.forEach((u, k) => finishShotDownload(batchId, shotIdxs[k], u, saved[k] || ''));
-          pushHistory(dlUrls, Object.assign({}, dlMeta, { saved }));
+      job.resolve(await runGenJob(job));
+    } catch (e) {
+      const aborted = genAbort || e?.name === 'UserAbort';
+      if (aborted) {
+        // 本地取消 /prompt 时服务端可能已经接单。只找本次 client_id，绝不盲发全局中断。
+        if (job.submitting && !curPid) {
           try {
-            logImg({
-              title: dlTitle, pos: dlMeta.pos, neg: dlMeta.neg, seed: dlMeta.seed,
-              w: dlMeta.w, h: dlMeta.h, steps: dlMeta.steps, cfg: dlMeta.cfg, took: dlMeta.took,
-              params: dlParams, wf: dlWf,
-              saved: saved.filter(Boolean)[0] || '',
-              result: dlUrls.map((u, k) => `${dlBase}${u}` + (saved[k] ? `\n已保存：${saved[k]}` : '')).join('\n')
-            });
-          } catch (e) { }
-        }).finally(() => {
-          dlPending = Math.max(0, dlPending - 1);
-          if (!genBusy && batchId === shotBatchId && wallDone > 0) {
-            clock.task.textContent = doneText();
-          }
-        });
-      } else {
-        show('读取图片…', null);
-        const saved = await autoSaveImages(urls, undefined, agent?.saveOpt);
-        if (agent) urls.forEach((u, k) => images.push({
-          url: shotImgUrl(u, saved[k], true), path: saved[k] || null, seed, width: sz.w, height: sz.h,
-          prompt_id: pid, elapsed_ms: took
-        }));
-        /* 一张出完就贴一张，不等后面的 */
-        const shotMeta = {
-          pos, neg, seed, w: sz.w, h: sz.h, steps: o.steps, cfg: o.cfg,
-          loras: wfLoras, base: replay?.base || cfg.comfy.sel,
-          ...passMeta, req: reqNow, lock: lockNow, took, label: lbl
-        };
-        urls.forEach((u, k) => appendShot(u, { ...shotStageMeta(shotMeta, k, urls.length), savedPath: saved[k] || '' }));
-        pushHistory(urls, { ...shotMeta, saved });
-        /* 记日志：这一张到底发了什么、回来什么 */
-        try {
-          logImg({
-            title: `出图${total > 1 ? ` · ${n}/${total}` : ''}${lbl ? ' · ' + lbl : ''} · ${sz.w}×${sz.h}`,
-            pos, neg, seed, w: sz.w, h: sz.h, steps: o.steps, cfg: o.cfg, took,
-            params: replay?.params || shotParamsText(),
-            wf: JSON.stringify(wf, null, 2),
-            saved: saved.filter(Boolean)[0] || '',
-            result: urls.map((u, k) => `${comfyRawUrl()}${u}` + (saved[k] ? `\n已保存：${saved[k]}` : '')).join('\n')
-          });
-        } catch (e) { }
+            const r = await fetch(shot.base + '/queue', { signal: AbortSignal.timeout(2000) });
+            const q = await r.json();
+            const entries = [...(q.queue_running || []), ...(q.queue_pending || [])];
+            curPid = entries.find(row => row[3]?.client_id === job.submitting)?.[1];
+          } catch { /* 服务不可达时仍释放本地队列 */ }
+        }
+        if (curPid) await (job.interrupt || comfyInterrupt(curPid, shot.base));
+        if (card) { card.remove(); setStage('已中断', 0); }
+      } else if (card) {
+        const message = String(e?.message ?? e);
+        showJobError(card, message);
+        setStage('失败', 0);
+        logGenShot(job, { err: message });
       }
-      done += urls.length;
-      const lastFig = $('#imgs').lastElementChild;
-      if (lastFig && lastFig.scrollIntoView) lastFig.scrollIntoView({ block: 'nearest' });
-      if (total > 1) {
-        setStage(`已出 ${n}/${total} 张`, Math.round(n / total * 100));
-        await sleep(220);   // 让「已出 1/N」和新图稳稳亮一下，再进下一张
-      }
+      if (agent) job.reject(aborted ? abortErr() : e);
+      else job.resolve();
+    } finally {
+      job.clock?.stop();
+      runningGen = genCtl = curPid = null;
+      genOwner = '';
+      genBusy = genAbort = false;
+      if (card || genQueue.length) syncGenQueue();
     }
-    const wall = Date.now() - tAll;
-    wallDone = wall;
-    setStage(doneText(), 100);
-    toast(dlPending
-      ? `出图完成 ${done} 张 · ${fmtSec(wall)}（后台下载中…）`
-      : `出图完成 ${done} 张 · ${fmtSec(wall)}` + (cfg.save && cfg.save.on ? `，已存到 ${cfg.save.dir}` : ''), 3600);
-    if (agent) return images;
-  } catch (e) {
-    /* 用户点了「中断」：不是错误，不弹红条、不写失败日志，已出的图原样留着 */
-    if (genAbort || e.name === 'UserAbort') {
-      if (!agent || curPid) comfyInterrupt(curPid);
-      if (!done) $('#stagePh').classList.remove('hidden');   /* 一张都没出：把空状态摆回来 */
-      setStage(done ? `已中断 · 已出 ${done} 张` : '已中断', done ? Math.round(done / total * 100) : 0);
-      $('#stageMsg').innerHTML = `<div class="msg info" style="margin-top:8px">已中断`
-        + (total > 1 && at ? `（停在第 ${at}/${total} 张）` : '')
-        + `${done ? `，已出的 ${done} 张留在下面` : ''}。ComfyUI 里的任务已经在停（正在跑的那一个会被打断）。</div>`;
-      toast(`已中断${done ? `，保留已出的 ${done} 张` : ''}`, 2600);
-      if (agent) throw abortErr();
-    } else {
-      /* 报错直出原文（2026-11-18 用户要求）：不加「出图失败：」「第 N/M 张失败：」前缀，toast 也不截首行 */
-      const m = String((e && e.message) || e || '未知错误');
-      setStage(done ? `完成 ${done} 张，第 ${at} 张失败` : '失败', done ? Math.round(done / total * 100) : 0);
-      const canDrop = !replay && !!cfg.comfy.workflow;
-      $('#stageMsg').innerHTML = `<div class="msg err" style="margin-top:8px;white-space:pre-wrap;word-break:break-word;line-height:1.6">${esc(m)}</div>`
-        + (canDrop ? `<div class="row" style="margin-top:8px;gap:8px"><button class="btn mini" id="btnDropWf">清空自定义工作流，用内置的重试</button></div>` : '');
-      const bd = $('#btnDropWf');
-      if (bd) bd.onclick = () => {
-        cfg.comfy.workflow = ''; cfxStash(); syncPass2Controls(); saveCfg();
-        const ta = $('#setWorkflow'); if (ta) ta.value = '';
-        $('#stageMsg').innerHTML = '';
-        toast('已改用内置工作流');
-        generateImage();
-      };
-      toast(m, 5000);
-      /* 失败也留一条：提示词 + 参数 + 报错 + 当时的工作流，方便回头查是哪一步不对 */
-      try {
-        const s = lastShot || { pos: pos0, neg: neg0, seed: cfg.seed, o: { steps: cfg.params.steps, cfg: cfg.params.cfg }, sz, wf: null };
-        logImg({
-          title: `出图失败${s.n ? ` · ${s.n}/${s.total}` : ''}`,
-          err: m, pos: s.pos, neg: s.neg, seed: s.seed, w: s.sz.w, h: s.sz.h,
-          steps: s.o.steps, cfg: s.o.cfg, took: 0,
-          params: replay?.params || shotParamsText(),
-          wf: s.wf ? JSON.stringify(s.wf, null, 2) : '（还没走到提交工作流这一步）'
-        });
-      } catch (e2) { }
-      if (agent) throw e;
+  }
+}
+function logGenShot(job, result) {
+  const { pos, neg, seed, w, h, steps, cfg, n, total, label, params } = job.shot;
+  const index = total > 1 ? ' · ' + n + '/' + total : '';
+  try {
+    logImg({
+      title: result.err ? '出图失败' + index : '出图' + index + (label ? ' · ' + label : '') + ' · ' + w + '×' + h,
+      pos, neg, seed, w, h, steps, cfg, params, model: job.shot.replay?.base || job.shot.profile.comfy.sel,
+      custom: !!job.shot.profile.comfy.workflow, wf: JSON.stringify(job.wf, null, 2), ...result
+    });
+  } catch { /* 日志不可用时保留成图 */ }
+}
+
+/* 任务未选底模（例如页面刚打开）时，补全该张的执行副本，不重载或改写当前面板。 */
+async function prepareGenProfile(profile, server) {
+  const c = profile.comfy;
+  if (!c.sel && !c.workflow) {
+    const [u, k] = await Promise.allSettled(['UNETLoader', 'CheckpointLoaderSimple'].map(node => objectInfo(node, server)));
+    const unets = u.value?.input?.required?.unet_name?.[0] || [];
+    const ckpts = k.value?.input?.required?.ckpt_name?.[0] || [];
+    const opts = unets.map(n => ({ value: 'unet:' + n })).concat(ckpts.map(n => ({ value: 'ckpt:' + n })));
+    if (!opts.length) throw u.reason || k.reason || new Error('没有任何模型');
+    c.sel = preferredModel(opts, c.arch).value;
+  }
+  const model = selMode(c.sel);
+  if (!model.name) return;
+  const split = model.mode === 'unet' ? { clip: true, vae: true } : profile.split || ckptSplit(model.name);
+  if ((split.clip && !c.clip) || (split.vae && !c.vae)) await resolveClipVae(model.name, c, server);
+}
+
+async function genResponse(response) {
+  if (!response.ok && response.text) throw new Error(await response.text() || 'HTTP ' + response.status);
+  const data = await response.json();
+  if (data.error || !response.ok) {
+    const lines = [data.error?.message || data.error?.type || data.error];
+    for (const node of Object.values(data.node_errors || {})) {
+      for (const err of node.errors || []) lines.push(err.message, err.details);
+    }
+    throw new Error(lines.filter(Boolean).join('\n') || 'HTTP ' + response.status);
+  }
+  return data;
+}
+
+function waitGenPoll(signal) {
+  return new Promise(resolve => {
+    const done = () => {
+      clearTimeout(timer);
+      signal.removeEventListener('abort', done);
+      resolve();
+    };
+    const timer = setTimeout(done, 1000);
+    signal.addEventListener('abort', done, { once: true });
+  });
+}
+/* 只把出图时的预设名随 PNG 保存，不改工作流和采样参数。 */
+function comfyPromptBody(prompt, client_id, preset) {
+  const body = { prompt, client_id };
+  if (preset) body.extra_data = { extra_pnginfo: { wb_cfx_preset: preset } };
+  return JSON.stringify(body);
+}
+async function submitGenJob(job, server, show) {
+  const { wf, card, clock } = job;
+  const { base, signal } = server;
+  const progress = card && await watchSampling(wf, show, clock, server);
+  try {
+    checkAbort();
+    const client_id = job.submitting = progress?.clientId ?? crypto.randomUUID();
+    const response = await fetch(base + '/prompt', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, signal,
+      body: comfyPromptBody(wf, client_id, job.shot.preset)
+    });
+    const d = await genResponse(response);
+    job.submitting = null;
+    const pid = curPid = d.prompt_id;
+    if (!pid) throw new Error('没拿到任务号');
+    checkAbort();
+    const start = Date.now();
+    progress?.start(pid);
+    for (;;) {
+      checkAbort();
+      await waitGenPoll(signal);
+      checkAbort();
+      const h = await genResponse(await fetch(base + '/history/' + pid, { signal }));
+      checkAbort();
+      const entry = h[pid];
+      if (!entry) continue;
+      if (entry.status?.status_str === 'error') {
+        const messages = entry.status.messages || [];
+        const error = messages.filter(m => m[0] === 'execution_error').at(-1)?.[1];
+        throw new Error(error?.exception_message ?? JSON.stringify(entry.status));
+      }
+      const outputStages = [];
+      const urls = collectImages(entry.outputs, wf, !job.agent, outputStages);
+      if (urls.length) return { urls, outputStages, pid, took: Date.now() - start };
+      if (entry.status?.completed) throw new Error('没有返回图片');
     }
   } finally {
     progress?.close();
-    clock.stop(total > 1);
-    genBusy = false;
-    genOwner = '';
-    genAbort = false;
-    curPid = null;
-    genCtl = null;
-    btn.className = 'btn go wide';
-    btn.disabled = false; btn.textContent = '出图';
   }
+}
+
+async function runGenJob(job) {
+  const { shot, card, agent, clock } = job;
+  if (job.invalid) throw job.invalid;
+  const { pos, neg, seed, replay, charLora, base, wsBase } = shot;
+  const server = { base, wsBase, signal: genCtl.signal, cache: job.cache };
+  const profile = clone(shot.profile), c = profile.comfy;
+  const show = (text, fraction) => {
+    if (!card || genAbort) return;
+    clock.task.textContent = text;
+    if (fraction != null) {
+      const width = (fraction * 100) + '%';
+      card.querySelector('.progress i').style.width = width;
+      $('#progBar').style.width = width;
+    }
+  };
+  show('提交中…', 0);
+  if (!comfy.ok) await objectInfo('CheckpointLoaderSimple', server);
+  if (!replay) await prepareGenProfile(profile, server);
+  for (let attempt = 0; ; attempt++) {
+    checkAbort();
+    const custom = !replay && parseCustomWorkflow(c.workflow);
+    const wf = job.wf = replay ? clone(replay.wf) : custom
+      ? injectWorkflow(custom, shot, profile) : defWorkflow(pos, neg, seed, 1, shot, profile);
+    if (!replay) {
+      const left = await applyPlaceholders(wf, shot, profile, server);
+      if (left.length) throw new Error(left.map(it => '%' + it.ph + '%').join('\n'));
+    }
+    // 保留枚举拼写自动校正，无法校正的值由 ComfyUI 返回完整原文。
+    await preflightWorkflow(wf, server);
+    checkAbort();
+    if (agent) agent.settings = agentGraphMeta(wf).settings;
+    let result;
+    try {
+      result = await submitGenJob(job, server, show);
+    } catch (e) {
+      const model = selMode(c.sel);
+      if (genAbort || attempt || replay || custom || model.mode !== 'ckpt' ||
+          !/clip(?: input)? is (?:None|invalid)|vae input is invalid/i.test(e.message)) throw e;
+      curPid = null;
+      profile.split = { clip: true, vae: true };
+      await resolveClipVae(model.name, c, server);
+      continue;
+    }
+    checkAbort();
+    curPid = null;
+    const loras = replay?.settings?.loras ?? shotLoras(wf, profile, charLora);
+    show('读取图片…', 1);
+    return deliverGenJob(job, result, c.sel, loras);
+  }
+}
+
+// 云端另存可能乱序完成，按出图顺序更新封面，绝不阻塞交付和历史记录。
+let charCaptures = Promise.resolve();
+function captureCharOutput({ lock, charIds, pos, raw, base }, urls, saving) {
+  const lastIdx = urls.length - 1;
+  if (lastIdx < 0 || !pos) return;
+  const paths = Promise.resolve(saving).catch(() => []);
+  charCaptures = charCaptures.then(async () => {
+    try {
+      const saved = await paths;
+      await recordGeneratedCharacter({ lock, charIds, pos, savedPath: saved[lastIdx] || '',
+        viewUrl: urls[lastIdx], comfyBase: raw, viewBase: base });
+    } catch (err) { console.error(err); }
+  });
+}
+async function deliverGenJob(job, { urls, outputStages, pid, took }, model, loras) {
+  const { shot, agent, card, wf } = job;
+  const { pos, neg, seed, w, h, steps, cfg, sampler, scheduler, req, lock, label, save, raw, base } = shot;
+  const remote = comfyIsRemote(raw);
+  const asyncDl = !agent && remote && save.on && String(save.dir || '').trim();
+  const meta = { pos, neg, seed, w, h, steps, cfg, sampler, scheduler, req, lock, label, took, preset: shot.preset,
+    base: shot.replay?.base || model, viewBase: base, remote, loras, ...cfxPass2Meta(wf), outputStages };
+  const saving = autoSaveImages(urls, raw, shot.saveOpt, save, asyncDl ? undefined : genCtl.signal);
+  const saved = asyncDl ? [] : await saving;
+  checkAbort();
+  captureCharOutput(shot, urls, saving);
+  const images = agent && urls.map((u, i) => ({
+    url: shotImgUrl(u, saved[i], true, base), path: saved[i] || null, seed, width: w, height: h,
+    prompt_id: pid, elapsed_ms: took
+  }));
+  if (!card) return images;
+
+  // 清空后下标会复用，在插入成图这一刻才取版本号。
+  const batchId = shotBatchId;
+  const indices = appendShotGroup(urls, i => ({
+    ...shotStageMeta(meta, i, urls.length), savedPath: saved[i] || '', downloading: !!asyncDl
+  }));
+  card.remove();
+  const record = paths => {
+    pushHistory(urls, { ...meta, saved: paths });
+    logGenShot(job, { took, saved: paths.find(Boolean) || '',
+      result: urls.map((u, i) => raw + u + (paths[i] ? '\n已保存：' + paths[i] : '')).join('\n') });
+  };
+  if (asyncDl) {
+    saving.then(paths => {
+      urls.forEach((u, i) => finishShotDownload(batchId, indices[i], u, paths[i]));
+      record(paths);
+    });
+  } else record(saved);
+  if (!genQueue.length) {
+    job.clock.task.textContent = '完成 · ' + shotList.length + ' 张';
+    $('#stageInfo').replaceChildren(...card.querySelector('.job-clock').childNodes);
+    $('#progBar').style.width = '100%';
+  }
+  return images;
 }
 /* 识别保存节点实际连到的解码器。输出顺序、两张图的尺寸和文件编号都可能相同或颠倒。 */
 function imageOutputStage(wf, id) {
@@ -1761,9 +1845,9 @@ function imageOutputStage(wf, id) {
     if (src === wf.p2_scale.inputs?.image?.[0]) return 1;
     return 0;
   }
-  if (cfxHasK2Stage(wf)) return src === 'k2_decode' ? 2 : 0;
   /* 直出只认空潜空间 → 采样 → 解码 → 保存，不能把未识别的图全当直出。 */
   const decode = wf[src], sampler = wf[decode?.inputs?.samples?.[0]];
+  if (cfxIndependentPass(wf, sampler)) return 2;
   const latent = wf[sampler?.inputs?.latent_image?.[0]];
   if (/^VAEDecode(Tiled)?$/.test(decode?.class_type)
       && /^(KSampler|SamplerCustomAdvanced)$/.test(sampler?.class_type)
@@ -1801,6 +1885,7 @@ function fmtSec(ms) { return ms >= 1000 ? (ms / 1000).toFixed(1) + 's' : Math.ro
 function comfyAbortCurrent(owner) {
   if (!genBusy) return;
   if (owner && genOwner !== owner) return;
+  if (genOwner === 'main') return abortGen();
   genAbort = true;
   if (genCtl) { try { genCtl.abort(); } catch (e) { } }
   comfyInterrupt(curPid);
@@ -1816,6 +1901,7 @@ async function comfyRunOne(item, hooks) {
   const lbl = String((item && item.label) || '');
   const reqNow = String((item && item.req) || '');
   const lockNow = String((item && item.lock) || '');
+  const charContext = { lock: lockNow, charIds: charOutputIds(lockNow), pos, raw: comfyRawUrl(), base: comfyUrl() };
   const sz = (item && +item.w > 0 && +item.h > 0)
     ? { w: Math.max(1, Math.round(+item.w)), h: Math.max(1, Math.round(+item.h)) }
     : currentSize();
@@ -1857,6 +1943,7 @@ async function comfyRunOne(item, hooks) {
         w: sz.w, h: sz.h, batch: 1,
         ...(clOpt !== undefined ? { charLora: clOpt } : {})
       };
+      const preset = cfg.cfx?.current || '';
       let wf = parseCustomWorkflow();
       if (!wf) wf = defWorkflow(pos, neg, seed, 1, { w: sz.w, h: sz.h, ...(clOpt !== undefined ? { charLora: clOpt } : {}) });
       else wf = injectWorkflow(wf, o);
@@ -1870,7 +1957,7 @@ async function comfyRunOne(item, hooks) {
 
       const r = await comfyFetchTracked('/prompt', {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ prompt: wf, client_id: 'wbv2-cm-' + Date.now() })
+        body: comfyPromptBody(wf, 'wbv2-cm-' + Date.now(), preset)
       }, 30000);
       const d = await r.json().catch(() => ({}));
       if (!r.ok || d.error) {
@@ -1943,9 +2030,10 @@ async function comfyRunOne(item, hooks) {
         pos, neg, seed, w: sz.w, h: sz.h, steps: o.steps, cfg: o.cfg,
         loras: wfLoras, base: cfg.comfy.sel, sampler: o.sampler, scheduler: o.scheduler,
         ...cfxPass2Meta(wf), outputStages,
-        req: reqNow, lock: lockNow, took, saved, label: lbl
+        req: reqNow, lock: lockNow, took, saved, label: lbl, preset
       };
       pushHistory(urls, meta);
+      captureCharOutput(charContext, urls, saved);
       try {
         logImg({
           title: `连图出图${lbl ? ' · ' + lbl : ''} · ${sz.w}×${sz.h}`,
@@ -1982,5 +2070,6 @@ async function comfyRunOne(item, hooks) {
     genAbort = false;
     curPid = null;
     genCtl = null;
+    drainGenQueue();
   }
 }

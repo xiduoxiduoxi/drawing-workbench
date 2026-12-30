@@ -4,7 +4,7 @@ import { bootPage, disposePage, page } from '../legacyPage'
 
 afterAll(disposePage)
 
-it('boots the real entry read-only and keeps both workbench portals across view and dialect changes', async () => {
+it('boots the real entry without writing config or work and keeps both workbench portals across view and dialect changes', async () => {
   const cfg = JSON.stringify({
     cfx: { current: 'B', presets: [{ name: 'A' }, { name: 'B' }] },
     ctx: { current: 'tags', presets: {
@@ -40,7 +40,7 @@ it('boots the real entry read-only and keeps both workbench portals across view 
   }
   wb.flushSave()
   page.__WB_MODERN__!.flushAll()
-  expect(writes).not.toHaveBeenCalled()
+  expect(writes.mock.calls.map(([key]) => key)).toEqual(['wb_local_chars'])
   expect(page.localStorage.getItem('wb_cfg')).toBe(cfg)
   expect(page.localStorage.getItem('wb_work')).toBe(work)
 

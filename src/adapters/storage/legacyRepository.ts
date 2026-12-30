@@ -73,7 +73,7 @@ function snapshotCurrent(live: RawConfig): RawConfig | null {
   const old = group.presets.find(p => p?.name === group.current)
   if (!old) return null
   const comfy = { ...old.comfy, ...live.comfy }
-  const switches = ['krea2', 'directSlg', 'pass2'] as const
+  const switches = ['directSlg', 'pass2'] as const
   if (live.comfy) {
     for (const key of switches) if (!(key in live.comfy)) delete comfy[key]
   }
@@ -86,6 +86,9 @@ function snapshotCurrent(live: RawConfig): RawConfig | null {
   // These optional workflow switches must also be removable.
   for (const key of switches) {
     if (!(key in snapshot.comfy)) delete updated.comfy?.[key]
+  }
+  if (updated.comfy?.pass2 && !snapshot.comfy.pass2?.clipType) {
+    for (const key of ['clipType', 'clip', 'vae'] as const) delete updated.comfy.pass2[key]
   }
   return {
     ...live,
@@ -121,7 +124,6 @@ export function commitDrawingPresetTransaction(
     loras: Array.isArray(c.loras) ? c.loras.map(l => ({ ...l })) : [],
     arch: c.arch || '',
     accel: c.accel !== false,
-    krea2: c.krea2 === true,
   }
   if (c.directSlg != null) comfy.directSlg = cfxDirectSlg(c)
   else delete comfy.directSlg

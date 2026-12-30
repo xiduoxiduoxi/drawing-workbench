@@ -23,9 +23,13 @@ function renderCharLock() {
   }
   const inp = $('#charLock');
   if (inp && inp.value !== (cfg.charLock || '')) inp.value = cfg.charLock || '';
-  syncCharTools();
 }
-$('#charLock').addEventListener('input', e => { cfg.charLock = e.target.value; saveCfg(); renderCharLock(); renderFinal(); });
+$('#charLock').addEventListener('input', e => {
+  cfg.charLock = e.target.value;
+  if (!cfg.charLock.trim() || !activeCharId(cfg.charLock)) clearLockedChar();
+  saveCfg(); renderCharLock(); renderFinal();
+  if ($('#drawerChar').classList.contains('on')) renderCharGrid();
+});
 
 /* 锁定框可以像「需求」那样拖高；把拖出来的高度记住，下次打开还是这么大。
    （textarea 的 resize 不触发任何事件，只能靠 ResizeObserver 盯高度变化） */
@@ -58,16 +62,12 @@ $('#charLock').addEventListener('input', e => { cfg.charLock = e.target.value; s
   });
 })();
 $('#btnCharClear').addEventListener('click', () => {
+  clearLockedChar();
   cfg.charLock = ''; $('#charLock').value = ''; saveCfg(); renderCharLock(); renderFinal();
   if ($('#drawerChar').classList.contains('on')) renderCharGrid();
   toast('已清空锁定词');
 });
-$('#btnCharLib').addEventListener('click', () => {
-  renderCharNav(); renderCharGrid(); showDrawer('#drawerChar');
-  toast(charMode() === 'lock'
-    ? '点角色 = 写进上面的「锁定角色」框（出图必带）；再点一次取消'
-    : '当前是「加入正向」模式；要固定角色请切到「加入锁定词」', 4200);
-});
+$('#btnCharLib').addEventListener('click', () => openCharPicker(null));
 
 
 const sizePresetsEl = $('#sizePresets');
@@ -171,7 +171,36 @@ function toggleSeedLock(force) {
     toast(`新 seed ${cfg.seed}（已锁定）`, 2200);
   });
 })();
-/* 选词中这颗按钮就是中断键（跟「出图 / ■ 中断」同一套语义）：忙的时候只掐主工作台自己发起的那一轮 */
+$$('.request-modes button').forEach(button => button.addEventListener('click', () => {
+  setRequestMode(button.dataset.request);
+  if (requestMode === 'follow') $('#follow').focus();
+  if (requestMode === 'swap') $('#swapRequest').focus();
+}));
+/* 角色库借选不改锁定框。手工改动过的人物描述也不随服装选项重填。 */
+(() => {
+  const input = $('#swapPerson');
+  let picked = null;
+  function swapTags(c) {
+    const tags = $('#requestSwap input[value="replace"]').checked ? c.tg : charBodyTags(c);
+    const names = charTrigParts(c);
+    return uniqJoin((names.length ? names : [c.en || c.name]).concat(tags));
+  }
+  function fillPerson() {
+    if (picked) input.value = swapTags(picked).join(', ');
+  }
+  input.addEventListener('input', () => { picked = null; });
+  $$('input[name="swapOutfit"]').forEach(el => el.addEventListener('change', fillPerson));
+  $('#btnSwapLibrary').addEventListener('click', () => {
+    openCharPicker(c => {
+      picked = c;
+      fillPerson();
+      hideDrawers();
+      input.focus();
+    }, null, swapTags);
+    $('#charSearch').focus();
+  });
+})();
+/* 提示词操作只在交稿成功后入队；忙时保留一个主工作台中断键。 */
 $('#btnGenPrompt').addEventListener('click', () => {
   if (aiBusy) {
     if (aiOwner === 'main') aiStopNow('main');
@@ -181,31 +210,34 @@ $('#btnGenPrompt').addEventListener('click', () => {
   genPrompt(false);
 });
 $('#btnFollow').addEventListener('click', () => genPrompt(true));
-const btnFollowBothEl = $('#btnFollowBoth');
-if (btnFollowBothEl) btnFollowBothEl.addEventListener('click', async () => {
-  if (genBusy) { toast('正在出图中：先等这轮跑完，或点「■ 中断」'); return; }
+async function promptAndDraw(follow) {
   if (aiBusy)  { toast('正在生成提示词，等这轮跑完再点'); return; }
-  await genPrompt(true);
-  if (!lastPromptOk) return;
-  if (genBusy) { toast('出图已在跑，这轮不重复提交'); return; }
-  if (!composeShot().trim()) { toast('提示词是空的，这轮没出图'); return; }
-  generateImage();
-});
-$('#follow').addEventListener('keydown', e => {
-  if (e.key === 'Enter' && !e.shiftKey && !e.isComposing && e.keyCode !== 229) {
+  await genPrompt(follow);
+  if (lastPromptOk) generateImage();
+}
+$('#btnBoth').addEventListener('click', () => promptAndDraw(false));
+$('#btnFollowBoth').addEventListener('click', () => promptAndDraw(true));
+$$('#follow, #swapRequest, #swapPerson').forEach(input => input.addEventListener('keydown', e => {
+  if (e.key === 'Enter' && !e.shiftKey && !e.ctrlKey && !e.metaKey && !e.altKey && !e.isComposing && e.keyCode !== 229) {
     e.preventDefault();
-    genPrompt(true);
+    if (!e.repeat && !aiBusy) genPrompt(true);
   }
-});
-/* 出图/中断同一颗按钮：只掐主工作台自己的出图；Esc 按当前所在视图只中断本视图任务 */
-$('#btnGenImage').addEventListener('click', () => {
-  if (genBusy) {
-    if (genOwner === 'main') abortGen();
-    else toast('剧情连图正在出图，请等其完成或在剧情连图里中断');
-    return;
-  }
-  generateImage();
-});
+}));
+$('#btnGenImage').addEventListener('click', () => generateImage());
+$('#btnAbortAll').addEventListener('click', abortAllGen);
+/* 未构建的页面没有 globalShortcuts，沿用同一套焦点分流。 */
+window.addEventListener('keydown', e => {
+  if (window.__WB_MODERN__ || e.key !== 'Enter' || !(e.ctrlKey || e.metaKey) || e.altKey ||
+      e.defaultPrevented || e.isComposing || e.keyCode === 229 || mainView !== 'work' ||
+      document.querySelector('.drawer.on, #lightbox.on, dialog[open]')) return;
+  e.preventDefault();
+  e.stopPropagation();
+  if (e.repeat) return;
+  const focus = document.activeElement;
+  const id = focus?.closest('#follow, #requestSwap') || (e.shiftKey && requestMode !== 'new') ? '#btnFollowBoth' : e.shiftKey ? '#btnBoth'
+    : focus?.matches('#req, #charLock') ? '#btnGenPrompt' : '#btnGenImage';
+  $(id).click();
+}, true);
 document.addEventListener('keydown', e => {
   if (e.key !== 'Escape' || e.defaultPrevented) return;
   if ($('#lightbox').classList.contains('on')) return;
@@ -215,19 +247,6 @@ document.addEventListener('keydown', e => {
     if (typeof cmHelperBusy !== 'undefined' && cmHelperBusy && aiOwner === 'comic_helper') { aiStopNow('comic_helper'); return; }
     return;
   }
-  if (genBusy && genOwner === 'main') abortGen();
-});
-/* 选词 + 出图：只认「这一轮真的交稿了」，不再看 ST.pos.length。
-   MOSS 流派正文在 ST.caption（ST.pos 会被清成 []），旧判断必然跳过出图；
-   Anima 流派里 AI 失败 / 中断 / 重写被打回时 ST.pos 还是旧值，旧判断要么静默不出、要么拿上一轮的词出图。 */
-$('#btnBoth').addEventListener('click', async () => {
-  if (genBusy) { toast('正在出图中：先等这轮跑完，或点「■ 中断」'); return; }
-  if (aiBusy)  { toast('正在生成提示词，等这轮跑完再点'); return; }
-  await genPrompt(false);
-  if (!lastPromptOk) { toast('选词没成功交稿，这轮没出图（看左栏提示）', 3600); return; }
-  if (genBusy) { toast('出图已在跑，这轮不重复提交'); return; }
-  if (!composeShot().trim()) { toast('提示词是空的，这轮没出图'); return; }
-  generateImage();
 });
 
 /* 风格倾向 */
@@ -308,6 +327,8 @@ function migrateLegacy() {
 let wbHydrating = true;
 function init() {
   migrateLegacy();
+  $('#drawerChar').inert = true;
+  charReady = loadLocalChars().finally(() => { $('#drawerChar').inert = false; });
   applyTheme();
   if (ST.req !== undefined) $('#req').value = ST.req;
   else fillReqTpl();
@@ -323,16 +344,16 @@ function init() {
   renderTplNav();
   renderCharLock();
   if (typeof comicOnOpen === 'function') comicOnOpen();
-  setHistMode(histMode, true);   // 记住上次的历史视图；磁盘扫描等本地服务地址确定后再做
+  applyHistThumb();
   renderLogN();    // 顶栏「日志」上的条数
   renderReqHisN(); // 「需求 · 历史」上的条数
-  applyMidSplit(cfg.midSplit);   // 出图 / 本次历史 的上下占比
+  applyMidSplit(cfg.midSplit);   // 出图 / 历史文件 的上下占比
   syncSetForm();   // 设置表单开局就与 cfg 对齐（以前要等点开设置才回填）
   // 自动探测 ComfyUI（静默）
   setTimeout(async () => {
     await adoptServedBase();
     if (wbServerOk) agentStart();
-    if (histMode === 'files') loadHistDays();   // 同源地址确定后再扫保存目录
+    loadHistDays();   // 同源地址确定后再扫保存目录
     if (await comfyPing(true)) loadComfyMeta();
   }, 400);
 }
@@ -343,28 +364,31 @@ wbHydrating = false;
 document.addEventListener('DOMContentLoaded', () => {
   const host = $('#wb-topbar-root');
   if (!host || window.__WB_MODERN__ || host.childElementCount) return;
-  const labels = { work: '工作台', comic: '剧情连图', rev: '图片反推', lib: '词库', tpl: '模板',
-    char: '角色', cfx: '生图配置', ctx: '上下文配置', set: 'AI 与设置', eng: '破甲 / 防截断', log: '日志' };
-  host.innerHTML = '<div class="topbar"><div class="brand"><span class="logo"></span><b>绘图工作台</b></div>'
+  const labels = { work: '工作台', comic: '剧情连图', rev: '图片反推',
+    char: '角色库', cfx: '生图配置', ctx: '上下文配置', set: 'AI 与设置', eng: '破甲 / 防截断', log: '日志' };
+  host.innerHTML = '<div class="topbar"><div class="brand"><span class="logo"></span><div><b>绘图工作台</b><small id="libStat"></small></div></div>'
     + '<nav class="tabs">' + Object.entries(labels).map(([v, label]) =>
       '<button data-view="' + v + '">' + label + '</button>').join('') + '</nav>'
     + '<div class="wrap-comfy"><button class="status" id="comfyStatus"><span class="dot"></span><span></span></button>'
-    + '<button id="btnStartComfy" hidden></button><div class="comfy-pop" id="comfyPop">'
+    + '<button id="btnStartComfyClean" hidden>纯净启动</button>'
+    + '<button id="btnStartComfy" hidden>省内存启动</button><div class="comfy-pop" id="comfyPop">'
     + '<div class="cp-head">ComfyUI 连接<button id="btnCpClose" aria-label="关闭">×</button></div>'
     + '<div class="cp-body"><code id="cpAddr"></code><div id="cpDiag"></div><div id="cpActs"></div>'
     + '<div class="cp-tip" id="cpTip"></div></div></div></div>'
     + '<button id="btnTheme" class="icon-btn" aria-label="切换深色/浅色"></button></div>';
   const sync = () => {
     const s = topbarSync.getSnapshot();
+    $('#libStat').textContent = s.charCount + ' / ' + LOCAL_CHAR_MAX + ' 角色';
     host.querySelectorAll('[data-view]').forEach(b => b.classList.toggle('on', b.dataset.view === (s.activeDrawer || s.mainView)));
     $('#btnTheme').textContent = s.theme === 'dark' ? '☀' : '☾';
     $('#comfyStatus .dot').className = 'dot ' + s.comfyStatus;
     $('#comfyStatus span:last-child').textContent = s.comfyText;
     $('#comfyPop').classList.toggle('on', s.comfyPopOpen);
-    const start = $('#btnStartComfy');
-    start.hidden = !s.comfyStartAvailable || s.comfyStatus === 'ok';
+    const start = $('#btnStartComfy'), clean = $('#btnStartComfyClean');
+    clean.hidden = !s.comfyCleanStartAvailable || s.comfyStatus === 'ok' || !!s.comfyStarting;
+    start.hidden = (!s.comfyStartAvailable && !s.comfyStarting) || s.comfyStatus === 'ok';
     start.disabled = !!s.comfyStarting;
-    start.textContent = s.comfyStarting || '启动';
+    start.textContent = s.comfyStarting || '省内存启动';
   };
   sync();
   topbarSync.subscribe(sync);
@@ -377,6 +401,7 @@ document.addEventListener('DOMContentLoaded', () => {
     else if (b.id === 'comfyStatus') onComfyStatusClick();
     else if (b.id === 'btnCpClose') onCpCloseClick();
     else if (b.id === 'btnStartComfy') onStartComfyClick();
+    else if (b.id === 'btnStartComfyClean') onStartComfyClick('clean');
   });
 }, { once: true });
 
@@ -396,11 +421,12 @@ window.WB = { cfg, ST, TAGS, TPLS, CHARS, searchTags, addPos, addNeg, renderChip
   comfyDiagnose, comfyPing, loadComfyMeta, adoptServedBase, comfyUrl, comfyRawUrl, comfyMode, comfyIsRemote, comfyIsLocal, syncComfySrv, enumCache, saveCfg, flushSave,
   preflightWorkflow, applyPlaceholders, enumSpecOf, fmtIssues,
   charLockList, autoSaveImages, svcPost, renderImages, renderCharLock, generateImage, composeShot, composeNeg,
-  toggleCharLock, charInsertList, charBodyTags, charFill, charLockHas,
-  renderCharGrid, renderCharNav, charMode,
+  toggleCharLock, charInsertList, charBodyTags, charLockText, charLockHas,
+  renderCharGrid, renderCharNav, clearLockedChar,
   applyMidSplit, backfillMeta, openLightbox, closeLightbox, appendShot, clearShots,
-  shotsAsItems, histItems, allHistItems, renderHistory,
-  setHistMode, loadHistDays, renderHistFiles, histFileItems,
+  shotsAsItems, histItems, allHistItems, loadHistDays, renderHistFiles, histFileItems,
+  // 保留旧脚本的入口，历史面板现在只显示磁盘文件。
+  renderHistory: renderHistFiles, setHistMode: loadHistDays,
   shotLoras, stackLoras, backfillLoraStack, renderLbLora,
   renderLbReq, backfillReqMeta,
   /* 灯箱当前那张（回归脚本要验「历史文件从 PNG 读出的 meta」） */
@@ -486,3 +512,13 @@ window.WB = { cfg, ST, TAGS, TPLS, CHARS, searchTags, addPos, addNeg, renderChip
   cmCompilerSystem, cmAiOutline, cmAiLockChars, cmAiStoryboard, cmAiNextBatch,
   cmOverrideOf, cmRenderAiOpts, cmNegForPrompt, cmOpenLightbox, cmExportTxt, cmExportMd, saveComic,
   comfyRunOne, comfyAbortCurrent };
+/* 保持旧版 WB 的枚举契约，队列操作通过属性直接调用。 */
+Object.defineProperties(window.WB, {
+  LOCAL_CHAR_MAX: { value: LOCAL_CHAR_MAX }, localChars: { value: localChars },
+  loadLocalChars: { value: loadLocalChars }, saveLocalChars: { value: saveLocalChars },
+  activeCharId: { value: activeCharId }, parseCharLock: { value: parseCharLock },
+  recordGeneratedCharacter: { value: recordGeneratedCharacter }, searchChars: { value: searchChars },
+  charMatches: { value: charMatches }, openCharEditor: { value: openCharEditor },
+  abortGen: { value: abortGen }, abortAllGen: { value: abortAllGen },
+  cancelGenJob: { value: cancelGenJob }, genQueueState: { value: genQueueState }
+});

@@ -320,7 +320,8 @@ function renderAiPresets() {
   if (typeof revRenderOpts === 'function') { revRenderOpts(); if (typeof revSyncStat === 'function') revSyncStat(); }
   if (typeof cmRenderAiOpts === 'function') cmRenderAiOpts();
 }
-/* 接口类型切换时，地址/模型两栏的含义完全不同，连提示一起换 */
+const GEMINI_DEFAULT_MODEL = 'gemini-4-neon';
+
 /* 切接口类型 / 切预设时，把「明显不属于这一侧」的地址和模型换掉。
    典型场景：从 OpenAI 预设直接切 Gemini，「区域 / 域名」栏还留着 https://api.deepseek.com ——
    快速模式会照着这个域名发请求（必然失败），完整版本只是碰巧被 geminiRegion() 兜成 global。
@@ -339,7 +340,7 @@ function aiKindFix(kind) {
   if (g) {
     if (base && !google && !region && knownOpenAI) { cfg.ai.base = 'global'; msgs.push('地址'); }
     if (!model || !/gemini/i.test(model)) {
-      cfg.ai.model = aiAuth() === 'sa' ? 'gemini-4-argon' : 'gemini-3.8-flash';
+      cfg.ai.model = aiAuth() === 'sa' ? GEMINI_DEFAULT_MODEL : 'gemini-3.8-flash';
       msgs.push('模型');
     }
   } else {
@@ -366,9 +367,9 @@ function applyAiKindUi() {
   const b = $('#setAiBase');
   if (b) b.placeholder = g ? 'global（留空即可）' : 'https://api.deepseek.com';
   const mt = $('#setAiModelTip');
-  if (mt) mt.textContent = local ? '留空使用 Codex 默认模型' : g ? '例 gemini-4-carbon / gemini-4-hydrogen（下面有速选）' : '例 deepseek-chat / gpt-4o-mini';
+  if (mt) mt.textContent = local ? '留空使用 Codex 默认模型' : g ? `例 ${GEMINI_DEFAULT_MODEL} / gemini-helium（下面有速选）` : '例 deepseek-chat / gpt-4o-mini';
   const mm = $('#setAiModel');
-  if (mm) mm.placeholder = local ? 'Codex 默认' : g ? 'gemini-4-hydrogen' : 'deepseek-chat';
+  if (mm) mm.placeholder = local ? 'Codex 默认' : g ? GEMINI_DEFAULT_MODEL : 'deepseek-chat';
   const rowP = $('#aiProjectRow');
   if (rowP) rowP.style.display = g ? '' : 'none';
   const rowA = $('#aiAuthRow');

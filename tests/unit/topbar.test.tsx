@@ -22,7 +22,7 @@ beforeAll(() => {
     new Script(readFileSync(file, 'utf8'), { filename: file }).runInContext(jsdom.getInternalVMContext())
   }
   // Vitest may expose a separate global proxy around the underlying jsdom window.
-  for (const name of ['__WB_TOPBAR_SYNC__', 'WB_TAGS', 'WB_TEMPLATES', 'WB_CHARACTERS',
+  for (const name of ['__WB_TOPBAR_SYNC__',
     'openDrawerByView', 'toggleTheme', 'onStartComfyClick', 'onComfyStatusClick', 'onCpCloseClick', 'onComfyAction']) {
     vi.stubGlobal(name, Reflect.get(win, name))
   }
@@ -41,10 +41,17 @@ afterAll(() => {
 
 it('mounts three zones and persists only an explicit theme change', () => {
   const writes = vi.spyOn(win.Storage.prototype, 'setItem')
-  expect(win.localStorage.length).toBe(0)
+  expect(Object.keys(win.localStorage)).toEqual(['wb_local_chars'])
   renderBar()
   expect(host().querySelector('.wb-topbar')?.children).toHaveLength(3)
-  expect(host().querySelector('#libStat')?.textContent).toContain(win.WB_TAGS!.length + ' 标签')
+  const stat = host().querySelector('#libStat')!
+  expect(stat.textContent).toBe('50 / 100 角色')
+  expect(within(host()).queryByText('素材库')).toBeNull()
+  expect(host().querySelector('[data-view="lib"], [data-view="tpl"]')).toBeNull()
+  expect(within(host()).getByRole('button', { name: '角色库' }).dataset.view).toBe('char')
+  act(() => win.__WB_TOPBAR_SYNC__!.update({ charCount: 49 }))
+  expect(stat.textContent).toBe('49 / 100 角色')
+  act(() => win.__WB_TOPBAR_SYNC__!.update({ charCount: 50 }))
   expect(writes).not.toHaveBeenCalled()
   fireEvent.click(screen.getByRole('button', { name: '切换深色/浅色' }))
   expect(writes).toHaveBeenCalledTimes(1)
@@ -58,7 +65,7 @@ it('mounts three zones and persists only an explicit theme change', () => {
 it('switches the real workspaces and opens direct actions once', () => {
   renderBar()
   const open = vi.spyOn(window, 'openDrawerByView')
-  for (const view of ['comic', 'work', 'rev', 'cfx']) {
+  for (const view of ['comic', 'work', 'rev', 'char', 'cfx']) {
     open.mockClear()
     const button = host().querySelector('[data-view="' + view + '"]')! as HTMLButtonElement
     fireEvent.click(button)
@@ -77,14 +84,10 @@ it('switches the real workspaces and opens direct actions once', () => {
 
 it('routes all menu entries and keeps counts live across portal opens', () => {
   renderBar()
-  for (const view of ['lib', 'tpl', 'char', 'ctx', 'set', 'eng', 'log']) {
-    const material = ['lib', 'tpl', 'char'].includes(view)
-    const button = within(host()).getByRole('button', { name: material ? '素材库' : /^配置/ })
+  for (const view of ['ctx', 'set', 'eng', 'log']) {
+    const button = within(host()).getByRole('button', { name: /^配置/ })
     enter(button)
     const menu = screen.getByRole('menu')
-    if (material) {
-      for (const id of ['tabLibN', 'tabTplN', 'tabCharN']) expect(Number(menu.querySelector('#' + id)?.textContent)).toBeGreaterThan(0)
-    }
     if (view === 'log') {
       expect(menu.querySelector('#tabLogN')).toBeNull()
       act(() => win.__WB_TOPBAR_SYNC__!.update({ logCount: 7 }))
@@ -96,6 +99,25 @@ it('routes all menu entries and keeps counts live across portal opens', () => {
     escape()
     expect(win.__WB_MODERN__?.ui.activeDrawer).toBeNull()
   }
+})
+
+it('offers only available launchers and locks both during startup', () => {
+  const bridge = win.__WB_TOPBAR_SYNC__!
+  bridge.update({ comfyStartAvailable: true, comfyCleanStartAvailable: true, comfyStatus: 'bad' })
+  renderBar()
+  const trigger = within(host()).getByRole('button', { name: '启动 ComfyUI' })
+  const start = vi.spyOn(window, 'onStartComfyClick').mockResolvedValue(undefined)
+  enter(trigger)
+  fireEvent.click(screen.getByRole('menuitem', { name: '纯净启动' }))
+  expect(start).toHaveBeenCalledExactlyOnceWith('clean')
+  act(() => bridge.update({ comfyStarting: '启动中…' }))
+  expect(trigger.hasAttribute('disabled')).toBe(true)
+  act(() => bridge.update({ comfyStarting: '', comfyCleanStartAvailable: false }))
+  enter(trigger)
+  expect(screen.queryByRole('menuitem', { name: '纯净启动' })).toBeNull()
+  fireEvent.click(screen.getByRole('menuitem', { name: '省内存启动' }))
+  expect(start).toHaveBeenLastCalledWith('memory')
+  start.mockRestore()
 })
 
 it('replays pre-mount status, hides start on connection and retains diagnostic nodes', () => {

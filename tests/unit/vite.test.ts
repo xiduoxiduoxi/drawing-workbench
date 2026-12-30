@@ -19,7 +19,9 @@ function classicScripts(html: string) {
 
 function checkPage(html: string) {
   expect(classicScripts(html)).toEqual(classicScripts(source))
-  expect(classicScripts(html).filter(src => src.startsWith('js/'))).toHaveLength(20)
+  const js = classicScripts(html).filter(src => src.startsWith('js/'))
+  expect(js).toHaveLength(21)
+  expect(js[js.indexOf('js/drawers.js') - 1]).toBe('js/char-presets.js')
   expect(classicScripts(html).filter(src => src.startsWith('data/'))).toHaveLength(8)
   expect(html).toContain('<header id="wb-topbar-root" class="topbar-host"></header>')
   expect(html).not.toContain('id="btnTheme"')

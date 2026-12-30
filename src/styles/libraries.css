@@ -36,19 +36,17 @@
   transition: background-color var(--dur-fast), border-color var(--dur-fast);
 }
 #libGrid .t code { font-size: 12px; }
-#libGrid .t span, #tplList .tpl .n, #charGrid .card small { color: var(--muted); font-size: 11.5px; }
-#tplList .tpl h4, #charGrid .card b { color: var(--txt); font-size: 13px; line-height: 1.5; }
+#libGrid .t span, #tplList .tpl .n { color: var(--muted); font-size: 11.5px; }
+#tplList .tpl h4 { color: var(--txt); font-size: 13px; line-height: 1.5; }
 #tplList .tpl .raw { font-size: 12px; line-height: 1.6; max-height: 4.8em; }
 #tplList .tpl .acts { margin-top: 10px; }
-#charGrid .card { min-width: 0; padding: 10px 11px; }
-#charGrid .card small { display: block; margin-top: 3px; line-height: 1.45; }
-#charGrid .card .mono { font-size: 11px !important; color: var(--muted) !important; }
+#charGrid { grid-auto-rows: max-content; min-height: 0; }
+/* Portrait cards use an outline, so the name needs no space for the old lock label. */
+#charGrid .char-meta b { padding-right: 0; }
 #charGrid [data-more] { overflow-anchor: none; min-height: 34px; }
-#tplList .tpl:hover, #charGrid .card:hover, #libGrid .t:hover { border-color: var(--accent); box-shadow: var(--shadow-md); }
-#charGrid .card.locked { --selection: var(--ok); }
-#charGrid .card:is(.picked, .locked), #libGrid .t.on {
+#tplList .tpl:hover, #libGrid .t:hover { border-color: var(--accent); box-shadow: var(--shadow-md); }
+#libGrid .t.on {
   border-color: var(--selection, var(--accent));
   background: color-mix(in srgb, var(--selection, var(--accent)) 10%, var(--panel));
   box-shadow: inset 3px 0 var(--selection, var(--accent));
 }
-#charGrid .card.locked::after { top: 12px; right: 9px; font-size: 11px; }

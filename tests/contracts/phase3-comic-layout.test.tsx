@@ -4,7 +4,7 @@ import { bootPage, disposePage, page } from '../legacyPage'
 
 afterAll(disposePage)
 
-it('mounts the real controls without writes and publishes only saved comic pages', async () => {
+it('mounts the real controls with only the initial character seed and publishes only saved comic pages', async () => {
   const writes = vi.spyOn(page.Storage.prototype, 'setItem')
   bootPage()
   vi.stubGlobal('window', page)
@@ -13,10 +13,12 @@ it('mounts the real controls without writes and publishes only saved comic pages
   const click = (selector: string) => fireEvent.click(el(selector))
   const strip = () => el('#mainComic .cm-bar .cm-progress').textContent
   expect(Object.keys(Reflect.get(page, 'WB'))).toHaveLength(417)
-  expect(document.querySelectorAll('.drawer-head .library-switch')).toHaveLength(3)
-  await act(async () => page.openDrawerByView('char'))
-  click('#charGrid [data-more="1"]')
-  expect(document.querySelectorAll('#charGrid [data-char]')).toHaveLength(240)
+  expect(writes.mock.calls.map(([key]) => key)).toEqual(['wb_local_chars'])
+  writes.mockClear()
+  expect(document.querySelector('.library-switch')).toBeNull()
+  click('.wb-center [data-view="char"]')
+  expect(document.querySelectorAll('#charGrid [data-char]')).toHaveLength(50)
+  expect(el('#libStat').textContent).toBe('50 / 100 角色')
   await act(async () => page.openDrawerByView('comic'))
   expect(strip()).toContain('扩写 0/1')
   const dialog = el('#layoutDialog') as HTMLDialogElement

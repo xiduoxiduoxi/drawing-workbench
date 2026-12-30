@@ -101,6 +101,16 @@ describe('PNG workflow metadata', () => {
     expect(wfMetaOfPrompt(txt, { name: 'renamed.png', w: 960, h: 1440 })?.sampleStage).toBe(2)
   })
 
+  it('reads a different second-pass model and encoders from the submitted workflow', () => {
+    const pass2 = { enabled: true, sel: 'unet:second', clip: 'second-clip', clipType: 'other', vae: 'second-vae' }
+    const graph = cfxMossSftGraph('lake', 'fog', 123, 1, {}, {
+      comfy: { arch: 'mossSft', sel: 'unet:first', pass2 }, params: {},
+    })
+    expect(wfMetaOfPrompt(JSON.stringify(graph), { name: 'wb_moss_00001.png' })).toMatchObject({
+      base: 'unet:first', sampleStage: 2, pass2, pos: 'lake', neg: 'fog',
+    })
+  })
+
   it('distinguishes incomplete chunks, invalid signatures and unsupported workflows', () => {
     const { bytes, idat } = png(ks)
     expect(pngTextParse(bytes.subarray(0, 7)).done).toBe(false)

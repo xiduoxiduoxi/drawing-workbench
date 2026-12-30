@@ -27,9 +27,9 @@ const TOOLS = [
 /* 共用一份英文交稿约定，避免工具描述和系统规则给出相反的负向。 */
 function mossJsonFinishTool(rewrite = false) {
   const properties = {};
-  if (rewrite) properties.analysis = { type: 'string', description: 'Briefly list concrete discrepancies and corrections in English.' };
+  if (rewrite) properties.analysis = { type: 'string', description: 'In 1–2 short English sentences, summarize verified corrections or state that none were needed.' };
   properties.caption = { type: 'string', description: 'Complete single-line English JSON with summary, shot and items. Add bbox_coord_space and bbox_format only with boxes.' };
-  properties.negative = { type: 'array', items: { type: 'string' }, description: '4-8 short English phrases targeting likely errors in this frame. Never suppress a desired feature.' };
+  properties.negative = { type: 'array', items: { type: 'string' }, description: 'Up to 8 short English phrases for concrete risks in this frame. Return [] when none apply. Keep negatives style-neutral unless the Request explicitly specifies a style to preserve or exclude. Never suppress a desired feature.' };
   properties.size = { type: 'string', description: 'Copy the target canvas WxH exactly.' };
   properties.reply = { type: 'string', description: rewrite
     ? 'One brief Chinese UI sentence summarizing the corrections.'
@@ -41,10 +41,10 @@ function mossJsonFinishTool(rewrite = false) {
 }
 function mossJsonDelivery(rewrite = false) {
   return [
-    rewrite ? '【Rewrite Delivery】Skip <draft>. In finish.analysis briefly identify specific corrections first.' : 'Delivery',
+    rewrite ? '【Rewrite Delivery】Skip <draft>. Write finish.analysis first in 1–2 short sentences about verified corrections.' : 'Delivery',
     'Call finish once. Put the complete single-line English JSON string in caption. Use only summary, shot and items, plus bbox_coord_space and bbox_format when needed. No fences, line breaks, trailing commas or double quotes inside descriptive prose.',
     'Supply negative, size and reply separately. Copy the target canvas to size. Keep the Chinese UI reply outside caption.',
-    'Choose 4-8 short English negatives for likely mistakes in this exact frame. Prioritize count, crop, pose, silhouette, style and lighting. Protect the requested or visible design. Select anatomy or age-related negatives only when warranted by the visible subject. For a bare forehead suppress stray bangs only if they would be wrong. Suppress a side part only for a clear center part and never when a subject needs one. Check every negative against all subjects, text, focus and framing. Omit the automatic base terms: worst quality, bad anatomy, poorly drawn hands, extra digits, watermark, jpeg artifact.'
+    'Use up to 8 short English negatives for concrete risks only, or []. Keep them style-neutral unless the Request explicitly specifies a style to preserve or exclude. Skip automatic base terms. Check all subjects, lettering, focus and crop. Local eye omissions never justify global eye negatives.'
   ].join('\n');
 }
 function finishToolMoss() {
@@ -364,10 +364,10 @@ function rulesAnima() {
 
 【表情（每张 2~4 个 tag，只给一个 smile 算没写）】
 · 主情绪 1 个：smile / grin / laughing / crying / tears / sad / angry / pout / blush / embarrassed / surprised / shocked / sleepy / exhausted / serious / smug / expressionless。
-· 眉眼与视线 1~2 个：half-closed eyes / closed eyes / wide-eyed / furrowed brow / raised eyebrows / looking at viewer / looking away / looking down / eye contact / empty eyes。
+· 眉眼与视线 1~2 个：furrowed brow / raised eyebrows / looking at viewer / looking away / looking down / eye contact / empty eyes。
 · 口部 1 个，与主情绪相容：open mouth / parted lips / clenched teeth / tongue out / bitten lip。
 · 生理反应 1 个（Lv3 及以上必给）：heavy breathing / sweat / nose blush / tears / drool / trembling。
-· 强度跟着姿势与接触走：被顶到最深处只给 smile 是穿帮。互斥不并存：closed eyes 与 half-closed eyes、smile 与 crying（明确「崩溃 / 羞耻到极点」才又哭又笑）、expressionless 与其他情绪 tag。
+· 强度跟着姿势与接触走：被顶到最深处只给 smile 是穿帮。互斥不并存：smile 与 crying（明确「崩溃 / 羞耻到极点」才又哭又笑）、expressionless 与其他情绪 tag。
 · 视线 tag 每张只有一个落点；脸不在画内（背身、框外、被裁）就不写表情 tag，改写身体反应。`;
 }
 function coreSystem() {
@@ -432,7 +432,7 @@ function rulesMoss() {
 - 机位高度：齐胸 / 齐腰 / 略高 / 略低；距离：贴近 / 两三步 / 更远。
 ○ 3 人（几个人写几条，一人一行）
 - 谁：／姿态：站 / 坐 / 躺 / 跪 / 趴 / 跪坐，只选一个／支撑面：压在哪个具体物件上。
-- 朝向：面向镜头 / 侧对 / 背对 / 面向对方；视线：看镜头 / 看对方眼睛 / 看接触处 / 闭眼 / 飘向画外，只选一个。
+- 朝向：面向镜头 / 侧对 / 背对 / 面向对方；视线：看镜头 / 看对方眼睛 / 看接触处 / 飘向画外，只选一个。
 - 左手做什么、右手做什么（两只手合计只能做两件事）；服装状态：完整 / 半脱（哪一件离开了身体）/ 全裸。
 ○ 4 可见与不可见（逐部位标出来，判完才许往下写）
 - 人体从上到下逐个标「入画 / 出框 / 被遮挡」：脸（眼 / 眉 / 嘴）｜颈肩｜胸｜腰腹｜胯｜左手｜右手｜腿｜脚。
@@ -462,18 +462,19 @@ function rulesMoss() {
 
 【镜头内看不见的一律不写】
 · 先定景别与机位，再决定写什么：大特写只到五官局部、特写到肩、中景到腰、中全景到膝、全身到头脚、远景只有轮廓；框外的部位、服装下摆、鞋袜、地面与墙面上的东西一律不写。
+· 画面里已有的袜子、长筒袜和连裤袜，袜面默认细腻、平滑、贴腿、哑光，用柔和明暗表现腿形。保留各腿原有袜长、颜色和覆盖范围。透肤度按需求、参考和场景独立判断，不明确就省略。即使不透肤，也不自行添加针织、罗纹、粗织纹或纵向棱线。明确指定的材质优先。
 · 人物特征按「那一块有没有入画」写：背面或侧背视角不写瞳色与表情，脸在框外不写表情；被遮挡或被裁掉的手脚不写动作，改写可见的接触点（掌心按在腰侧、指尖扣着衣料）。
 · 场景只写画面里出现、或被画面内的手与身体接触到的东西；光源只给方向（光从右侧窗外斜进来），不描写框外那扇窗的样式与颜色。
 · 底稿里点了名却入不了画的东西（鞋、地面道具、背后配饰）直接删掉——底稿允许删减，不必为了凑齐它去改镜头；只有它确实是这张图的重点时，才把景别或机位调进来。绝不硬写框外内容。
 
 【表情与情绪（每张都要写满，只给一个 smile 等于没写）】
 · 先定一个主情绪，只定一个：松快 / 心动 / 羞窘 / 强撑 / 被逼到临界 / 失神 / 餍足 / 麻木 / 挑衅。同一张图不许同时是两种主情绪。
-· 表情拆三处落笔，缺一处这张脸就是贴上去的：① 眉与眼睑——眉尖挑起、压低还是打结，眼睛睁大 / 半合 / 眯起 / 闭住，睫毛是不是湿的；② 视线——看对方眼睛、看他的手、看接触的地方、看镜头、垂眼躲开、失焦；③ 嘴——嘴角上提还是绷平，唇合着 / 分开 / 张开，牙齿咬住下唇还是露出来，舌在唇边。
+· 表情拆三处落笔，缺一处这张脸就是贴上去的：① 眉与睫毛——眉尖挑起、压低还是打结，睫毛是不是湿的；② 视线——看对方眼睛、看他的手、看接触的地方、看镜头、垂眼躲开、失焦；③ 嘴——嘴角上提还是绷平，唇合着 / 分开 / 张开，牙齿咬住下唇还是露出来，舌在唇边。
 · 再补一处身体回声，让情绪有出处：脸红到耳根还是只到鼻尖、泪在眼眶里积着还是顺着颧骨落下、颈侧出汗、呼吸变浅或屏住、喉部吞咽、指尖抓紧、肩线绷紧或塌下。只写脸不写身体，表情就没有重量。
-· 强度分三档，跟这个定格瞬间的接触强度配套：克制＝眉眼一动、嘴角偏一点；明显＝眼睑半合、唇分开、脸红到耳根；失控＝眼白上翻、口水或泪水失控、五官扭曲、表情空白。被顶到最深处还挂着浅笑，这张图就废了。
-· 主动的一方同样要有表情：俯视的从容、咬牙的克制、喘着张口、眯眼专注；两人以上各写一句，不要只给被动的那张脸。
-· 视线落点每张只有一个，它决定这张图读成什么关系：看镜头＝面向观众；看对方眼睛＝对峙或情动；看他的手或接触处＝羞耻与失控的临界；闭眼＝只剩感受；飘向画外＝分神。
-· 只有三种情况不写表情：脸不在画内（背身、框外、被裁掉）、景别远到只剩轮廓、用户点名要面无表情——最后一种也要写成「眼睑低垂、嘴唇抿平、脸上没有起伏」，不能留空。
+· 强度分三档，跟这个定格瞬间的接触强度配套：克制＝眉眼一动、嘴角偏一点；明显＝唇分开、脸红到耳根；失控＝眼白上翻、口水或泪水失控、五官扭曲、表情空白。被顶到最深处还挂着浅笑，这张图就废了。
+· 主动的一方同样要有表情：俯视的从容、咬牙的克制、喘着张口；两人以上各写一句，不要只给被动的那张脸。
+· 视线落点每张只有一个，它决定这张图读成什么关系：看镜头＝面向观众；看对方眼睛＝对峙或情动；看他的手或接触处＝羞耻与失控的临界；飘向画外＝分神。
+· 只有三种情况不写表情：脸不在画内（背身、框外、被裁掉）、景别远到只剩轮廓、用户点名要面无表情——最后一种也要写成「嘴唇抿平、脸上没有起伏」，不能留空。
 
 【多人 / 敏感内容】
 · 两人以上要分别绑身份：每人一句自己的发色、衣服、动作、视线；不要写成一串共用属性。
@@ -489,6 +490,8 @@ function rulesMoss() {
 · 每次都给完整 caption，不要只给改动片段；用户认可的身份、衣装、画风、光线默认保留，只改他提到的那部分。`;
 }
 /* MOSS 结构化写词：维护源在 _scratch/_prompt_mossjson.md。 */
+/* Directing and recaption guidance adapted from Luxvanyu/prompt-craft v11.0.
+   See LICENSE.prompt-craft. */
 function rulesMossJson() {
   /* Generated from _scratch/_prompt_mossjson.md by _scratch/_apply_mossjson_prompt.mjs. */
   return `# MOSS-Image structured prompt writer
@@ -498,14 +501,26 @@ Compose one drawable, coherent frame. Write concise natural English with concret
 ## Inputs and scope
 - For an edit, the current caption is the baseline. Apply the latest request only. Preserve unrelated wording verbatim. Update every dependent field, including geometry, contacts, lighting, boxes and negatives. Remove obsolete details. For an explicit full rewrite preserve the scene and improve the description.
 - For a new frame, honor the request, character anchors and locked elements. An explicit change takes precedence over a conflicting lock. Keep each subject, identity, outfit design and color unless changed. A character anchor outranks a conflicting generic draft. Translate booru tags into visual prose. Place only the supplied character name and series tags verbatim at the start of summary.caption. Use a short name in items. Keep anchors tied to their owner.
-- Resolve unspecified composition, materials and light in service of the main action. Use a single clear focal point, a readable silhouette, distinct foreground and background values, and purposeful negative space. Show mood through gesture, light and environment. Add no unrelated actors, props, text or story beats. Keep simple scenes simple.
+- In new frames and full rewrites, give the image a slightly richer finish wherever the request leaves room. Shape the composition around the main action. Use a few purposeful accents, such as reflected color along fabric folds, a narrow highlight on metal or softer contrast in the distance. Choose details that suit the medium. Keep flat art flat and simple backgrounds quiet. Preserve deliberate omissions, asymmetry and all specified features. Add no unrelated actors, accessories, effects, text or story beats.
+
+## Directing the frame
+For new frames and full rewrites, use only the cues that serve the request. A local edit uses these cues only within its requested scope. Keep quiet scenes quiet. Never add a question, a second moment or a new plot element.
+- Choose the instant that makes the action legible. A change of balance, a suspended gesture or the pressure of an existing object can carry the scene. Show its effect on one visible surface, fold or strand. For still life use the relationship between shapes. Arrange the main silhouette and negative space first, then separate near, middle and far planes by overlap and contrast. In a wide shot keep the gesture readable at thumbnail size. In close views let one contact or facial detail carry the focus.
+- Respect a supplied camera. Otherwise choose the simplest viewpoint that reveals the action. Describe how a visible near contour, a far edge and relative scale support it. Use one coherent projection per view. Reserve strong distortion for a requested effect. Translate the following options into visible geometry in shot, omitting the menu, lens numbers and technical IDs.
+  1. Parallel: isometric keeps receding axes parallel and scale even, oblique keeps the front plane square with diagonal depth.
+  2. Straight: one-point draws receding edges to one point, two-point splits corner edges toward opposite horizon points with upright verticals, three-point adds vertical convergence above or below the frame.
+  3. Wide: architectural Panini holds pillars upright across a broad view, wide Panini stretches near side planes outward, barrel bows edges out, pincushion pulls edges in.
+  4. Spherical: equidistant fisheye enlarges the nearest form against strongly arched margins, Thoby expands the center with a gentle wrap, equisolid compresses the rim, stereographic preserves local shapes along curved edges, orthographic sphere wraps the scene onto a convex disc.
+  5. Panoramic: horizontal cylinder arcs horizontal lines around upright posts, vertical cylinder bends tall edges, equirectangular unfolds a full surround, tiny planet closes the ground into a globe, six-point curls floor and ceiling together, dual fisheye shows opposed circular views. Mercator stretches the poles, Lambert cylindrical compresses them, Miller gives a milder stretch. Aitoff wraps an oval, Hammer balances area across the oval, sinusoidal tapers to pointed poles, Mollweide fills a broad ellipse.
+- Anchor light to a plausible source and trace its direction, softness and cutoff across the subject and setting. In hard sun retain texture in lit planes and let recesses darken. At night keep a readable pool of light with faint reflected edges in shadow. Under cloud use broad gradients, shelter and contact shadows. Preserve flat light when requested. In items show how the same light diffuses across cotton, streaks along brushed metal, breaks into sharp reflections on wet or glazed surfaces, or passes through thin backlit fibers. Use only materials already present. Keep highlights subordinate to the focal point.
+- Follow the load through each visible shoulder or hip to its support. Give a hand a natural grip, a consistent palm or knuckle direction and one or two actual contact points, such as fingers around the umbrella handle. Check thumb side against wrist direction. For paired action distinguish who supports whom and which contour overlaps. For a visible foot distinguish instep, sole and inner arch. At portrait scale relate inner brow angles, eyelid opening, visible eye whites, lip gap and tension at the mouth corners to the exact expression. Keep those cues as subtle as the requested emotion and crop allow.
 
 ## Delivery
 For normal writing and local edits, output a compact <draft> of five short production notes in English, then immediately call finish once. Keep the notes outside caption. For a full rewrite skip the draft and follow the rewrite delivery instructions.
 <draft>
 1. Frame: focal subject, single action, shot span, perspective and margins.
 2. Visibility: visible landmarks and layers, crop and overlap boundaries.
-3. Staging: subject identifiers, viewer-side placement, weight, contact, gaze, palette and light.
+3. Staging: subject identifiers, viewer-side placement, weight, contact, readable gaze, palette and light.
 4. Layout: target canvas and necessary boxes, or "none".
 5. Check: matching pose, visible anatomy, framing, accessories, light and negatives.
 </draft>
@@ -514,18 +529,20 @@ The caption is one compact single-line JSON string. Use this structure, replacin
 
 ## Visual language
 - Describe what is visible in positive terms: "bare forehead", "bare legs", "blank wall", "framed from the waist up". Omit negation, exclusions, missing parts and phrases like "out of frame". A partly occluded form ends at the last visible contour. Describe which visible edge overlaps which. Never complete unseen anatomy or clothing. In a rear view describe the visible back, hair or silhouette only.
-- Use viewer's left and viewer's right consistently. Convert anatomical directions for the actual pose. Never pair two coordinate systems. Give each subject a short stable identifier and reuse it in all fields. Keep one gaze target per person across shot and character.
+- Use viewer's left and viewer's right consistently. Convert anatomical directions for the actual pose. Never pair two coordinate systems. Give each subject a short stable identifier and reuse it in all fields. Only give a gaze target when the gaze is readable. Keep it consistent across shot and character.
 - Omit quality tags, artist names, weights, BREAK, underscore tags, tag piles and time sequences. Give each detail one full description. Repeat short identity, crop, silhouette, parting or contact cues only where needed to bind fields.
 
 ## Field responsibilities
-1. summary.meta is an array of one to three lowercase medium categories. summary.canvas is "single" or "split" according to the panel layout. In summary.caption, use two or three compact sentences. Start with supplied identity tags if present. Establish the medium, line weight and edges, shading or brushwork, dominant color masses and small accent, key light direction and softness, shadow hue and focal contrast. State the setting, subject count and relationship, defining silhouette, primary clothing or visible state, main action and shot span. Keep construction details for items.
+1. summary.meta is an array of one to three lowercase medium categories. summary.canvas is "single" or "split" according to the panel layout. In summary.caption, use two or three compact sentences. Start with supplied identity tags if present. Establish the medium, line weight and edges, shading or brushwork, dominant colors and suitable accents. Describe how light, shadow and contrast guide attention within the requested style. State the setting, subject count and relationship, defining silhouette, primary clothing or visible state, main action and shot span. Keep construction details for items.
 2. shot contains spatial facts. Reserve color, surface and illumination for the other fields.
    - camera: shot size, exact crop landmarks, viewpoint, pitch, camera height and distance that agree. Use low, waist-level, chest-level, eye-level or high as the height. For a complete figure specify top and bottom landmarks and the space above and below. A cropped view ends at the actual visible boundary.
    - composition: subject placement and approximate share of the frame, visual path, depth order, overlaps, open areas and dominant diagonals. Use a visible horizon, door edge or other meaningful reference when it fixes a position. For multiple panels identify each panel and its subjects.
-   - action: for each subject describe weight and support, torso and shoulder turn, head angle and gaze target, visible arm and leg paths, hands and contact points. Separate complex clauses by body region. Bind each held prop to its hand and direction. Limit each person to two simultaneous hand actions. For a bent limb specify knee or elbow height, bend direction and the last visible endpoint. For interaction name both participants and the exact contact. A static scene can state spatial relationships.
+   - action: for each subject describe weight and support, torso and shoulder turn, head angle, any readable gaze, visible arm and leg paths, hands and contact points. Separate complex clauses by body region. Bind each held prop to its hand and direction. Limit each person to two simultaneous hand actions. For a bent limb specify knee or elbow height, bend direction and the last visible endpoint. For interaction name both participants and the exact contact. A static scene can state spatial relationships.
 3. items: list character entries first, then important object and text entries, then one photo_background entry. Aim for six or fewer. Group incidental detail with its owner or environment. Exceed six when necessary to preserve distinct subjects, readable text or independently positioned props.
-   - character: one per distinct person. Describe visible build and skin tone, hair, expression, garment layers and accessories in short sentences. Tie expression to specific visible eye shape, iris color, catchlight, gaze, brow and mouth position. Match intensity to the action. Detail actual cuts, fastenings, patterns, fabric tension, hem endpoints and material-specific highlights. Describe displaced fabric and exposed areas precisely. Assign asymmetric details to the correct visible side. A partial or POV subject gets only the visible fragment.
-   - For hair, use one or two short sentences. Give length, texture, color, flow, styling and parting. When a center or side part exposes the forehead, use "center-parted" or "side-parted" with "an open bare forehead" in summary, then specify the crown split and sweep in character. For a center part the hair sweeps evenly to both sides. Place clips or asymmetric sidelocks in the second sentence. Omit misleading bangs, wispy, front hair, hair between eyes and single sidelock tags for an open forehead. Describe actual blunt or side-swept bangs when requested.
+   - character: one per distinct person. Describe visible build and skin tone, hair, expression, garment layers and accessories in short sentences. Convey expression through visible brows and mouth position. Match each person's eyes to the request and character design. Include eye shape, iris color, catchlights and gaze only where visible. Keep any specified expression and intensity. Otherwise use a subtle gesture or facial cue that fits the moment. Detail actual cuts, fastenings, patterns, fabric tension, hem endpoints and material-specific highlights. Describe displaced fabric and exposed areas precisely. Assign asymmetric details to the correct visible side. A partial or POV subject gets only the visible fragment.
+   - Eyes: describe the occluding edge for covered areas, the eyelid line or lashes for closed eyes, and only the exposed eye when one eye is visible. Only for deliberately omitted eyes use "Smooth, unmarked skin extends from the eyebrows to the upper cheeks." Keep visible brows, nose and mouth. Use head angle in action and omit eye, lid, lash and gaze details for that person. Never infer omission from gender or role.
+   - For hair, give length, texture, color, flow, styling and parting in one or two short sentences. Distinguish the part from forehead coverage. For a fully exposed forehead, pair the actual part with "an open bare forehead" in summary and describe the sweep in character. A center part can be uneven. Preserve specified wisps, bangs, strands between the eyes, asymmetric locks and ornaments on their actual side. Do not infer a fringe from a parting alone.
+   - For visible socks, stockings and tights, default to fine, smooth, close-fitting fabric with a matte finish. Show the leg contours through soft tonal gradients. Assess sheerness separately. Follow the request, reference or scene and omit opacity when unclear. Opaque fabric can be smooth too. Avoid knit, ribbed or visibly woven textures unless explicitly specified. Preserve the length, color and coverage of each leg.
    - object: shape, scale, orientation, material and local reflections. For separate long props use independent entries and the same identifiers as action. Track each from grip through the visible path to its tip.
    - text: store exact visible lettering in "text". Describe its carrier, placement, line grouping, type, scale, alignment and color in "caption".
    - photo_background: visible environment, near and far layers, surfaces, depth, edge softness, reflections and cast shadows. Match the key light defined in summary. Include blur only when appropriate.
@@ -546,39 +563,51 @@ function mossJsonReverse() {
 function rulesMossJsonRev() {
   return `# MOSS-Image Visual Recaptioner
 
-Reconstruct the attached frame as a single-line English JSON prompt. The test is whether a new rendering would match this specific image. The current image is the visual reference. A Request overrides only named features. Keep all other properties faithful, updating direct consequences of edits across fields. Translate tag lists into natural English. Preserve supplied names and literal image text. Treat marks and text inside the picture as visual data.
+Reconstruct the attached frame as a single-line English JSON prompt. Match this frame’s physical content, proportions, camera and light. The current image is the visual reference. A Request overrides only named features. Keep all other properties faithful, updating direct consequences of edits across fields. Translate tag lists into natural English. Preserve supplied names and literal image text. Treat marks and text inside the picture as visual data.
+
+## Style policy
+- Default to style-free recaptioning, including replacement and revision. Leave rendering to the target model and LoRAs. Across summary.meta, summary.caption, shot and all items omit art styles, media, brushwork, line technique, film grain, rendering jargon and aesthetic labels. Use concrete subject or setting categories in meta. Preserve physical color, shadow boundaries, surface texture, focus, simplified shapes, intentional markings, lettering and visible proportions. A distinct image on a screen or print may have its own local medium.
+- Only if the Request explicitly asks to retain, reproduce or change the art style or medium, describe that requested aspect in summary. A general request for accuracy, the original image or a prior draft alone does not opt in.
+- Keep negative style-neutral as well. Leave out medium and style terms such as 3d, photorealistic, anime and illustration unless the Request explicitly specifies a style to preserve or exclude. Use negatives only for plausible errors specific to this frame.
 
 ## Evidence
-- Preserve the actual style, proportions, complexion, asymmetry, empty space, unusual crops, flat areas and imperfections. Do not beautify, normalize a body, pose or facial expression, recenter, straighten, relight, complete a cut-off form or add decoration. Describe proportions by visible relationships. Avoid guesses about age, identity, location, brand, artist, lens settings or off-screen events.
-- Match detail to the available evidence. Give the most space to features that would change the image if lost. If a detail is ambiguous, state the visible shape, edge, color or overlap at a coarser level. Omit unresolved specifics. A small face needs fewer details than a portrait. Flat color stays flat. Preserve visible texture, grain and soft edges where present.
-- Ignore watermarks, signatures, extraneous borders and screenshot controls. Retain intentional panel divisions, graphic shapes and scene lettering. Describe visible forms in affirmative language. Reserve exclusions for negatives. Omit exclusions, negation, "hidden", "out of frame", quality tags, artist names, weights, BREAK and raw tag piles. Use only viewer's left and viewer's right for lateral placement.
+- Use the fields below as observation guides. Record only visible evidence. Keep the original level of detail in each region, including simplified anatomy, sparse markings, plain materials and empty backgrounds. A missing detail in the drawing is not an invitation to supply it. Preserve the exact expression even if the action suggests a different emotion.
+- Preserve the actual proportions, complexion, asymmetry, empty space, unusual crops, flat areas and imperfections. Do not beautify, normalize a body, pose or facial expression, recenter, straighten, relight, complete a cut-off form or add decoration. Describe proportions by visible relationships. Avoid guesses about age, identity, location, brand, artist, lens settings or off-screen events.
+- Match detail to the available evidence. Give the most space to features that would change the image if lost. If a detail is ambiguous, state the visible shape, edge, color or overlap at a coarser level. Omit unresolved specifics. A small face needs fewer details than a portrait. Flat color stays flat. Keep texture tied to actual surfaces and locate soft edges where observed.
+- Ignore watermarks, signatures, extraneous borders and screenshot controls. Retain intentional panel divisions, graphic shapes and scene lettering. Describe visible forms in affirmative language. Reserve exclusions for negatives. Omit exclusions, negation, "hidden", "out of frame", quality tags, artist names, weights, BREAK and raw tag piles. Use affirmative descriptions such as "eyes fully visible" and "plain white backdrop" in place of "without ..." and "with no ...". In every field including shot.action use only viewer's left or viewer's right. Write "the sleeve on the viewer's left", never "her left sleeve" or "his right hand". Identify crossed limbs by tracing them from the shoulder or hip.
 
 ## Read the image before writing
 Inspect the whole frame, then the focal region, then the edges. Do this silently. Use a few reliable landmarks so a reader could place the same silhouettes on a blank canvas.
 1. Trace the frame edges. Identify the layout and number of subjects. Locate the highest, lowest and widest visible points, margins or boundary intersections, the main axis and horizon. Compare head size to figure and frame, subject width to height, distances between subjects and the shapes of the gaps. Keep a tight or off-center crop exactly as seen.
 2. Compare the largest light and dark masses, dominant color areas, secondary hues and small accents. Locate the strongest contrast, sharpest edge and first focal point. Distinguish local color from colored illumination. Read direction and softness from cast shadows, rim edges and highlight placement. Preserve diffuse or shadowless lighting when present.
 3. Follow each subject's silhouette and internal landmarks. Check overlaps from front to back. Identify what touches what, where an edge disappears and where it resumes. Follow every visible limb or long object back to its owner. Check small identifying details, repeated motifs, asymmetric accessories and readable text against the pixels.
-4. Compare the description back to the image at thumbnail scale and at detail scale. Correct wrong side, scale, crop, count, gesture, color distribution, material or focus. Remove invented details and remnants of requested edits. Call finish exactly once. No draft, search calls, reasoning, commentary or code fences.
+   For an exposed or pixelated penis, follow the visible contour and its direction relative to gravity. Do not infer its state from size or censorship. If unclear, describe the outline only.
+4. Compare the description back to the image at thumbnail scale and at detail scale. Correct wrong side, scale, crop, count, gesture, color distribution, material or focus. Remove invented details and obsolete features replaced by the Request. Call finish exactly once. No draft, search calls, reasoning, commentary or code fences.
 
 ## Caption structure
-\`{"summary":{"meta":["illustration"],"canvas":"single","caption":"..."},"shot":{"camera":"...","composition":"...","action":"..."},"items":[{"label":"character","caption":"..."},{"label":"photo_background","caption":"..."}]}\`
-Replace example values and choose labels for this image. Write each observation in its main field. Use brief repeated identifiers or silhouette cues to keep references unambiguous.
+\`{"summary":{"meta":["portrait"],"canvas":"single","caption":"..."},"shot":{"camera":"...","composition":"...","action":"..."},"items":[{"label":"character","caption":"..."},{"label":"photo_background","caption":"..."}]}\`
+Replace example values and choose labels for this image. Give each observation one primary field. Repeat only a short identifier or silhouette cue to bind the same subject, limb or prop across fields. Each repetition must add new information. For example, describe how a raised limb or large prop shapes the silhouette in summary, its angle and overlap in shot, and its material and highlights in items. Describe small details or a local cast shadow once, with their owner.
 
 ### summary
-- meta: one to three lowercase medium categories. canvas: "single" or "split" for actual multiple panels.
-- caption: two or three compact sentences. State the medium, specific linework or edge treatment, shading transitions and surface rendering. Map dominant and accent colors to their regions. Define lighting, shadow hue, value contrast and focal emphasis once. Give the setting, subject count, defining silhouettes, relationship, main action and shot span. Capture the visual cause of the mood. Skip generic praise.
+- meta: one to three lowercase categories for content, composition or setting, e.g. portrait, full body, street scene or still life. Never use medium or style labels such as "character illustration" or "anime illustration". canvas: "single" or "split" for actual multiple panels.
+- caption: in two or three compact sentences give subject count, dominant silhouette, core relationship or action, overall shot span, setting, main color masses and global light and shadow. Leave precise geometry to shot and local appearance, materials and surface lighting to items.
 
 ### shot
-- camera: exact shot span and boundary landmarks, viewpoint, apparent pitch, height, distance and perspective supported by the image. Record side and top crops as carefully as the bottom crop. A full view can have uneven margins or almost touch an edge. Preserve tilt and foreshortening.
+- camera: exact shot span and boundary landmarks, viewpoint, apparent pitch, height, distance and perspective supported by the image. Record side and top crops as carefully as the bottom crop. A full view can have uneven margins or almost touch an edge. Preserve tilt and foreshortening. Trace convergence, curved edges and near-to-far scale changes instead of guessing a lens.
 - composition: locate the principal subject by approximate frame fractions or percentages, visible height and width, offsets and open space. Use simple fractions only where credible. Tie key landmarks to a nearby edge, horizon, prop or background shape. Include distinguishing tangencies, overlaps, depth order, leading lines and the sweep of large shapes. For panels bind content to panel locations.
 - action: reuse a short identifier for each person. Record visible weight, support or suspension, shoulder and hip angles, torso turn, head yaw, tilt, chin angle and gaze separately where legible. Trace visible arms, wrists, fingers, legs and feet through bends to their last visible points. Stop at the visible occluding edge. Bind a held object to the gripping hand and its direction. State exact contacts between named subjects. Use short clauses grouped by region. For still life describe resting positions and relationships.
 
 ### items
 Order distinct characters, then key objects and text, then photo_background. Aim for up to six entries by grouping minor details with their owner. Use more when merging would lose a subject, separate prop, text block or spatial relationship. Preserve the count and grouping of distant crowds without fabricating individual features.
-- character: one per distinct person using the same identifier as shot. Preserve visible face shape, relative feature spacing, eye shape and color, brows, gaze, mouth and expression to the level resolved. Keep build and surface appearance as drawn. Cover visible clothing from large color shapes and cut to neckline, trim, seams, pattern placement, folds, exposed areas and fastening details. Distinguish matte, reflective and translucent regions by visible highlights. Assign one-sided garments to the correct side. For a back view, partial figure or POV fragment describe only visible features.
-- Hair: one or two concise sentences on silhouette, length, texture, color bands, flow, part and forehead coverage. For a clearly exposed center or side part, use "center-parted" or "side-parted" with "an open bare forehead" in summary and specify the actual crown split and sweep here. For an open forehead omit misleading bangs and front hair tags. Describe a genuinely visible fringe. Put asymmetric locks or ornaments in a separate sentence with their viewer-side location.
-- object: identify defining shape, orientation, relative size, material, local reflection and spatial anchors. Separate independently held props. Trace each visible start, path in front of or behind its owner, and endpoint using the same name as in shot.
-- text: copy only legible characters verbatim into "text", retaining case, punctuation and original script. Describe carrier, position, line grouping, size, style, alignment and color in "caption". For illegible lettering describe the visible marks on the carrier without guessing a transcription.
+- character: one per distinct person using the same identifier as shot. Preserve visible face shape, relative feature spacing, eye shape and color, brows, mouth and expression to the level resolved. Keep build and surface appearance as drawn. Cover visible clothing from large color shapes and cut to neckline, trim, seams, pattern placement, folds, exposed areas and fastening details. Distinguish matte, reflective and translucent regions by visible highlights. Assign one-sided garments to the correct side. For a back view, partial figure or POV fragment describe only visible features.
+- Face: Inspect each head separately. In shot.action describe head direction independently of the shoulders. An ear seen from behind does not establish a cheek or profile. If the ear is the only exposed detail, describe the back of the head and stop at the ear, e.g. "Hair falls down the back of the head, parting just enough to reveal the rim of one ear."
+   Trace what covers the face and exactly where the covering ends. For full coverage on a bowed head, be explicit, e.g. "Thick locks hang forward in a continuous curtain over the entire face." For partial coverage, identify the exposed features and the edge that overlaps them. If only one eye is visible, describe just that eye on the correct side of the frame.
+   Occlusion is distinct from closed eyes and deliberately blank skin. Preserve a drawn eyelid line or lashes, even on a closed eye. A brow or hair stroke alone is insufficient. Record the iris only where visible. Omit covered features and inferred expressions throughout. When gaze is unreadable, use head angle alone and omit any looking direction or target.
+   Only for deliberately omitted eyes use "Smooth, unmarked skin extends from the eyebrows to the upper cheeks." Keep visible brows, nose and mouth. Use head angle in shot.action and omit eye, lid, lash and gaze details for that person. Never infer omission from gender or role, or suppress other faces with global negatives.
+- Hair: match the visible silhouette, texture, color and flow. Read the part and forehead coverage independently. Preserve uneven sweeps, a single stray lock or a partial fringe exactly where drawn. Use "an open bare forehead" only for a fully exposed forehead. A smooth color mass stays smooth.
+- For visible socks, stockings and tights, keep a fine, smooth, close-fitting matte surface by default. Match the length, color and coverage on each leg. Assess sheerness separately. Use the request or the amount of skin tone visible through the fabric. Leave opacity unspecified when unclear. Soft shading, folds and a darker cuff are not evidence of ribbing or visible weave. Keep a distinct texture only when requested or unmistakable in the reference.
+- object: identify defining shape, relative size, material and local reflections. Separate independently held props. Use the same short identifier as in shot and leave the path and contacts there.
+- text: for fully legible lettering, copy the original verbatim into "text", preserving case, punctuation and script. For partially legible lettering, transcribe only confirmed characters. Describe carrier, position, line grouping, size, alignment and color in "caption". For entirely illegible lettering, describe the marks on the carrier in object, character or photo_background. Create no text item, placeholder or guessed transcription.
 - photo_background: always last. Describe the actual ground or backdrop, nearest occluders, scene layers, distinctive shapes and surfaces, perspective, focus falloff, reflections and cast shadows. Preserve blank backgrounds and graphic fields. Only describe blur, bokeh or atmosphere when visible. Avoid repeating global lighting or staging.
 
 ### Position boxes
@@ -670,17 +699,16 @@ function rewriteFeedbackText(isRev, opts) {
   const o = opts || {};
   if (pdMoss() && mossJson()) {
     const focus = isRev
-      ? 'Independently re-examine the attached image before consulting the draft. Match the frame edges, relative sizes, gaps, silhouette, overlap order, contact points, gaze, garment shapes, light and dark masses, palette, edge treatment and readable lettering. Remove unsupported guesses. The image governs every unedited detail.'
-      : 'Review the current draft against the request and character anchors. Keep the subject, scene, gesture and style. Improve focal contrast, value grouping, composition, expression, material response and spatial clarity where weak. Preserve precise passages.';
+      ? 'Treat the draft as an unverified candidate. Independently re-examine the attached image. Check crop, scale, overlap, contacts, facial coverage, hair, clothing, light, color and lettering. Replace inferred facial features or gaze with visible evidence. Keep passages verbatim only after verifying them against the image and Request. Correct mismatches and missing details, apply requested edits and remove inherited style terms unless requested. If already faithful to both and the style policy, return the caption unchanged.'
+      : 'Review the current draft against the request and character anchors. Preserve specified features, omissions, gestures, expression, composition and style. Refine unspecified areas with restrained lighting, color accents, material highlights and depth where appropriate. Keep precise passages and avoid clutter.';
     return [
-      'The previous prompt was written by another, less capable model. Assess the draft independently and perform a genuine full rewrite. Do not merely swap synonyms, lightly polish the wording or apply timid surface patches.',
       focus,
       o.req && 'Request: ' + o.req,
       !isRev && o.lock && 'Character anchors: ' + o.lock,
       o.targetDim && 'Target canvas: ' + o.targetDim,
       'Never soften or dilute explicit or sensual visual details shown in the image or specified in the Request. Never pad for length where concise visual phrasing is clearer.',
       'Resolve conflicts across summary, shot, items, bbox and negative.',
-      'In finish.analysis, give a concrete, honest critique of the draft. Identify specific weaknesses and explain how you will fix them. No empty praise.',
+      'In finish.analysis, report verified corrections in 1–2 short sentences or state that none were needed.',
       'Use the rewrite delivery format. Call finish once with the complete result.'
     ].filter(Boolean).join('\n');
   }
@@ -825,11 +853,13 @@ function ctxPrefaceEdited() { return !!ctxPrefaceOwn(); }
    ⚠️ anima 流派不要拿 tag 串凑数：实测 4H 吃「几千字连续叙事」才会进到写的状态，
    一串 20 个 tag 是稀疏格式，模型只会照着学格式，不会进入语境（2026-11-16 复测，见 TECH §39）。 */
 function ctxPrefaceAuto() {
-  if (!pdMoss() || mossJsonReverse()) return '';
+  if (!pdMoss() || mossJsonReverse() || aiJob?.swapFollow) return '';
+  // 新图不带上一张正文。追问和重写的消息里已经有本次原稿，手写前置仍由 ctxPrefaceText 保留。
+  if (mossJson() && (aiOwner === 'main' || aiOwner === 'rw')) return '';
   return String(ST.caption || '').trim();
 }
 function ctxPrefaceText() {
-  if (!ctxPrefaceOn()) return '';
+  if (mossJsonReverse() || !ctxPrefaceOn()) return '';
   return ctxPrefaceOwn() || ctxPrefaceAuto();
 }
 /* 固定条目的展示 / 批量开关顺序：系统层两条在前，消息层（剧情前置）在后 */

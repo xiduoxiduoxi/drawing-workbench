@@ -7,10 +7,9 @@
 /* 这一张实际加载了哪些 LoRA：从最终提交的工作流里抽，所以「自定义工作流里写死的 LoRA」
    和「内置图按面板栈接上去的」都算数；工作流里一个都抽不到（纯文生图那种）才退回面板栈。
    灯箱靠它显示 LoRA ×权重，「回填 LoRA」也靠它把整栈搬回去。 */
-function stackLoras() {
-  const cl = typeof charLoraActive === 'function' ? charLoraActive() : null;
+function stackLoras(profile = cfg, cl = charLoraActive()) {
   const clKey = cl ? String(cl.name).replace(/\\/g, '/').toLowerCase() : '';
-  const arr = (cfg.comfy.loras || []).filter(l => l && l.name && !l.off && (!clKey || String(l.name).replace(/\\/g, '/').toLowerCase() !== clKey)).map(l => {
+  const arr = (profile.comfy.loras || []).filter(l => l && l.name && !l.off && (!clKey || String(l.name).replace(/\\/g, '/').toLowerCase() !== clKey)).map(l => {
     const o = { name: l.name, w: loraW0(l.w) };
     if (l.c === 0 || l.c) o.c = loraW0(l.c);
     return o;
@@ -18,31 +17,73 @@ function stackLoras() {
   if (cl) arr.push({ name: cl.name, w: cl.w });
   return arr;
 }
-function shotLoras(wf) {
+function shotLoras(wf, profile, cl) {
   let got = [];
   try { got = cfxWfLoras(JSON.stringify(wf || {})); } catch (e) { got = []; }
-  return got.length ? got : stackLoras();
+  return got.length ? got : stackLoras(profile, cl);
 }
 /* shotList 是「本次出图」的图池，灯箱靠它左右翻页；每张自带 meta，用来「回填提示词」 */
 let shotList = [];
 let shotBatchId = 0;
+function syncStagePlaceholder() {
+  $('#stagePh').classList.toggle('hidden', !!$('#imgs').childElementCount);
+}
+/* 生成中和排队卡按执行顺序靠左。新任务接在队尾，新成图放在队列之后。 */
+function firstStageResult() {
+  return $('#imgs > [data-shot], #imgs > .is-error');
+}
+function addJobCard(id, shot) {
+  const card = document.createElement('figure');
+  card.className = 'shot-job is-queued';
+  card.dataset.qjob = id;
+  card.innerHTML = '<div class="job-head"><strong></strong><button type="button" class="btn mini">取消</button></div>'
+    + '<div class="job-summary"><span></span><span></span></div>'
+    + '<div class="job-clock"></div><div class="progress"><i></i></div>';
+  const summary = card.querySelector('.job-summary');
+  summary.firstChild.textContent = [shot.label || shot.preset, shot.w + '×' + shot.h].filter(Boolean).join(' · ');
+  summary.lastChild.textContent = 'seed ' + shot.seed;
+  summary.title = summary.firstChild.textContent;
+  card.querySelector('button').onclick = () => cancelGenJob(id);
+  $('#imgs').insertBefore(card, firstStageResult());
+  syncStagePlaceholder();
+  return card;
+}
+function showJobError(card, message) {
+  card.className = 'shot-job is-error';
+  const error = document.createElement('div');
+  error.className = 'job-error';
+  error.textContent = message;
+  const close = document.createElement('button');
+  close.type = 'button';
+  close.className = 'btn mini';
+  close.textContent = '关闭';
+  close.onclick = () => {
+    card.remove();
+    syncStagePlaceholder();
+    if (!$('#imgs').childElementCount) setStage('还没开始', 0);
+  };
+  card.replaceChildren(error, close);
+  $('#imgs').append(card);
+}
 function clearShots() {
   shotBatchId++;
   shotList = [];
-  $('#imgs').innerHTML = '';
-  $('#stagePh').classList.remove('hidden');
+  $$('#imgs [data-shot], #imgs .is-error').forEach(el => el.remove());
+  $('#stageMsg').replaceChildren();
+  syncStagePlaceholder();
+  if (!$('#imgs .shot-job')) setStage('还没开始', 0);
 }
-function shotImgUrl(url, savedPath, preferLocal) {
+function shotImgUrl(url, savedPath, preferLocal, viewBase) {
   /* 云端出图已自动保存到本机时，直接读本机 /__wb_img（秒开、免走隧道二次下载、切回本地或云端停机后仍可看） */
   const p = String(savedPath || '').trim();
-  if (p && (preferLocal || (typeof comfyIsRemote === 'function' && comfyIsRemote(comfyRawUrl())))) {
+  if (p && (preferLocal || (viewBase == null && comfyIsRemote(comfyRawUrl())))) {
     const i = Math.max(p.lastIndexOf('\\'), p.lastIndexOf('/'));
     if (i > 0) {
       return svcBase() + '/__wb_img?dir=' + encodeURIComponent(p.slice(0, i))
         + '&path=' + encodeURIComponent(p.slice(i + 1));
     }
   }
-  return comfyUrl() + url;
+  return (viewBase ?? comfyUrl()) + url;
 }
 function shotStageMeta(meta, index, count) {
   const stage = meta?.outputStages?.[index] ?? meta?.sampleStage ?? (meta?.pass2
@@ -61,7 +102,7 @@ function shotSeed(meta) {
 function shotFigure(url, meta, i) {
   const sv = (meta && meta.savedPath) || '';
   const dl = !!(meta && meta.downloading);
-  const full = dl ? '' : shotImgUrl(url, sv, !!(meta && meta.remote));
+  const full = dl ? '' : shotImgUrl(url, sv, meta?.remote, meta?.viewBase);
   const seedTxt = String(shotSeed(meta) ?? '');
   const took = (meta && meta.took) || 0;
   const lbl = (meta && meta.label) || '';      /* 随机组合时写着「角色 × 模板」 */
@@ -74,25 +115,32 @@ function shotFigure(url, meta, i) {
       <figcaption>${lbl ? `<span class="lbl" title="${esc(lbl)}">${esc(lbl)}</span>` : ''}<span>#${i + 1}${took ? ' · ' + fmtSec(took) : ''}${dl ? ' · 下载中' : (sv ? ' · 已存' : '')}</span>
       <span class="sd" title="${esc(seedTxt)}">${esc(seedTxt)}</span></figcaption></figure>`;
 }
-/* 追加一张（每张出完就调一次，所以多张是一张张冒出来的） */
-function appendShot(url, meta) {
+/* 整组插到已有成图之前，共用插入点以保留一采、二采的顺序。 */
+function appendShotGroup(urls, metaFor) {
+  const before = firstStageResult();
+  return urls.map((url, i) => appendShot(url, metaFor(i), before));
+}
+/* 编号按生成顺序递增，后台下载和对比仍然按这个编号查图。 */
+function appendShot(url, meta, before = firstStageResult()) {
   meta = meta || {};
-  shotList.push({ full: meta.downloading ? '' : shotImgUrl(url, meta.savedPath), meta });
+  shotList.push({ full: meta.downloading ? '' : shotImgUrl(url, meta.savedPath, meta.remote, meta.viewBase), meta });
   const i = shotList.length - 1;
-  $('#imgs').insertAdjacentHTML('beforeend', shotFigure(url, meta, i));
-  if (window.__WB_COMPARE_SYNC__?.compareMode) markCompareFigure($('#imgs').lastElementChild, shotList[i].full);
+  (before || $('#imgs')).insertAdjacentHTML(before ? 'beforebegin' : 'beforeend', shotFigure(url, meta, i));
+  if (window.__WB_COMPARE_SYNC__?.compareMode) {
+    markCompareFigure(before ? before.previousElementSibling : $('#imgs').lastElementChild, shotList[i].full);
+  }
   $('#stagePh').classList.add('hidden');
   syncImgsMax();
   return i;
 }
-/* 后台下载落盘完成后回填到对应卡片（若用户已开下一批出图，则只落盘与入历史、不覆写新批次 DOM） */
+/* 只有清空成图才会重用下标。旧下载仍落盘、入历史，但不得回填重用的下标。 */
 function finishShotDownload(batchId, idx, url, savedPath) {
   if (batchId !== shotBatchId) return;
   const item = shotList[idx];
   if (!item) return;
   item.meta.savedPath = savedPath || '';
   delete item.meta.downloading;
-  item.full = shotImgUrl(url, item.meta.savedPath, !!(item.meta && item.meta.remote));
+  item.full = shotImgUrl(url, item.meta.savedPath, item.meta.remote, item.meta.viewBase);
   const old = $(`#imgs figure[data-shot="${idx}"]`);
   if (old) old.outerHTML = shotFigure(url, item.meta, idx);
   if (window.__WB_COMPARE_SYNC__?.compareMode) renderComparePicks();
@@ -100,11 +148,11 @@ function finishShotDownload(batchId, idx, url, savedPath) {
 function renderImages(urls, info) {
   info = info || {};
   clearShots();
-  urls.forEach((u, i) => appendShot(u, {
+  appendShotGroup(urls, i => ({
     pos: ST.override || composeShot(), neg: composeNeg(true),
     seed: cfg.seed, w: currentSize().w, h: currentSize().h,
     steps: +cfg.params.steps, cfg: +cfg.params.cfg, sampler: cfg.comfy.sampler, scheduler: cfg.comfy.scheduler,
-    loras: stackLoras(), base: cfg.comfy.sel,
+    loras: stackLoras(), base: cfg.comfy.sel, preset: info.preset,
     req: String(($('#req') && $('#req').value) || '').trim(), lock: String(cfg.charLock || '').trim(),
     took: info.took || 0, savedPath: (info.saved || [])[i] || ''
   }));
@@ -273,7 +321,14 @@ async function histMetaOf(it) {
   if (!/\.png$/i.test(String(f.name || ''))) return null;     /* JPG / WEBP 里没有文本块 */
   const file = { name: f.name };
   const t = await readPngText(it.full, file);
-  return t?.prompt ? wfMetaOfPrompt(t.prompt, file) : null;
+  const meta = t?.prompt ? wfMetaOfPrompt(t.prompt, file) : null;
+  if (meta && t.wb_cfx_preset) {
+    try {
+      const preset = JSON.parse(t.wb_cfx_preset);
+      if (typeof preset === 'string' && preset.trim()) meta.preset = preset;
+    } catch { /* 预设名损坏时仍保留工作流里的其他参数 */ }
+  }
+  return meta;
 }
 function cachedHistMeta(it) {
   if (!pngMetaCache.has(it.full)) {
@@ -307,7 +362,7 @@ function openLightbox(items, at) {
   showLb();
 }
 function closeLightbox() { $('#lightbox').classList.remove('on'); }
-/* 灯箱翻到哪张，本次历史里对应的缩略图就亮一下 */
+/* 翻看历史文件时高亮对应的缩略图。 */
 function markHistCur(gidx) {
   const figs = document.querySelectorAll('#hist figure');
   for (let i = 0; i < figs.length; i++) {
@@ -316,6 +371,16 @@ function markHistCur(gidx) {
 }
 function shortSel(s) {
   return String(s || '').replace(/^(unet|ckpt):/i, '').replace(/\.safetensors$/i, '') || '-';
+}
+/* 同一组的一采和二采共用工作流，只有二采成图才显示换模顺序。 */
+function lbModelInfo(m, stage) {
+  const second = stage === 2 && (m.pass2?.sel || m.secondModel);
+  const models = [m.base, second].filter(sel => typeof sel === 'string' && sel.trim());
+  if (!models.length) return '';
+  if (models.length === 2 && models[0].replaceAll('\\', '/') === models[1].replaceAll('\\', '/')) models.pop();
+  const names = models.map(sel => sel === CFX_MOSS31_SEL ? CFX_MOSS31_LABEL : loraBase(shortSel(sel)));
+  const title = models.map(modelOptLabel).join(' → ');
+  return `<span class="lb-model" title="${esc(title)}">模型 ${esc(names.join(' → '))}</span>`;
 }
 function loraWtxt(w) {
   const n = +w;
@@ -355,10 +420,15 @@ function showLb() {
   else preview.src = it.full;
   const w = m.w || currentSize().w, h = m.h || currentSize().h;
   const stage = m.sampleStage ?? it.file?.sampleStage;
+  const presetInfo = typeof m.preset === 'string' && m.preset.trim()
+    ? `<span class="lb-preset">预设 ${esc(m.preset)}</span>` : '';
+  const generationInfo = [presetInfo, lbModelInfo(m, stage)].filter(Boolean).join(' · ');
   const p = stage === 2 && m.pass2;
   const passInfo = p
     ? '<span id="lbPassSize"></span> · ' + esc(`${p.steps} 步 · CFG ${p.cfg} · 降噪 ${p.denoise} · ${p.scale}×`) : '';
-  const fromHist = it.gi != null;   /* 来自「本次历史」的图才有组号 */
+  const source = it.file ? ['历史文件', it.file.date].filter(Boolean).join(' · ')
+    : it.gi != null ? `历史 · 第 ${it.gi + 1} 组` : '';
+  let details;
   if (it.file) {
     /* 历史文件的出图记录藏在 PNG 里：先按「还没读」显示，读完再补 seed / 尺寸 */
     const f = it.file, fm = it.meta;
@@ -366,20 +436,17 @@ function showLb() {
       ? ((shotSeed(fm) != null ? ` · seed ${esc(String(shotSeed(fm)))}` : '') + (fm.w && fm.h ? ` · ${fm.w}×${fm.h}` : '') + passInfo)
       : (fm === undefined ? ' · <span class="lbmore">正在读 PNG 里的出图记录…</span>'
         : ' · <span class="lbmore">这张图里没有出图记录</span>');
-    $('#lbInfo').innerHTML =
-      `<span class="lb-from">历史文件 · ${esc(f.date)}</span> · `
-      + `<span class="lb-count">${lbAt + 1}/${lbItems.length}</span>`
-      + ` · ${esc(f.name)} · ${esc(f.time)} · ${esc(histFmtSize(f.size))}` + tail;
+    details = `${esc(f.name)} · ${esc(f.time)} · ${esc(histFmtSize(f.size))}` + tail;
   } else {
-    $('#lbInfo').innerHTML =
-      (fromHist ? `<span class="lb-from">历史 · 第 ${it.gi + 1} 组</span> · ` : '')
-      + `<span class="lb-count">${lbAt + 1}/${lbItems.length}</span>`
-      + (m.label ? ` · ${esc(m.label)}` : '')
-      + ` · seed ${esc(String(shotSeed(m) ?? cfg.seed ?? '-'))} · ${w}×${h}` + passInfo
+    details = (m.label ? `${esc(m.label)} · ` : '')
+      + `seed ${esc(String(shotSeed(m) ?? cfg.seed ?? '-'))} · ${w}×${h}` + passInfo
       + (m.took ? ` · 耗时 ${fmtSec(m.took)}` : '')
       + (it.saved ? ` · 已存 ${esc(it.saved)}` : '');
   }
-  $('#lbInfo').insertAdjacentHTML('afterbegin', sampleStageBadge(stage));
+  $('#lbInfo').innerHTML = sampleStageBadge(stage)
+    + (source ? `<span class="lb-from">${esc(source)}</span> · ` : '')
+    + `<span class="lb-count">${lbAt + 1}/${lbItems.length}</span> · `
+    + (generationInfo ? `${generationInfo} <span class="lb-params">${details}</span>` : details);
   if (p && !it.comicShot) {
     const dims = $('#lbPassSize');
     const actualSize = () => {
@@ -395,7 +462,7 @@ function showLb() {
   renderLbReq(it.meta);
   renderLbLora(it.meta);
   if (it.file) ensureFileMeta(it);      /* 历史文件：PNG 里的出图记录读到就自动补上 */
-  markHistCur((fromHist || it.file) ? lbAt : -1);
+  markHistCur(it.file ? lbAt : -1);
   $('#lbOpen').onclick = () => window.open(it.full, '_blank');
   $('#lbDownload').onclick = () => {
     const a = document.createElement('a');
@@ -409,9 +476,9 @@ function lbGo(d) {
   if (n < 0 || n >= lbItems.length) return;
   lbAt = n; showLb();
 }
-/* 本次出图的图池 → 灯箱数据 */
-function shotsAsItems() {
-  return shotList.map(s => ({ full: s.full, meta: s.meta, saved: (s.meta && s.meta.savedPath) || '' }));
+/* 默认按生成顺序供构图编辑取图，灯箱按网格顺序传入。 */
+function shotsAsItems(shots = shotList) {
+  return shots.map(s => ({ full: s.full, meta: s.meta, saved: (s.meta && s.meta.savedPath) || '' }));
 }
 /* 对比只保存原图地址和当时的记录。重排缩略图、翻页或换日期都不依赖旧下标。 */
 function markCompareFigure(fig, full) {
@@ -431,7 +498,7 @@ function renderComparePicks() {
   $('#btnHistCompare').setAttribute('aria-pressed', String(!!sync?.compareMode));
   renderLbCompare();
   const files = histActiveDay()?.files;
-  $$('#hist figure, #imgs figure').forEach(fig => {
+  $$('#hist figure, #imgs figure[data-shot]').forEach(fig => {
     const { shot, fidx } = fig.dataset;
     const full = shot != null ? shotList[shot]?.full
       : fidx != null ? files?.[fidx]?.full : fig.querySelector('img')?.getAttribute('src');
@@ -457,9 +524,10 @@ $('#lbCompare').addEventListener('click', () => {
 $('#imgs').addEventListener('click', e => {
   const f = e.target.closest('[data-shot]');
   if (!f) return;
-  const idx = +f.dataset.shot;
-  if (shotList[idx] && shotList[idx].meta && shotList[idx].meta.downloading) return;
-  previewOrCompare(shotsAsItems(), idx);
+  const selected = shotList[f.dataset.shot];
+  if (!selected?.full) return;
+  const shots = $$('#imgs figure[data-shot]').map(fig => shotList[fig.dataset.shot]).filter(s => s?.full);
+  previewOrCompare(shotsAsItems(shots), shots.indexOf(selected));
 });
 $('#lbPrev').addEventListener('click', e => { e.stopPropagation(); lbGo(-1); });
 $('#lbNext').addEventListener('click', e => { e.stopPropagation(); lbGo(1); });
@@ -481,14 +549,6 @@ function backfillMeta(m) {
   ST.neg = splitTags(m.neg || '').filter(x => splitTags(cfg.fixed.neg).indexOf(x) < 0);
   if (m.seed != null) cfg.seed = m.seed;
   let cfxChanged = false;
-  // 先切到历史图所属的模式再回填步数和 CFG。两段图的一采中间图也属于二采模式。
-  const restorePass2 = m.pass2 && m.pass2Moss === (cfg.comfy.arch === 'mossSft')
-    && cfg.comfy.arch !== 'workflowReplay' && !String(cfg.comfy.workflow || '').trim();
-  if (restorePass2) cfxSwitchPass2(true, m.pass2);
-  else if (m.sampleStage === 'direct' && cfxPass2Active(cfg.comfy)) {
-    cfxSwitchPass2(false);
-    cfxChanged = true;
-  }
   if (m.steps) {
     cfg.params.steps = m.steps;
     $('#steps').value = m.steps;
@@ -508,8 +568,10 @@ function backfillMeta(m) {
     cfg.comfy.directSlg = cfxSlgValue(m.directSlg, 0);
     cfxChanged = true;
   }
-  if (restorePass2) {
-    if (m.base) cfg.comfy.sel = m.base;
+  // 只在当前已启用二采时回填兼容的采样参数。保留两段底模（含跟随一采）和直出配置。
+  if (m.pass2 && cfxPass2Active(cfg.comfy) && m.pass2Moss === (cfg.comfy.arch === 'mossSft')) {
+    const { enabled, sel, otherFirst, clipType, clip, vae } = cfg.comfy.pass2;
+    cfg.comfy.pass2 = cfxPass2Config({ pass2: { ...m.pass2, enabled, sel, otherFirst, clipType, clip, vae } });
     if (m.sampler) cfg.comfy.sampler = m.sampler;
     if (m.scheduler) cfg.comfy.scheduler = m.scheduler;
     syncCfxForm();
@@ -535,6 +597,7 @@ function renderLbReq(m) {
 }
 function backfillReqMeta(m) {
   if (!m) return 0;
+  setRequestMode('new');
   let n = 0;
   const reqEl = $('#req');
   if (reqEl && typeof m.req === 'string' && m.req) { reqEl.value = m.req; saveReqDraft(); n++; }
@@ -670,16 +733,23 @@ window.addEventListener('resize', debounce(syncImgsMax, 120));
 })();
 
 /* 历史 */
+/* 最近 30 组仅供构图编辑和 Agent 查询，独立于磁盘文件列表。 */
 let wbHistory = [];
 
 /* ---- 历史文件：按「天」浏览自动保存目录里的全部图片 ----------------------
-   本次历史是内存里的 30 组，刷新就没了；这里改由本地服务扫磁盘（/__wb_files），
+   本地服务通过 /__wb_files 扫描保存目录，
    有日期子目录就按目录名分组，没开「按日期分子目录」就按文件修改时间分组。
    图片本体走同源 /__wb_img，缩略图 360px，网格只加载视口内的（loading=lazy）。 */
-let histMode = store.get('hist_mode', 'session') === 'files' ? 'files' : 'session';
 let histDays = [];
 let histDaySel = '';
-let histLoading = false;
+let histLoading = false, histReloadPending = false;
+let histHidden = store.get('hist_hidden', false) === true;
+function syncHistVisibility() {
+  const btn = $('#btnHistVisibility');
+  btn.textContent = histHidden ? '显示图片' : '隐藏图片';
+  btn.setAttribute('aria-expanded', String(!histHidden));
+  $('#histSize').disabled = histHidden;
+}
 /* 缩略图宽度：固定 px，图再多也不自动缩小；4 档可选，记在 localStorage */
 let histThumb = Math.max(80, Math.min(400, +store.get('hist_thumb', 160) || 160));
 function applyHistThumb() {
@@ -692,29 +762,9 @@ function histFmtSize(n) {
   return n >= 1048576 ? (n / 1048576).toFixed(1) + ' MB' : Math.max(1, Math.round(n / 1024)) + ' KB';
 }
 function histActiveDay() { return histDays.find(d => d.date === histDaySel) || null; }
-function setHistMode(mode, deferLoad) {
-  stopStageReads();
-  histMode = mode === 'files' ? 'files' : 'session';
-  if (!deferLoad) store.set('hist_mode', histMode);
-  applyHistThumb();
-  $$('#histSwitch button').forEach(b => b.classList.toggle('on', b.dataset.hmode === histMode));
-  const f = histMode === 'files';
-  $('#histTitle').textContent = f ? '历史文件' : '本次历史';
-  $('#histHint').textContent = f ? '已保存的图' : '点图预览';
-  $('#histN').textContent = '';
-  $('#btnClearHist').classList.toggle('hidden', f);
-  $('#btnHistRefresh').classList.toggle('hidden', !f);
-  $('#histFileBar').classList.toggle('hidden', !f);
-  $('#hist').classList.toggle('file-mode', f);
-  if (f) {
-    /* 开局那一帧还没确定本地服务地址，先摆好控件，扫描交给 init 的延时任务 */
-    if (deferLoad) $('#hist').innerHTML = '<div class="empty2">正在读取保存目录…</div>';
-    else if (!histDays.length) loadHistDays();
-    else renderHistFiles();
-  } else renderHistory();
-}
 async function loadHistDays() {
-  if (histLoading) return;
+  // 连续出图时，扫描期间又有图片落盘，结束后再合并刷新一次。
+  if (histLoading) { histReloadPending = true; return; }
   stopStageReads();
   const dir = String((cfg.save && cfg.save.dir) || '').trim();
   if (!dir) {
@@ -736,13 +786,17 @@ async function loadHistDays() {
     }));
     if (!histDays.some(x => x.date === histDaySel)) histDaySel = histDays.length ? histDays[0].date : '';
     renderHistDaySel();
-    if (histMode === 'files') renderHistFiles();
+    renderHistFiles();
   } catch (e) {
     histDays = [];
     $('#histDay').innerHTML = '<option value="">（读取失败）</option>';
     $('#histDayN').textContent = '';
-    if (histMode === 'files') $('#hist').innerHTML = '<div class="empty2">' + esc(String((e && e.message) || e)) + '</div>';
-  } finally { histLoading = false; }
+    $('#histN').textContent = '';
+    $('#hist').innerHTML = '<div class="empty2">' + esc(String((e && e.message) || e)) + '</div>';
+  } finally {
+    histLoading = false;
+    if (histReloadPending) { histReloadPending = false; loadHistDays(); }
+  }
 }
 function renderHistDaySel() {
   $('#histDay').innerHTML = histDays.length
@@ -784,6 +838,13 @@ function renderHistFiles() {
   }
   const shown = day.files.length, total = day.count;
   $('#histDayN').textContent = shown < total ? `显示最新 ${shown} / ${total} 张` : `${total} 张`;
+  // 换日期、重新扫描和自动保存都经过这里。隐藏时不创建缩略图和可点击的预览入口。
+  if (histHidden) {
+    $('#hist').innerHTML = `<div class="empty2 hist-concealed" aria-hidden="true">
+      <svg class="ico" viewBox="0 0 24 24"><path d="M3 3l18 18M9.5 5.3A10 10 0 0 1 12 5c6 0 10 7 10 7a19 19 0 0 1-2.5 3.4M6 6.5A19 19 0 0 0 2 12s4 7 10 7a10 10 0 0 0 5.5-1.7M10 10a3 3 0 0 0 4 4"/></svg>
+    </div>`;
+    return;
+  }
   $('#hist').innerHTML = day.files.map((f, i) => {
     const tip = [f.name, f.time, histFmtSize(f.size), f.rel, '点击预览（可左右翻页）'].join(' · ');
     return `<figure data-fidx="${i}" data-gidx="${i}" title="${esc(tip)}">
@@ -819,35 +880,7 @@ function histFileItems() {
 function pushHistory(urls, meta) {
   wbHistory.unshift({ urls, meta, t: Date.now() });
   wbHistory = wbHistory.slice(0, 30);
-  renderHistory();
-  /* 文件视图里出了新图：另存已经落盘了，重新扫一次让当天列表立刻多一张 */
-  if (histMode === 'files' && cfg.save && cfg.save.on && cfg.save.dir) loadHistDays();
-}
-/* 本次历史：一格一张图（一组多张就排成多格）。点图 = 打开大图预览，不再直接回填；
-   回填挪到大图里的「回填提示词」按钮上，这样误点不会把当前提示词冲掉 */
-function renderHistory() {
-  if (histMode === 'files') { renderHistFiles(); return; }
-  const n = wbHistory.reduce((a, h) => a + (h.urls ? h.urls.length : 0), 0);
-  $('#histN').textContent = n ? `${n} 张` : '';
-  if (!n) { $('#hist').innerHTML = '<div class="empty2">还没有出图记录</div>'; return; }
-  const html = [];
-  let g = 0;                       /* 全局序号：跨组也能连续翻页 */
-  wbHistory.forEach((h, gi) => {
-    (h.urls || []).forEach((u, ii) => {
-      const sv = (h.meta && h.meta.saved && h.meta.saved[ii]) || '';
-      const meta = shotStageMeta(h.meta, ii, h.urls.length);
-      const tip = ['点击预览（可左右翻页）', h.meta && h.meta.took ? '耗时 ' + fmtSec(h.meta.took) : '',
-        sv ? '已存 ' + sv : ''].filter(Boolean).join(' · ');
-      html.push(`<figure data-hist="${gi}" data-hi="${ii}" data-gidx="${g}" title="${esc(tip)}">
-        <img src="${esc(shotImgUrl(u, sv, !!(h.meta && h.meta.remote)))}" alt="历史 ${gi + 1}-${ii + 1}" loading="lazy">
-        ${sampleStageBadge(meta?.sampleStage)}
-        <figcaption>${sv ? '已存' : 'seed ' + esc(String(shotSeed(meta) ?? '').slice(-6))}</figcaption>
-      </figure>`);
-      g++;
-    });
-  });
-  $('#hist').innerHTML = html.join('');
-  if (window.__WB_COMPARE_SYNC__?.compareMode) renderComparePicks();
+  if (cfg.save?.on && cfg.save.dir) loadHistDays();
 }
 /* 全部历史展平成一条图带：点任意一张，左右箭头能一直翻到别的轮次去 */
 function allHistItems() {
@@ -856,7 +889,7 @@ function allHistItems() {
     (h.urls || []).forEach((u, ii) => {
       const sv = (h.meta && h.meta.saved && h.meta.saved[ii]) || '';
       items.push({
-        full: shotImgUrl(u, sv, !!(h.meta && h.meta.remote)),
+        full: shotImgUrl(u, sv, h.meta?.remote, h.meta?.viewBase),
         meta: shotStageMeta(h.meta, ii, h.urls.length),
         saved: sv,
         gi, ii
@@ -870,34 +903,31 @@ function histItems(h) {
   return (h.urls || []).map((u, i) => {
     const sv = (h.meta && h.meta.saved && h.meta.saved[i]) || '';
     return {
-      full: shotImgUrl(u, sv, !!(h.meta && h.meta.remote)),
+      full: shotImgUrl(u, sv, h.meta?.remote, h.meta?.viewBase),
       meta: shotStageMeta(h.meta, i, h.urls.length),
       saved: sv
     };
   });
 }
 $('#hist').addEventListener('click', e => {
-  if (histMode === 'files') {
-    const ff = e.target.closest('[data-fidx]');
-    if (!ff) return;
-    const items = histFileItems();
-    if (!items.length) return;
-    previewOrCompare(items, Math.max(0, Math.min(items.length - 1, +ff.dataset.fidx || 0)));
-    return;
-  }
-  const f = e.target.closest('[data-hist]');
+  const f = e.target.closest('[data-fidx]');
   if (!f) return;
-  const all = allHistItems();
-  const at = Math.max(0, Math.min(all.length - 1, +(f.dataset.gidx || 0)));
-  previewOrCompare(all, at);
-});
-$('#btnClearHist').addEventListener('click', () => { wbHistory = []; renderHistory(); });
-$('#histSwitch').addEventListener('click', e => {
-  const b = e.target.closest('[data-hmode]');
-  if (!b) return;
-  setHistMode(b.dataset.hmode);
+  previewOrCompare(histFileItems(), +f.dataset.fidx);
 });
 $('#histDay').addEventListener('change', e => { histDaySel = e.target.value; renderHistFiles(); });
+syncHistVisibility();
+$('#btnHistVisibility').addEventListener('click', () => {
+  histHidden = !histHidden;
+  store.set('hist_hidden', histHidden);
+  syncHistVisibility();
+  if (histHidden) {
+    if (lbItems[lbAt]?.file) closeLightbox();
+    const compare = window.__WB_COMPARE_SYNC__;
+    if (compare?.picks.some(item => item.file)) compare.close();
+  }
+  // 扫描中或读取失败时保留原有状态，扫描完成后会按最新开关渲染。
+  if ($('#hist figure, #hist .hist-concealed')) renderHistFiles();
+});
 $('#histSize').addEventListener('change', e => {
   histThumb = Math.max(80, Math.min(400, +e.target.value || 160));
   store.set('hist_thumb', histThumb);
@@ -912,7 +942,7 @@ $('#btnHistOpenDay').addEventListener('click', async () => {
     toast('已打开 ' + d.dir, 2600);
   } catch (e) { toast(String((e && e.message) || e), 3600); }
 });
-$('#btnClearImgs').addEventListener('click', () => { clearShots(); setStage('还没开始', 0); });
+$('#btnClearImgs').addEventListener('click', clearShots);
 
 /* ---------------------------------------------------------------- 11.6 日志 */
 /* 记两件事：① 选词时实际发给 LLM 的 system/user（含上下文）、工具往返、模型返回的原文；
@@ -1158,7 +1188,7 @@ function shotParamsText(clOverride) {
   return [
     '模型：' + (cfg.comfy.sel || cfg.comfy.unet || cfg.comfy.ckpt || '-'),
     '采样器：' + (cfg.comfy.sampler || '-') + ' / 调度器：' + (cfg.comfy.scheduler || '-'),
-    '步数：' + (+cfg.params.steps || '-') + ' · CFG：' + (+cfg.params.cfg || '-') + ' · 张数：' + genBatchCount(),
+    '步数：' + (+cfg.params.steps || '-') + ' · CFG：' + (cfg.params.cfg ?? '-') + ' · 张数：' + genBatchCount(),
     ...(p ? [`二采 ${p.sel || '跟随一采'} · ${p.sampler || cfg.comfy.sampler}/${p.scheduler || cfg.comfy.scheduler} · ${p.steps} 步 · CFG ${p.cfg} · 降噪 ${p.denoise} · ${p.method} ${p.scale}× · seed ${p.seed === '' ? '跟随一采' : p.seed}`] : []),
     'LoRA：' + (loras.length ? loras.map(l => `${l.name} ×${l.w}${l.off ? '（停用）' : ''}`).join(', ') : '无'),
     ...(cl ? [`角色 LoRA：${cl.name} ×${loraW0(cl.w == null ? 1 : cl.w)}${cl.off ? '（停用）' : ''}`] : []),
@@ -1171,22 +1201,22 @@ function logImg(o) {
     { name: '负面提示词（发给 ComfyUI）', text: o.neg || '（空）' },
     { name: '采样与模型', text: o.params || '' }
   ];
-  if (o.err) secs.unshift({ name: '错误', text: o.err, open: true });
+  if (o.err) secs.unshift({ name: '错误', text: o.err, open: true, noClip: true });
   if (o.wf) secs.push({ name: '实际提交的工作流 JSON', text: o.wf });
   if (!o.err) secs.push({ name: '结果', text: o.result || '' });
   logAdd({
     kind: 'img', ok: !o.err,
     title: o.title || '出图',
-    sub: o.err ? String(o.err).split('\n')[0].slice(0, 70)
+    sub: o.err ? String(o.err)
       : `seed ${o.seed} · ${o.w}×${o.h} · ${o.saved ? '已存' : '未存'}`,
     dur: o.took || 0,
     meta: [
-      { k: 'seed', v: String(o.seed || '-') },
+      { k: 'seed', v: String(o.seed ?? '-') },
       { k: '尺寸', v: `${o.w || '?'}×${o.h || '?'}` },
       { k: '步数', v: String(o.steps || '-') },
-      { k: 'CFG', v: String(o.cfg || '-') },
-      { k: '模型', v: cfg.comfy.sel || cfg.comfy.unet || cfg.comfy.ckpt || '-' },
-      { k: '工作流', v: cfg.comfy.workflow ? '自定义' : '内置' }
+      { k: 'CFG', v: String(o.cfg ?? '-') },
+      { k: '模型', v: o.model ?? (cfg.comfy.sel || cfg.comfy.unet || cfg.comfy.ckpt || '-') },
+      { k: '工作流', v: (o.custom ?? cfg.comfy.workflow) ? '自定义' : '内置' }
     ],
     secs
   });

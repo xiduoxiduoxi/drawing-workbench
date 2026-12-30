@@ -20,7 +20,6 @@ export interface WorkflowSettings {
   scheduler?: string
   workflow?: string
   accel?: boolean
-  krea2?: boolean
   directSlg?: unknown
   pass2?: Record<string, unknown>
   loras?: readonly Lora[]
@@ -37,7 +36,6 @@ export interface WorkflowOptions {
   h?: number
   skipCharLora?: boolean
   charLora?: Lora | null
-  clips?: readonly string[]
   checkpoint?: { clip: boolean; vae: boolean }
 }
 
@@ -110,8 +108,19 @@ export function cfxHasPass2(wf: Workflow) {
     && wf.p2_scale?.class_type === 'ImageScaleBy' && wf.p2_decode?.class_type === 'VAEDecode'
 }
 
-export function cfxHasK2Stage(wf: Workflow) {
-  return wf.k2_sample?.class_type === 'KSamplerAdvanced' && wf.k2_clip?.inputs?.type === 'krea2'
+/* 自定义图按连线保护独立二采：一采解码后经另一套 VAE 编码，放大可在像素域或潜空间。 */
+export function cfxIndependentPass(wf: Workflow, sampler?: WorkflowNode) {
+  if (!sampler || !/^KSampler(Advanced)?$/.test(sampler.class_type)) return
+  const node = (link: unknown) => Array.isArray(link) ? wf[link[0]] : undefined
+  const s = sampler.inputs
+  let enc = node(s?.latent_image)
+  if (enc && /^LatentUpscale(By)?$/.test(enc.class_type)) enc = node(enc.inputs?.samples)
+  if (enc?.class_type !== 'VAEEncode') return
+  let src = node(enc.inputs?.pixels)
+  if (src && /^ImageScale(By)?$/.test(src.class_type)) src = node(src.inputs?.image)
+  if (src?.class_type !== 'VAEDecode' || node(src.inputs?.vae) === node(enc.inputs?.vae)) return
+  const model = node(s.model), clip = node(node(s.positive)?.inputs?.clip)
+  if (model?.class_type === 'UNETLoader' && clip?.class_type === 'CLIPLoader') return { model, clip }
 }
 
 function cfxIsSeedvrSampler(out: Workflow, id: string) {
@@ -153,7 +162,8 @@ function cfxAppendPass2(wf: Workflow, profile: WorkflowProfile, sampleId: string
   if (!cfxPass2Active(c)) return
   const p = cfxPass2Config(c), moss = c.arch === 'mossSft'
   const first = wf[sampleId].inputs, save = wf[saveId].inputs
-  const image = save.images as Link, vae = wf[image[0]].inputs.vae
+  const image = save.images as Link
+  let vae = wf[image[0]].inputs.vae, positive = first.positive, negative = first.negative
   const add = (id: string, class_type: string, inputs: Inputs): Link => {
     wf[id] = { class_type, inputs }
     return [id, 0]
@@ -163,7 +173,7 @@ function cfxAppendPass2(wf: Workflow, profile: WorkflowProfile, sampleId: string
   const slg = p.slg === '' ? p.firstSlg : p.slg
   let model = first.model
   const sameSlg = slg === p.firstSlg || JSON.stringify(cfxSlgParams(slg)) === JSON.stringify(cfxSlgParams(p.firstSlg))
-  if (other || (moss && (shift !== p.firstShift || !sameSlg))) {
+  if (p.clipType || other || (moss && (shift !== p.firstShift || !sameSlg))) {
     const m = selMode(sel)
     if (other) {
       if (!m.name || !['unet', 'ckpt'].includes(m.mode) || (moss && m.mode !== 'unet')) {
@@ -173,26 +183,33 @@ function cfxAppendPass2(wf: Workflow, profile: WorkflowProfile, sampleId: string
       else model = m.mode === 'unet'
         ? add('p2_model', 'UNETLoader', { unet_name: m.name, weight_dtype: 'default' })
         : add('p2_model', 'CheckpointLoaderSimple', { ckpt_name: m.name })
-    } else model = ['1', 0]
-    if (moss) {
+    } else model = [moss ? '1' : '4', 0]
+    if (moss && !p.clipType) {
       model = add('p2_flow', 'ModelSamplingAuraFlow', { model, shift, sampling: 'flow' })
       if (slg) {
         wf.p2_slg = cfxSlgNode(model, slg)
         model = ['p2_slg', 0]
       }
     }
-    const chain = []
-    for (let n = wf[(first.model as Link)[0]]; n?.class_type === 'LoraLoader'; n = wf[(n.inputs.model as Link)[0]]) {
-      chain.push(n.inputs)
+    if (p.clipType) {
+      const clip = add('p2_clip', 'CLIPLoader', { clip_name: p.clip, type: p.clipType, device: 'default' })
+      vae = add('p2_vae', 'VAELoader', { vae_name: p.vae })
+      positive = add('p2_pos', 'CLIPTextEncode', { clip, text: wf[(first.positive as Link)[0]].inputs.text })
+      negative = add('p2_neg', 'CLIPTextEncode', { clip, text: wf[(first.negative as Link)[0]].inputs.text })
+    } else {
+      const chain = []
+      for (let n = wf[(first.model as Link)[0]]; n?.class_type === 'LoraLoader'; n = wf[(n.inputs.model as Link)[0]]) {
+        chain.push(n.inputs)
+      }
+      chain.reverse().forEach(({ lora_name, strength_model }, i) => {
+        model = add('p2_lora' + i, 'LoraLoaderModelOnly', { model, lora_name, strength_model })
+      })
     }
-    chain.reverse().forEach(({ lora_name, strength_model }, i) => {
-      model = add('p2_lora' + i, 'LoraLoaderModelOnly', { model, lora_name, strength_model })
-    })
   }
   const pixels = add('p2_scale', 'ImageScaleBy', { image, upscale_method: p.method, scale_by: p.scale })
   const latent_image = add('p2_encode', 'VAEEncode', { pixels, vae })
   const samples = add('p2_sample', 'KSampler', {
-    model, latent_image, positive: first.positive, negative: first.negative,
+    model, latent_image, positive, negative,
     steps: p.steps, cfg: p.cfg, denoise: p.denoise, seed: p.seed === '' ? first.seed : p.seed,
     sampler_name: p.sampler || first.sampler_name, scheduler: p.scheduler || first.scheduler
   })
@@ -202,35 +219,6 @@ function cfxAppendPass2(wf: Workflow, profile: WorkflowProfile, sampleId: string
   }
   if (p.saveFirst) add('p2_first', 'SaveImage', { filename_prefix: save.filename_prefix + '_first', images: image })
   save.images = add('p2_decode', 'VAEDecode', { samples, vae })
-}
-
-function cfxAppendKrea2(wf: Workflow, pos: string, seed: number, clips: readonly string[] = []) {
-  const add = (id: string, class_type: string, inputs: Inputs): Link => {
-    wf[id] = { class_type, inputs }
-    return [id, 0]
-  }
-  const model = add('k2_model', 'UNETLoader', {
-    unet_name: 'krea2turbo_INT8_comfyfixed.safetensors', weight_dtype: 'default'
-  })
-  const standard = 'qwen3vl_4b_int8_convrot.safetensors'
-  const heretic = 'qwen3vl_4b_heretic_int8_convrot.safetensors'
-  const clip = add('k2_clip', 'CLIPLoader', {
-    clip_name: clips.includes(heretic) && !clips.includes(standard) ? heretic : standard,
-    type: 'krea2', device: 'default'
-  })
-  const vae = add('k2_vae', 'VAELoader', { vae_name: 'qwen_image_vae.safetensors' })
-  const encoded = add('k2_encode', 'VAEEncode', { pixels: wf['11'].inputs.images, vae })
-  const latent_image = add('k2_up', 'LatentUpscaleBy', {
-    samples: encoded, upscale_method: 'bicubic', scale_by: 1.5
-  })
-  const positive = add('k2_pos', 'CLIPTextEncode', { clip, text: pos })
-  const negative = add('k2_neg', 'ConditioningZeroOut', { conditioning: positive })
-  const samples = add('k2_sample', 'KSamplerAdvanced', {
-    model, positive, negative, latent_image, noise_seed: seed, add_noise: 'enable',
-    steps: 8, start_at_step: 2, end_at_step: 8, cfg: 1, sampler_name: 'euler',
-    scheduler: 'beta', return_with_leftover_noise: 'disable'
-  })
-  wf['11'].inputs.images = add('k2_decode', 'VAEDecode', { samples, vae })
 }
 
 export function comfyIsLocal(u: string) {
@@ -342,6 +330,9 @@ export function cfxPass2Config(c: WorkflowSettings): SecondPass {
   }
   return {
     enabled: p.enabled === true, saveFirst: p.saveFirst === true,
+    ...(p.sel && p.clipType ? {
+      clipType: String(p.clipType), clip: String(p.clip || ''), vae: String(p.vae || '')
+    } : {}),
     ...(f && Number.isFinite(f.steps) && f.steps >= 1 && Number.isFinite(f.cfg) && f.cfg >= 0 ? {
       otherFirst: {
         sel: String(f.sel || ''), sampler: String(f.sampler || ''), scheduler: String(f.scheduler || ''),
@@ -360,7 +351,7 @@ export function cfxPass2Config(c: WorkflowSettings): SecondPass {
 }
 
 export function cfxPass2Active(c: WorkflowSettings) {
-  return c.pass2?.enabled === true && !c.krea2 && c.arch !== 'workflowReplay' && !String(c.workflow || '').trim()
+  return c.pass2?.enabled === true && c.arch !== 'workflowReplay' && !String(c.workflow || '').trim()
 }
 
 export function cfxIsUpscaleSampler(out: Workflow, id: string) {
@@ -474,8 +465,7 @@ export function cfxMossSftGraph(pos: string, neg: string, seed: number, batch = 
   wf['10'] = { class_type: 'VAEDecode', inputs: { samples: ['9', 0], vae: ['4', 0] } }
   wf['11'] = { class_type: 'SaveImage', inputs: { filename_prefix: 'wb_moss', images: ['10', 0] } }
   if (!pass && profile.comfy.directSlg != null) wf['9']._meta = { title: '一采', wbDirectSlg: true }
-  if (profile.comfy.krea2 === true) cfxAppendKrea2(wf, pos, seed, opts.clips)
-  else cfxAppendPass2(wf, profile, '9', '11')
+  cfxAppendPass2(wf, profile, '9', '11')
   return wf
 }
 
@@ -502,7 +492,7 @@ export function cfxInjectCharLora(out: Workflow, cl?: Lora | null) {
   const free = (p: string) => { let i = 0, s = p; while (used.has(s)) { i++; s = p + i } used.add(s); return s }
 
   const pickTargets = (re: RegExp) => ids.filter(id => {
-    if (id === 'k2_sample' && cfxHasK2Stage(out)) return false
+    if ((id === 'p2_sample' && out.p2_clip && cfxHasPass2(out)) || cfxIndependentPass(out, out[id])) return false
     const nd = out[id]
     if (!nd || !nd.inputs || !Array.isArray(nd.inputs.model)) return false
     const cls = String(nd.class_type || '')

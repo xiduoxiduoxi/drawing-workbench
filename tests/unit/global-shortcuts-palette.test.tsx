@@ -125,6 +125,8 @@ it('reads live presets only on open, filters, wraps and applies a single highlig
   expect(key('k', ctrl)).toBe(false)
   expect(document.activeElement).toBe(palette())
   expect(document.querySelectorAll('[role="option"][aria-current="true"]')).toHaveLength(2)
+  expect(screen.getByRole('option', { name: '角色库' })).toBeTruthy()
+  expect(screen.queryByRole('option', { name: /^(词库|模板)$/ })).toBeNull()
   fireEvent.change(palette(), { target: { value: 'mOs' } })
   expect(screen.getAllByRole('option').map(option => option.textContent)).toEqual([
     '白昼 Moss', '深夜 MOSS', '复制 MOSS 正文',

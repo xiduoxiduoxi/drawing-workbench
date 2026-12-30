@@ -1,0 +1,12 @@
+{
+  "display_name": "工作台插图 (Workbench Illust)",
+  "loading_order": 100,
+  "js": "index.js",
+  "generate_interceptor": "stWorkbenchIllustInterceptor",
+  "css": "style.css",
+  "author": "local-workbench",
+  "version": "2.0.0",
+  "auto_update": false,
+  "minimum_client_version": "1.18.0",
+  "hooks": { "activate": "activate", "disable": "disable", "clean": "clean" }
+}

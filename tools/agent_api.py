@@ -1,5 +1,6 @@
 """本机 Agent 任务队列。页面持有配置和凭据，服务只保留本次进程内的任务和结果。"""
 import json
+import os
 import re
 import secrets
 import threading
@@ -13,6 +14,18 @@ else:
 
 PREFIX = '/api/agent/'
 PAGE_ROUTES = ('poll', 'report', 'leave')
+ST_DEFAULTS = ('http://127.0.0.1:8000', 'http://localhost:8000')
+
+
+def is_st_origin(origin):
+    if origin in ST_DEFAULTS:
+        return True
+    if not origin or not re.fullmatch(r'http://(?:127\.0\.0\.1|localhost|\[::1\]):[0-9]{1,5}', origin):
+        return False
+    return (1 <= int(origin.rsplit(':', 1)[1]) <= 65535 and
+            any(origin == s.strip() for s in os.getenv('WB_ST_ORIGINS', '').split(',')))
+
+
 TERMINAL = ('done', 'failed', 'cancelled')
 SNAPSHOT = ('caption', 'revision', 'positive', 'negative', 'negative_editable', 'requirement_text', 'temporary')
 
@@ -112,10 +125,14 @@ class AgentQueue:
             return 200, {'cancel': True}
         if event == 'failed':
             self.finish(job, 'failed', str(data.get('error') or 'generation_failed'))
-        elif event == 'data' and job['mode'] in (*QUERIES, *PRESET_WRITES, 'preview') and isinstance(data.get('result'), dict):
+        elif event == 'data' and isinstance(data.get('result'), dict) and (
+                job['mode'] in (*QUERIES, *PRESET_WRITES, 'preview') or
+                (job['mode'] == 'plan_story' and isinstance(data['result'].get('scenes'), list))):
             job['results'].append(data['result'])
             self.finish(job, 'done')
-        elif event in ('image', 'caption') and job['status'] in ('prompt', 'caption'):
+        elif (event in ('image', 'caption') and job['status'] in ('prompt', 'caption')
+              and job['mode'] != 'plan_story'
+              and (job['mode'] != 'illust_draw' or job['draw'] == (event == 'image'))):
             snapshot = {k: data[k] for k in SNAPSHOT if k in data}
             if event == 'caption':
                 job['results'].append(dict(snapshot, images=[]))
@@ -135,7 +152,7 @@ class AgentQueue:
             return 409, {'error': 'invalid_event'}
         return 200, {}
 
-    def route(self, method, path, data):
+    def route(self, method, path, data, *, tavern=False):
         self.expire()
         if method == 'POST' and path in PAGE_ROUTES:
             worker = data.get('worker')
@@ -181,6 +198,8 @@ class AgentQueue:
             for item in items:
                 key = secrets.token_hex(16)
                 job = dict(item, id=key, status='queued', round=0, results=[], created_at=time.time())
+                if tavern and item['mode'] == 'draw' and item.get('temporary') and item.get('caption'):
+                    job['_background'] = True
                 self.jobs[key] = job
                 accepted.append(public_job(job))
             self.changed.notify_all()
@@ -200,7 +219,7 @@ class AgentQueue:
 
 
 def public_job(job):
-    return {k: v for k, v in job.items() if k != 'image'}
+    return {k: v for k, v in job.items() if k not in ('image', '_background')}
 
 
 queue = AgentQueue()
@@ -212,17 +231,31 @@ def handle(handler):
     host = headers.get('Host')
     port = handler.server.server_address[1]
     origin = headers.get('Origin')
-    # 仅本机客户端及同源工作台。该接口不继承静态服务的通配跨域头。
-    def reply(code, payload):
-        handler._send(code, 'application/json; charset=utf-8', payload, cors=False, cache='no-store')
+    page = path in PAGE_ROUTES
+    same = origin == f'http://{host}'
+    tavern = not page and is_st_origin(origin)
+    site = headers.get('Sec-Fetch-Site')
+    cors = {}
 
+    def reply(code, payload):
+        handler._send(code, 'application/json; charset=utf-8', payload, cors=cors, cache='no-store')
+
+    # 浏览器 worker 必须同源，命令行客户端仍可无 Origin 调用普通路由。
     if (host not in (f'127.0.0.1:{port}', f'localhost:{port}')
-            or (origin is not None and origin != 'http://' + host)
-            or (path in PAGE_ROUTES and not origin)
-            or headers.get('Sec-Fetch-Site') not in (None, 'same-origin', 'none')
-            or handler.command == 'OPTIONS'):
+            or (page and not same)
+            or (origin is not None and not (same or tavern))
+            or (site not in (None, 'same-origin', 'none')
+                and not (not page and (same or tavern) and site == 'same-site')
+                and not (tavern and site == 'cross-site'))
+            or (handler.command == 'OPTIONS' and (page or not (same or tavern)))):
         handler.close_connection = True
         return reply(403, b'{"error":"origin_blocked"}')
+    if tavern or handler.command == 'OPTIONS':
+        cors.update({'Access-Control-Allow-Origin': origin, 'Vary': 'Origin'})
+    if handler.command == 'OPTIONS':
+        cors.update({'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
+                     'Access-Control-Allow-Headers': 'Content-Type', 'Access-Control-Max-Age': '600'})
+        return reply(204, b'')
     data = {}
     if handler.command == 'POST':
         try:
@@ -240,6 +273,6 @@ def handle(handler):
             handler.close_connection = True
             return reply(400, b'{"error":"invalid_json"}')
     with queue.changed:
-        code, result = queue.route(handler.command, path, data)
+        code, result = queue.route(handler.command, path, data, tavern=tavern)
         payload = json.dumps(result).encode()
     reply(code, payload)

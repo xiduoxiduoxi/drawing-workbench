@@ -24,27 +24,40 @@
     <section class="col left" aria-label="需求与提示词">
       <div class="work-fields">
         <div class="sec request-panel">
-          <div class="sec-head"><svg viewBox="0 0 24 24" class="ico" aria-hidden="true"><path d="M14 5 19 10M4 15 16 3a2 2 0 0 1 3 0l2 2a2 2 0 0 1 0 3L9 20l-6 1Zm10 6h7"/></svg><b>需求</b><span class="hint">越具体越准</span><span class="sp"></span>
+          <div class="sec-head">
+            <div class="request-modes" role="group" aria-label="提示词操作">
+              <button type="button" data-request="new" aria-pressed="true" aria-controls="requestNew">新建</button>
+              <button type="button" data-request="follow" aria-pressed="false" aria-controls="requestFollow">追问</button>
+              <button type="button" data-request="swap" aria-pressed="false" aria-controls="requestSwap">换人</button>
+            </div>
+            <span class="sp"></span>
             <button class="btn-link" id="btnReqHis" title="查看以前写过的需求，可一键载回（含追问原文与上一版）">历史<span id="reqHisN"></span></button>
           </div>
-          <div class="request-fields">
+          <div class="request-fields" id="requestNew">
             <textarea id="req" rows="7" aria-label="需求" placeholder="输入画面描述（刷新恢复默认结构）"></textarea>
             <div class="character-fields">
               <textarea id="charLock" rows="4" aria-label="固定角色词" placeholder="输入固定角色词，如：1girl, silver hair"></textarea>
               <div class="row">
                 <span class="hint" id="charLockHint">拼在最前，出图必带，不受 AI 修改</span>
-                <button class="btn mini" id="btnCharLib" title="打开角色库，挑一个角色的 tag">角色库</button>
+                <button class="btn mini" id="btnCharLib" title="打开角色库，选择角色">角色库</button>
                 <button class="btn mini" id="btnCharClear" title="清空锁定词">×</button>
               </div>
             </div>
           </div>
-          <div class="follow-box">
-            <textarea id="follow" rows="2" placeholder="追问微调：换成俯视 / 加上雨伞 / 改成夜景…&#10;Enter 发送，Shift+Enter 换行"
-                      title="基于当前结果局部微调（Enter 发送，Shift+Enter 换行）"></textarea>
-            <div class="row follow-acts">
-              <button class="btn mini" id="btnFollow" title="基于当前结果微调">追问</button>
-              <button class="btn mini" id="btnFollowBoth" title="追问改词完成后自动出图">追问 + 出图</button>
+          <div id="requestFollow" hidden>
+            <textarea id="follow" rows="5" aria-label="修改当前提示词" placeholder="想改哪里？例如把背景换成夜景，保留人物和构图。&#10;Enter 发送，Shift+Enter 换行"></textarea>
+          </div>
+          <div id="requestSwap" hidden>
+            <textarea id="swapRequest" rows="2" aria-label="换人需求" placeholder="想怎么换？例如把右边撑伞的人换成银发女子"></textarea>
+            <div class="swap-row">
+              <label for="swapPerson">新角色</label>
+              <button type="button" class="btn mini" id="btnSwapLibrary">从角色库选择</button>
+              <div class="swap-outfit">
+                <label><input type="radio" name="swapOutfit" value="keep" checked>保留原服装</label>
+                <label><input type="radio" name="swapOutfit" value="replace">新角色服装</label>
+              </div>
             </div>
+            <textarea id="swapPerson" rows="3" placeholder="可选，粘贴角色名、标签或外貌描述"></textarea>
           </div>
           <div class="msg info hidden" id="leftMsg" style="margin-top:8px"></div>
         </div>
@@ -117,6 +130,9 @@
           <select id="aiPresetQuick" aria-label="AI 接口预设"
                   title="切换 AI 选词用的接口预设（设置 → AI 选词接口 里可新增/改名/删除）"></select>
           <button class="btn primary wide" id="btnGenPrompt">生成提示词</button>
+          <button class="btn wide with-draw" id="btnBoth">生成并出图</button>
+          <button class="btn primary wide" id="btnFollow" hidden>应用修改</button>
+          <button class="btn wide with-draw" id="btnFollowBoth" hidden>修改并出图</button>
         </div>
         <div class="ai-usage" id="usage"></div>
       </div>
@@ -133,6 +149,7 @@
           <span id="stageInfo">还没开始</span>
           <div class="progress" style="width:130px"><i id="progBar"></i></div>
           <span class="sp" style="margin-left:auto"></span>
+          <button type="button" class="btn mini danger" id="btnAbortAll" hidden>全部中断</button>
           <button type="button" class="btn mini" id="btnFreeVram">清理显存</button>
           <button class="btn mini" id="btnClearImgs">清空</button>
         </div>
@@ -143,35 +160,31 @@
         </div>
       </div>
 
-      <div class="mid-split" id="midSplit" title="上下拖动，调整「出图」与「本次历史」的占比"></div>
+      <div class="mid-split" id="midSplit" title="上下拖动，调整「出图」与「历史文件」的占比"></div>
 
       <div class="output-row" id="outputRow">
         <div class="hist-box" id="histBox">
-          <div class="hist-head"><svg viewBox="0 0 24 24" class="ico" aria-hidden="true"><path d="M3 4v6h6M3 10a9 9 0 1 1 1 7M12 7v5l3 2"/></svg><b id="histTitle">本次历史</b><span id="histN"></span>
-            <span class="hint" id="histHint" style="font-size:10.5px;color:var(--faint)">点图预览</span>
+          <div class="hist-head"><svg viewBox="0 0 24 24" class="ico" aria-hidden="true"><path d="M3 4v6h6M3 10a9 9 0 1 1 1 7M12 7v5l3 2"/></svg><b id="histTitle">历史文件</b><span id="histN"></span>
+            <span class="hint" id="histHint" style="font-size:10.5px;color:var(--faint)">已保存的图</span>
             <span style="margin-left:auto"></span>
-            <label class="sz" title="缩略图宽度固定，不随图片数量变化（两种视图共用）">大小
+            <label class="sz" title="缩略图宽度固定，不随图片数量变化">大小
               <select id="histSize">
                 <option value="120">小</option>
                 <option value="160" selected>中</option>
                 <option value="220">大</option>
                 <option value="300">超大</option>
               </select></label>
-            <div class="hist-switch" id="histSwitch" title="在「本次出的图」与「按日期保存的文件」之间切换">
-              <button type="button" class="on" data-hmode="session">本次历史</button>
-              <button type="button" data-hmode="files">历史文件</button>
-            </div>
+            <button type="button" class="btn-link" id="btnHistVisibility" aria-controls="hist">隐藏图片</button>
             <button type="button" class="btn-link hidden" id="btnHistCompare" aria-pressed="false">对比</button>
-            <button class="btn-link" id="btnClearHist">清空历史</button>
-            <button class="btn-link hidden" id="btnHistRefresh" title="重新扫描保存目录">刷新</button>
+            <button class="btn-link" id="btnHistRefresh" title="重新扫描保存目录">刷新</button>
           </div>
-          <div class="hist-filebar hidden" id="histFileBar">
+          <div class="hist-filebar" id="histFileBar">
             <span>日期</span>
             <select id="histDay" title="选择要浏览的那一天"></select>
             <span class="cnt" id="histDayN"></span>
             <button class="btn-link" id="btnHistOpenDay" title="在文件管理器里打开这一天的目录">打开目录</button>
           </div>
-          <div class="hist" id="hist"></div>
+          <div class="hist file-mode" id="hist"><div class="empty2">正在读取保存目录…</div></div>
         </div>
 
         <div id="outputSplit" class="wb-split" role="separator" aria-orientation="vertical"
@@ -270,7 +283,6 @@
           </div>
           <div class="work-actions">
             <div class="row">
-              <button class="btn ghost" id="btnBoth">选词 + 出图</button>
               <button class="btn go wide" id="btnGenImage">出图</button>
             </div>
           </div>
@@ -465,32 +477,51 @@
 <div class="drawer" id="drawerChar">
   <div class="drawer-card">
     <div class="drawer-head">
-      <b>角色库</b>
-      <span class="hint" id="charHint"></span>
+      <b>角色库 <span id="charTotal">0 / 100</span></b>
+      <label class="switch"><input type="checkbox" id="charMulti" aria-controls="charGrid">多选</label>
       <span class="sp"></span>
+      <a class="btn mini" id="btnCharAnimaDex" href="https://animadex.net/?mode=characters&sort=favourited" target="_blank" rel="noopener noreferrer">AnimaDex ↗</a>
+      <button class="btn mini primary" id="btnCharNew">＋ 新建角色</button>
       <button class="btn mini" data-close>关闭</button>
     </div>
     <div class="drawer-tools">
-      <input type="text" id="charSearch" placeholder="搜角色名 / 作品 / tag（中英均可）">
-      <div class="tabs sm" id="charMode" title="点卡片后填到哪里">
-        <button data-cm="lock" class="on">加入锁定词</button>
-        <button data-cm="pos">加入正向</button>
-      </div>
-      <div class="tabs sm" id="charFill" title="点卡片后填什么内容">
-        <button data-cf="full" class="on">trigger + tag</button>
-        <button data-cf="trig">仅 trigger</button>
-      </div>
-      <label class="switch" title="trigger + tag 模式下：只带发型/瞳色/体型等外观 tag；去掉则连服装、道具、武器一起填">
-        <input type="checkbox" id="charFilter" checked> 只取外观
-      </label>
-      <span class="hint" id="charCount"></span>
-      <span class="hint" id="charSrc"></span>
+      <input type="text" id="charSearch" aria-label="搜索角色" placeholder="搜索名称 / 分组 / 触发词 / 标签">
+      <span class="hint" id="charCount" hidden></span>
     </div>
     <div class="drawer-body">
       <div class="drawer-nav" id="charNav"></div>
       <div class="drawer-main cardgrid" id="charGrid"></div>
     </div>
   </div>
+  <dialog id="charEditor" aria-labelledby="charEditorTitle">
+    <form id="charForm">
+      <div class="drawer-head">
+        <b id="charEditorTitle">新建角色</b>
+        <button type="button" class="btn mini sp" id="charFromLock">从当前锁定框填入</button>
+      </div>
+      <div class="char-fields">
+        <div class="char-photo">
+          <div class="char-portrait" id="charPreview"></div>
+          <input type="file" id="charFile" accept="image/*" hidden>
+          <div class="row">
+            <button type="button" class="btn mini" id="charChoose">选图</button>
+            <button type="button" class="btn mini" id="charClearImg">清除</button>
+          </div>
+        </div>
+        <label>名称<input type="text" id="charName" required autofocus></label>
+        <div class="row">
+          <label>分组<select id="charGroup"></select></label>
+          <label class="switch"><input type="checkbox" id="charFavorite">★ 常用</label>
+        </div>
+        <label class="char-tags">角色词 / 描述<textarea id="charContent" rows="5"></textarea></label>
+      </div>
+      <div class="row char-actions">
+        <button type="button" class="btn ghost" id="charDelete">删除</button>
+        <button type="button" class="btn" id="charCancel">取消</button>
+        <button type="submit" class="btn primary" id="charSave">保存</button>
+      </div>
+    </form>
+  </dialog>
 </div>
 
 <!-- ============ 抽屉：剧情连图存档记录 ============ -->
@@ -645,10 +676,11 @@
             </div>
             <div class="ai-mpick-list" id="aiModelPickList"></div>
           </div>
-          <!-- Gemini 侧速选：只列 4 系（3.8 / 2.5 是老档，要用手填）；4C 没有免费档，通道不对时下面的提示行会点出来 -->
+          <!-- Gemini 速选：data-md 使用官方 API 模型 ID -->
           <div class="row" id="aiModelChips" style="flex-wrap:wrap;gap:6px;margin-top:6px;display:none">
+            <button class="btn mini" data-md="gemini-4-neon">4 Neon</button>
+            <button class="btn mini" data-md="gemini-helium">Helium</button>
             <button class="btn mini" data-md="gemini-4-carbon">4 Carbon</button>
-            <button class="btn mini" data-md="gemini-4-argon">4 Argon</button>
             <button class="btn mini" data-md="gemini-4-hydrogen">4 Hydrogen</button>
           </div>
           <span class="hint" id="aiModelWarn"></span>
@@ -836,12 +868,14 @@
 <div class="drawer" id="drawerCfx">
   <div class="drawer-card">
     <div class="drawer-head">
+      <span class="cfx-logo" data-cfx-icon="layers"></span>
       <b>ComfyUI 生图配置</b>
-      <span class="hint" id="cfxStat"></span>
       <span class="sp"></span>
-      <button class="btn mini" data-close>关闭</button>
+      <button id="cfxServiceBtn" aria-controls="cfxSrv" aria-expanded="false"><span id="cfxModeLabel">本地</span><span data-cfx-icon="down"></span></button>
+      <button id="btnWfView" title="预览当前参数实际提交给 ComfyUI 的完整工作流节点与 JSON（仅预览，不提交）" aria-label="预览提交工作流"><span data-cfx-icon="flow"></span><span>预览工作流</span></button>
+      <button class="cfx-icon" data-cfx-icon="x" data-close aria-label="关闭"></button>
     </div>
-    <div class="cfx-srv" id="cfxSrv">
+    <div class="cfx-srv hidden" id="cfxSrv">
       <span class="cc-syslab">服务</span>
       <div class="tabs sm" id="cfxSrvMode">
         <button data-cmode="local" class="on">本地</button>
@@ -851,12 +885,27 @@
       <button class="btn mini" id="btnComfyPing">测试</button>
       <span class="hint" id="comfyTestMsg"></span>
     </div>
-    <div class="drawer-tools">
-      <span class="hint">生图预设</span>
-      <select id="cfxPreset"
-              title="切换预设＝把那一套（固定提示词 / 采样器 / LoRA / 工作流 / 步数 CFG）整套换上来"></select>
+    <div class="cfx-workspace">
+      <aside class="cfx-sidebar" id="cfxSidebar">
+        <div class="cfx-sidehead">
+          <b>生图预设</b><span class="cfx-count" id="cfxCount"></span>
+          <button class="cfx-icon" data-cfx-action="new" data-cfx-icon="plus" title="新建预设" aria-label="新建预设"></button>
+        </div>
+        <div id="cfxQuick"></div>
+        <select id="cfxPreset" class="hidden" aria-label="生图预设"></select>
+      </aside>
+      <div class="cfx-editor">
+      <div class="cfx-heading">
+        <button class="cfx-icon" id="cfxSidebarBtn" data-cfx-icon="sidebar" aria-label="切换预设列表" aria-controls="cfxSidebar" aria-expanded="false"></button>
+        <b id="cfxStat" aria-live="polite"></b>
+        <button class="cfx-icon" data-cfx-icon="star" id="cfxFavorite" aria-label="常用预设" aria-pressed="false"></button>
+        <div class="cfx-save-actions">
+          <button class="btn mini" data-cfx-action="dup"><span data-cfx-icon="copy"></span>另存为</button>
+          <button class="btn mini" id="cfxSaveSnap" title="把窗口里现在的固定提示词 / 采样器 / LoRA / 工作流存回当前预设"><span data-cfx-icon="save"></span>存进当前预设</button>
+        </div>
+        <button class="cfx-icon" data-cfx-icon="edit" data-cfx-action="rename" title="重命名" aria-label="重命名"></button>
       <div class="cc-menuwrap">
-        <button class="btn mini" id="cfxMenuBtn" title="预设操作：新建 / 另存为 / 重命名 / 导入 / 导出 / 删除">⚙</button>
+        <button class="cfx-icon" id="cfxMenuBtn" data-cfx-icon="more" title="预设操作" aria-label="预设操作"></button>
         <div class="cc-menu" id="cfxMenu">
           <button data-cfx="new"><i>＋</i>新建</button>
           <button data-cfx="dup"><i>⧉</i>另存为</button>
@@ -871,16 +920,26 @@
         </div>
       </div>
       <input type="file" id="cfxFile" accept=".json" class="hidden">
-      <span class="sp"></span>
-      <button class="btn mini" id="btnWfView" title="预览当前参数实际提交给 ComfyUI 的完整工作流节点与 JSON（仅预览，不提交）">预览提交工作流</button>
-    </div>
-    <div class="cfx-quick">
-      <span class="hint">一键切换</span>
-      <div class="chips" id="cfxQuick"></div>
-    </div>
-    <div class="drawer-main">
-
-      <section class="cfx-section">
+      </div>
+      <div class="cfx-tabs" aria-label="预设内容">
+        <button data-cfx-tab="cover" class="hidden"><span data-cfx-icon="picture"></span>效果预览</button>
+        <button data-cfx-tab="model" aria-pressed="true">模型与采样</button>
+        <button data-cfx-tab="prompt">固定提示词</button>
+        <button data-cfx-tab="lora">LoRA <span id="cfxLoraCount" class="cfx-count"></span></button>
+        <button data-cfx-tab="workflow">工作流</button>
+      </div>
+      <div class="drawer-main" id="cfxPanels">
+      <section class="cfx-proof hidden" data-cfx-panel="cover">
+        <div class="cfx-proof-card">
+          <button id="cfxPoster" aria-label="放大查看"><img id="cfxPosterImg" alt="" draggable="false"><span><i data-cfx-icon="expand"></i>放大查看</span></button>
+          <div class="cfx-pager">
+            <button data-cfx-step="-1"><span data-cfx-icon="left"></span>上一套</button>
+            <span id="cfxPosition"></span>
+            <button data-cfx-step="1">下一套<span data-cfx-icon="right"></span></button>
+          </div>
+        </div>
+      </section>
+      <section class="cfx-section hidden" data-cfx-panel="prompt">
       <h3>固定提示词 <span>— 每次出图都会带上，不变的部分写这里</span></h3>
       <div class="set-row"><div class="lab"><b>固定正面</b><small>画质词、模型触发词、画风词</small></div>
         <div class="ctl"><textarea id="setFixedPos" rows="3" placeholder="masterpiece, best quality, score_9, newest"></textarea>
@@ -899,7 +958,7 @@
         </div></div>
 
       </section>
-      <section class="cfx-section">
+      <section class="cfx-section" data-cfx-panel="model">
       <h3>模型与采样 <span>— 与「出图参数」同步，随预设切换</span></h3>
       <div class="set-row"><div class="lab"><b data-first-label>底模 / CLIP</b><small>点「↻ 读取模型」后从 ComfyUI 读取</small></div>
         <div class="ctl">
@@ -942,6 +1001,11 @@
           </div>
           <div id="cfxPass2Fields" class="hidden">
             <label class="fld">二采底模<select id="cfxPass2Model" data-pass2="sel"></select></label>
+            <label class="fld hidden" id="pass2ClipType">二采 CLIP 类型<select data-pass2="clipType"></select></label>
+            <div class="grid2 hidden" id="pass2Encoders">
+              <label class="fld">二采 CLIP<select data-pass2="clip"></select></label>
+              <label class="fld">二采 VAE<select data-pass2="vae"></select></label>
+            </div>
             <div class="grid3">
               <label class="fld">步数<input type="number" id="cfxPass2Steps" data-pass2="steps" min="1" max="150" step="1"></label>
               <label class="fld">CFG<input type="number" id="cfxPass2Cfg" data-pass2="cfg" min="0" max="30" step="0.1"></label>
@@ -975,11 +1039,17 @@
           </div>
         </div>
       </div>
-      <div class="set-row hidden" id="cfxK2Row"><div class="lab"><b>K2 二采</b></div>
-        <div class="ctl"><label class="switch"><input type="checkbox" id="cfxK2"> Krea 2 Turbo · 1.5×</label></div></div>
       </section>
-      <section class="cfx-section cfx-loras">
-      <h3>LoRA 栈</h3>
+      <section class="cfx-section cfx-accel hidden" data-cfx-panel="lora">
+        <div class="accel-head">
+          <h3>加速 LoRA</h3>
+          <select id="accelAdd" aria-label="添加加速 LoRA"></select>
+          <button type="button" class="btn mini" id="accelRefresh" aria-label="刷新加速 LoRA">↻</button>
+        </div>
+        <div id="accelList"></div>
+      </section>
+      <section class="cfx-section cfx-loras hidden" data-cfx-panel="lora">
+      <h3>普通 LoRA</h3>
       <div class="set-row">
         <div class="ctl">
           <div class="lora-add">
@@ -1000,12 +1070,12 @@
             <span class="sp"></span>
             <button class="btn mini" data-loraall="on" title="全部恢复加载">全部启用</button>
             <button class="btn mini" data-loraall="off" title="全部暂时不加载（配置都留着）">全部停用</button>
-            <button class="btn mini" data-loraall="clear" title="清空当前预设的 LoRA 栈（确认后会立即覆盖保存）">清空</button>
+            <button class="btn mini" data-loraall="clear" title="清空当前预设的普通 LoRA（确认后会立即覆盖保存）">清空</button>
           </div>
           <div class="lora-stack" id="loraList"></div>
         </div></div>
       </section>
-      <section class="cfx-section">
+      <section class="cfx-section hidden" data-cfx-panel="workflow">
       <h3>自定义工作流</h3>
       <div class="set-row">
         <div class="ctl"><textarea id="setWorkflow" rows="5" placeholder='{"3":{"class_type":"KSampler",...}}'></textarea>
@@ -1018,16 +1088,32 @@
             <span id="wfMsg" class="hint"></span>
           </div></div></div>
       </section>
+      </div>
+      </div>
     </div>
     <div class="cc-foot">
-      <div class="cc-row">
-        <span class="hint" id="cfxFoot"></span>
-        <span class="sp"></span>
-        <button class="btn mini" id="cfxSaveSnap" title="把窗口里现在的固定提示词 / 采样器 / LoRA / 工作流存回当前预设">存进当前预设</button>
-      </div>
+      <span class="hint" id="cfxFoot"></span>
     </div>
   </div>
 </div>
+<dialog id="cfxViewer" aria-labelledby="cfxViewName">
+  <div class="cfx-view-tools">
+    <b id="cfxViewName" aria-live="polite"></b>
+    <div class="cfx-zoom-tools">
+      <button data-zoom="-1" data-cfx-icon="minus" aria-label="缩小"></button>
+      <button data-zoom="0" title="还原大小">100%</button>
+      <button data-zoom="1" data-cfx-icon="plus" aria-label="放大"></button>
+    </div>
+    <button id="cfxUse" class="btn primary">选用这套</button>
+    <button id="cfxExit" data-cfx-icon="x" aria-label="关闭大图"></button>
+  </div>
+  <div class="cfx-mat">
+    <button id="cfxZoom" aria-label="放大画面"><img alt="" draggable="false"></button>
+    <button data-view-step="-1" data-cfx-icon="left" aria-label="上一张"></button>
+    <button data-view-step="1" data-cfx-icon="right" aria-label="下一张"></button>
+  </div>
+  <div id="cfxStrip"></div>
+</dialog>
 
 <!-- ============ 抽屉：MOSS 正文编辑器 ============ -->
 <div class="drawer" id="drawerMoss">
@@ -1206,6 +1292,7 @@
 <script src="data/local_fill.js"></script>
 <script src="js/core.js"></script>
 <script src="js/prompt-ui.js"></script>
+<script src="js/char-presets.js"></script>
 <script src="js/drawers.js"></script>
 <script src="js/moss.js"></script>
 <script src="js/prompts.js"></script>

@@ -5,8 +5,9 @@ function agentPresetInfo(p) {
   const c = p.comfy || {};
   return { name: p.name, model: c.sel, arch: c.arch, custom: !!c.workflow, clip: c.clip,
     clip_type: c.clipType, vae: c.vae, sampler: c.sampler, scheduler: c.scheduler,
-    steps: p.params?.steps, cfg: p.params?.cfg, krea2: !!c.krea2, accel: c.accel !== false,
-    loras: (c.loras || []).map(({name, w, c, off}) => ({name, w, c, off})),
+    steps: p.params?.steps, cfg: p.params?.cfg, accel: c.accel !== false,
+    pass2: cfxPass2Active(c) ? cfxPass2Config(c) : null,
+    loras: (c.loras || []).map(({name, w, c, off}) => ({name: accelPath(name), w, c, off})),
     fixed_positive: p.fixed?.pos, fixed_negative: p.fixed?.negOn ? p.fixed.neg : '' };
 }
 
@@ -14,6 +15,7 @@ function agentProfile(o) {
   const saved = o.preset && cfg.cfx.presets.find(p => p.name === o.preset);
   if (o.preset && !saved) throw new Error('preset_not_found');
   const p = cfxSnap();
+  p.preset = saved?.name ?? cfg.cfx.current ?? '';
   if (saved) {
     p.fixed = { ...p.fixed, ...saved.fixed, negOn: saved.fixed?.negOn !== false };
     p.comfy = { ...clone(saved.comfy || {}), sel: saved.comfy?.sel || p.comfy.sel };
@@ -21,13 +23,13 @@ function agentProfile(o) {
   }
   const c = p.comfy;
   if (c.arch === 'workflowReplay' && c.workflow) throw new Error('workflow_replay');
-  if (c.workflow && ['loras','add_loras','accel','krea2','vae','clip_type'].some(k => k in o)) {
+  if (c.workflow && ['loras','add_loras','accel','vae','clip_type'].some(k => k in o)) {
     throw new Error('custom_workflow_override');
   }
-  if (!c.workflow && c.arch !== 'mossSft' && ('accel' in o || 'krea2' in o)) throw new Error('moss_sft_required');
+  if (!c.workflow && c.arch !== 'mossSft' && 'accel' in o) throw new Error('moss_sft_required');
   if (!c.workflow && c.arch === 'mossSft' && o.model?.startsWith('ckpt:')) throw new Error('unet_required');
   if ((o.save_as || o.subdir) && !(cfg.save?.on && cfg.save.dir?.trim())) throw new Error('save_disabled');
-  for (const key of ['sampler','scheduler','clip','vae','krea2','accel']) if (key in o) c[key] = o[key];
+  for (const key of ['sampler','scheduler','clip','vae','accel']) if (key in o) c[key] = o[key];
   c.sel = o.model ?? c.sel;
   c.clipType = o.clip_type ?? c.clipType;
   c.loras = (o.loras ?? c.loras ?? []).concat(o.add_loras || []);
@@ -94,6 +96,8 @@ function agentPresetWrite({ mode, name, renames, options = {} }) {
     }
     throw e;
   }
+  if (mode === 'preset_rename') cfxGallery.rename(renames);
+  if (mode === 'preset_delete') cfxGallery.forget(name);
   renderCfxPresets(); renderCfxStat();
   return { current, names: presets.map(p => p.name) };
 }
@@ -108,7 +112,7 @@ function agentGraphMeta(wf) {
     sampler: m.sampler, scheduler: m.scheduler, clip: clip.clip_name, clip_type: clip.type,
     vae: inputs('VAELoader').vae_name, loras: m.loras || [],
     char_lora: role?.lora_name ? {name: role.lora_name, w: role.strength_model} : null,
-    krea2: cfxHasK2Stage(wf)
+    pass2: m.pass2 || null
   }};
 }
 
@@ -134,7 +138,7 @@ async function agentPlan(p, shot, options, index) {
       if (!matched) throw new Error('workflow_ignored_' + key);
     }
   }
-  return { ...o, wf, lock: p.lock, base: settings.model || p.comfy.sel, settings, fixes, unchecked,
+  return { ...o, wf, preset: p.preset, lock: p.lock, base: settings.model || p.comfy.sel, settings, fixes, unchecked,
     params: JSON.stringify(settings, null, 2) };
 }
 
@@ -158,7 +162,7 @@ async function agentResources(kind) {
 async function agentQuery({ mode, kind, image, query = '', offset = 0, limit = 20 }, snapshot) {
   if (mode === 'state') {
     const { w, h } = currentSize();
-    return { ...snapshot(), requirement: $('#req').value, linked: !!ST.reqLinked, manual: !!ST.override,
+    return { ...snapshot(), rev_prompt_rev: '2026-12-30-v2', requirement: $('#req').value, linked: !!ST.reqLinked, manual: !!ST.override,
       moss: pdMoss(), context: cfg.ctx.current, ai_preset: cfg.ai.current, ai_model: cfg.ai.model,
       engine_preset: cfg.eng.current, save: !!(cfg.save?.on && cfg.save.dir?.trim()),
       settings: { ...agentPresetInfo(cfxSnap()), preset: cfg.cfx.current, width: w, height: h,
@@ -197,7 +201,7 @@ async function agentQuery({ mode, kind, image, query = '', offset = 0, limit = 2
     rows = wbHistory.map(({t, urls, meta: m}) => ({
       t, requirement: m.req, char_lock: m.lock, positive: m.pos, negative: m.neg, seed: m.seed,
       width: m.w, height: m.h, steps: m.steps, cfg: m.cfg, model: m.base, loras: m.loras,
-      images: urls.map((u, i) => ({url: shotImgUrl(u, m.saved?.[i], true), path: m.saved?.[i] || null}))
+      images: urls.map((u, i) => ({url: shotImgUrl(u, m.saved?.[i], true, m.viewBase), path: m.saved?.[i] || null}))
     }));
   } else if (mode === 'files') {
     const dir = cfg.save?.dir?.trim();

@@ -2,7 +2,7 @@
 import { describe, expect, it } from 'vitest'
 import {
   cleanCaption, mossCapBad, mossCapFix, mossCharLookFromCatalog, mossJsonOf, mossLayoutParts,
-  mossNegMerge, mossSendText, mossSyncBboxMeta, posLine, searchMossInCatalog, searchPosInCatalog,
+  mossNegMerge, mossSceneNeg, mossSendText, mossSyncBboxMeta, posLine, searchMossInCatalog, searchPosInCatalog,
 } from '@/core/moss/json'
 import {
   attachFixedPos, composeNeg, composeShot, mergeFollowIntoReq, stripFixedPos,
@@ -68,13 +68,64 @@ describe('MOSS captions', () => {
   })
 
   it('adds bbox metadata once and removes both keys once the final box is gone', () => {
-    const data = { ...doc, items: [{ ...actor, bbox }], bbox_format: 'xyxy' }
+    const data = { ...doc, items: [{ ...actor, bbox }] }
     expect(mossSyncBboxMeta(data)).toBe(true)
     expect(data).toMatchObject(meta)
     expect(mossSyncBboxMeta(data)).toBe(false)
     data.items = []
     expect(mossSyncBboxMeta(data)).toBe(true)
     expect(data).toEqual({ summary, items: [] })
+  })
+
+  it('rejects incompatible coordinate declarations without relabelling the numbers', () => {
+    for (const wrong of [{ bbox_format: 'xyxy' }, { bbox_coord_space: 'abs' }, { bbox_format: null }]) {
+      const data = { ...doc, ...wrong, items: [{ ...actor, bbox }] }
+      expect(mossJsonOf(JSON.stringify(data))).toMatchObject({ ok: false })
+      const result = mossCapFix(data)
+      expect(result.note).toContain('坐标系或格式不匹配')
+      expect(JSON.parse(result.cap)).toEqual(doc)
+      expect(mossSendText(JSON.stringify(data))).toBe(text)
+    }
+  })
+
+  it('checks finite numeric bounds and rejects boxes collapsing on rounding', () => {
+    for (const invalid of [null, '4', true, 'x', {}, Infinity, NaN]) {
+      const data = { ...doc, ...meta, items: [{ ...actor, bbox: [-10, invalid, 10, 9] }] }
+      expect(mossJsonOf(JSON.stringify(data))).toMatchObject({ ok: false })
+      expect(JSON.parse(mossCapFix(data).cap)).toEqual(doc)
+    }
+    const result = mossCapFix({ summary, ...meta, items: [
+      { ...actor, bbox: [0.2, 3.1, 0.4, 9] }, { ...actor, bbox: [-51, -9, 12, 16] },
+      { ...actor, bbox: [-50, -10.7, 5.4, 20] }, { ...actor, bbox: [0, 2, 4] },
+    ] }, { w: 40, h: 100 })
+    expect(JSON.parse(result.cap)).toEqual({ summary, ...meta, items: [
+      actor, actor, { ...actor, bbox: [-50, -11, 5, 20] }, actor,
+    ] })
+    expect(result.note).toContain('3 个不合格 bbox')
+  })
+
+  it('keeps literal punctuation within strings when repairing and downgrades empty lettering', () => {
+    const words = 'A “sign” with ,} and ,] marks.'
+    const broken = cleanCaption({ summary, items: [{ label: 'text', caption: words, text: '  ' }] })
+      .replace('"summary"', '“summary”').replace(']}', ',],}')
+    const result = mossCapFix(broken)
+    expect(result.note).toContain('改为 object')
+    expect(mossJsonOf(result.cap)).toMatchObject({ ok: true })
+    expect(JSON.parse(result.cap).items).toEqual([{ label: 'object', caption: words }])
+    expect(mossNegMerge(['text'], result.cap)).toContain('text')
+  })
+
+  it('keeps scene negatives independent of base, style and multi-person conflicts', () => {
+    const ai = ['visible eyes', 'eyes', 'open eyes', 'iris', 'pupils', 'gaze', 'covered eyes',
+      'lash line', 'eyelids', 'closed eyes', 'motion blur', 'blurry', 'hair between eyes', 'bangs',
+      '3d', 'photorealistic', 'anime', 'illustration', 'worst quality', 'JPEG artifacts', 'dust']
+    const cap = 'One person has closed eyes and drawn eyelids. A second has bangs, hair between eyes, a lash line, green irises and motion blur.'
+    expect(mossSceneNeg(ai, cap)).toEqual(['dust'])
+    expect(mossSceneNeg(['anime', 'dust'], cap, '排除动漫画风')).toEqual(['anime', 'dust'])
+    expect(mossSceneNeg(['open eyes'], 'Eye-level shot of a blank mask.')).toEqual(['open eyes'])
+    for (const cue of ['Pupils', 'left iris', 'gaze', 'one blue eye']) {
+      expect(mossSceneNeg(ai.slice(0, 6), cue)).toEqual([])
+    }
   })
 
   it('retains outer trigger text and compacts only the JSON body', () => {

@@ -17,6 +17,8 @@ desktop.ini
 .DS_Store
 
 # ---- 运行期产物 ----
+user_data/
+assets/cfx-covers/
 *.log
 node_modules/
 .vite/

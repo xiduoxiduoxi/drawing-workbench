@@ -8,9 +8,11 @@ export interface Snapshot {
   activeDrawer: string | null
   theme: WorkbenchConfig['theme']
   logCount: number
+  charCount: number
   comfyStatus: 'idle' | 'ok' | 'bad' | 'wait'
   comfyText: string
   comfyStartAvailable: boolean
+  comfyCleanStartAvailable: boolean
   comfyStarting: string
   comfyPopOpen: boolean
 }
@@ -25,7 +27,7 @@ declare global {
     openDrawerByView(view: View): void
     toggleTheme(): void
     onComfyStatusClick(): void
-    onStartComfyClick(): Promise<void>
+    onStartComfyClick(mode?: 'clean' | 'memory'): Promise<void>
     onCpCloseClick(): void
     onComfyAction(action: string): Promise<void>
   }

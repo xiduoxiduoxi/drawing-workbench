@@ -12,7 +12,7 @@ export default defineConfig({
   test: {
     root,
     environment: 'jsdom',
-    include: ['tests/**/*.test.{ts,tsx}'],
+    include: ['tests/**/*.test.{ts,tsx}', 'tests/st-extension/**/*.test.js'],
     restoreMocks: true,
   },
 })

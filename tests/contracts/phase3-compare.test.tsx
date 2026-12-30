@@ -31,8 +31,8 @@ function diskPng() {
   }))
 }
 
-it('uses one selection across classic history, files, stage and lightbox with the real modern entry', async () => {
-  const saved = { wb_cfg: '{ "save": { "dir": "test" } }', wb_work: '{ "caption": "original" }' }
+it('uses one selection across saved files, newest-first stage and lightbox with the real modern entry', async () => {
+  const saved = { wb_hist_mode: '"session"', wb_cfg: '{ "save": { "dir": "test" } }', wb_work: '{ "caption": "original" }' }
   for (const [key, value] of Object.entries(saved)) page.localStorage.setItem(key, value)
   const writes = vi.spyOn(page.Storage.prototype, 'setItem')
   bootPage()
@@ -43,6 +43,7 @@ it('uses one selection across classic history, files, stage and lightbox with th
     history: { urls: string[]; meta: CompareMeta }[]
     cfg: { seed: number }
     renderHistory(): void
+    allHistItems(): { full: string }[]
     appendShot(url: string, meta: CompareMeta): void
     flushSave(): void
     lbNow(): { full: string; meta?: CompareMeta }
@@ -53,7 +54,8 @@ it('uses one selection across classic history, files, stage and lightbox with th
   expect(el('#histBox .hist-head #btnHistCompare').textContent).toBe('对比')
   expect(el('#lightbox .bar #lbCompare').textContent).toBe('选为对比')
   wb.flushSave()
-  expect(writes).not.toHaveBeenCalled()
+  expect(writes.mock.calls.map(([key]) => key)).toEqual(['wb_local_chars'])
+  writes.mockClear()
   const css = readFileSync('app.css', 'utf8').replace(/\s+/g, '')
   expect(css).toContain('grid-template-columns:repeat(auto-fill,var(--hist-thumb,160px))')
   expect(css).toContain('grid-auto-rows:max-content')
@@ -61,23 +63,25 @@ it('uses one selection across classic history, files, stage and lightbox with th
   const meta = { seed: 8, steps: 12, pos: 'session' }
   wb.history.push({ urls: ['/a.png', '/b.png'], meta })
   wb.renderHistory()
+  expect(wb.allHistItems()).toHaveLength(2)
+  expect(el('#histTitle').textContent).toBe('历史文件')
+  expect(document.querySelector('#histSwitch, #btnClearHist, [data-hist], [data-hmode]')).toBeNull()
+  expect(el('#histFileBar').classList.contains('hidden')).toBe(false)
+  wb.appendShot('/b.png', { seed: 9, pos: 'stage' })
   wb.appendShot('/a.png', meta)
-  wb.appendShot('/c.png', { seed: 9, pos: 'stage' })
-  const first = '#hist [data-gidx="0"]'
+  const first = '#imgs [data-shot="1"]'
+  const second = '#imgs [data-shot="0"]'
   click('#btnHistCompare')
   click(first + ' img')
-  expect(el(first).dataset.compare).toBe('A')
   expect(el('#imgs figure').dataset.compare).toBe('A')
-  wb.renderHistory()
-  expect(el(first).dataset.compare).toBe('A')
-  click('#imgs figure img')
+  click(first)
   expect(sync.picks).toHaveLength(0)
-  click('#imgs [data-shot="1"]')
+  click(second)
   click('#btnHistCompare')
   expect(sync.compareMode).toBe(false)
   expect(document.querySelector('[data-compare]')).toBeNull()
   click('#btnHistCompare')
-  click('#imgs [data-shot="1"]')
+  click(second)
   click(first)
   expect(studio()).toBeTruthy()
   expect(el(first).dataset.compare).toBe('B')
@@ -102,11 +106,14 @@ it('uses one selection across classic history, files, stage and lightbox with th
   })
   click('#btnHistCompare')
   click(first)
-  click('#histSwitch [data-hmode="files"]')
+  click('#btnHistRefresh')
   await waitFor(() => expect(el('#hist [data-fidx]')).toBeTruthy())
   expect(read).not.toHaveBeenCalled()
   await act(async () => { click('#hist [data-fidx] img') })
   expect(sync.picks[1].meta).toMatchObject({ pos: 'from disk', seed: 72 })
+  wb.renderHistory()
+  expect(el('#hist [data-fidx]').dataset.compare).toBe('B')
+  expect(el(first).dataset.compare).toBe('A')
   expect(studio()?.textContent).toContain('8 → 72')
   expect(studio()?.textContent).toContain('仅 B')
   expect(el('#lightbox').classList.contains('on')).toBe(false)
@@ -116,7 +123,7 @@ it('uses one selection across classic history, files, stage and lightbox with th
   expect(read).toHaveBeenCalledTimes(1)
   click('#lbClose')
   await waitFor(() => expect(document.activeElement).toBe(el('#btnHistCompare')))
-  click('#histSwitch [data-hmode="session"]')
+  expect(el('#hist [data-fidx]')).toBeTruthy()
   el('#btnReqHis').focus()
   click('#btnReqHis')
   await waitFor(() => expect(document.activeElement).toBe(el('#reqHisSearch')))

@@ -1,5 +1,5 @@
 import {
-  CFX_MOSS31_SEL, cfxHasK2Stage, cfxHasPass2, cfxIsUpscaleSampler,
+  CFX_MOSS31_SEL, cfxHasPass2, cfxIndependentPass, cfxIsUpscaleSampler,
   cfxPass2Config, cfxSlgValue, cfxWfLoras,
 } from '../comfy/workflow'
 import type { Workflow, WorkflowNode } from '../comfy/workflow'
@@ -73,12 +73,13 @@ function cfxPass2Meta(wf: Workflow): Partial<PromptMetadata> {
   const base = model(wf[moss ? '1' : '4'])
   const p = {
     enabled: true, saveFirst: !!wf.p2_first, sel: model(wf.p2_model) || (flags.followModel === false ? base : ''),
+    clipType: wf.p2_clip?.inputs?.type, clip: wf.p2_clip?.inputs?.clip_name, vae: wf.p2_vae?.inputs?.vae_name,
     steps: s.steps, cfg: s.cfg, denoise: s.denoise, seed: flags.followSeed ? '' : s.seed,
     sampler: flags.followSampler ? '' : s.sampler_name, scheduler: flags.followScheduler ? '' : s.scheduler,
     method: scale.upscale_method, scale: scale.scale_by,
     firstShift: wf['2']?.inputs?.shift, firstSlg: cfxSlgFromNode(wf['5']),
-    shift: flags.followShift ? '' : (wf.p2_flow || wf['2'])?.inputs?.shift,
-    slg: flags.followSlg ? '' : cfxSlgFromNode(wf.p2_flow ? wf.p2_slg : wf['5'])
+    shift: wf.p2_clip || flags.followShift ? '' : (wf.p2_flow || wf['2'])?.inputs?.shift,
+    slg: wf.p2_clip || flags.followSlg ? '' : cfxSlgFromNode(wf.p2_flow ? wf.p2_slg : wf['5'])
   }
   return {
     pass2: cfxPass2Config({ pass2: p }), pass2Moss: moss,
@@ -95,9 +96,9 @@ function imageOutputStage(wf: Workflow, id: string) {
     if (src === source(wf.p2_scale.inputs?.image)) return 1
     return 0
   }
-  if (cfxHasK2Stage(wf)) return src === 'k2_decode' ? 2 : 0
   /* 直出只认空潜空间 → 采样 → 解码 → 保存，不能把未识别的图全当直出。 */
   const decode = wf[src], sampler = wf[source(decode?.inputs?.samples)]
+  if (cfxIndependentPass(wf, sampler)) return 2
   const latent = wf[source(sampler?.inputs?.latent_image)]
   if (/^VAEDecode(Tiled)?$/.test(decode?.class_type)
     && /^(KSampler|SamplerCustomAdvanced)$/.test(sampler?.class_type)

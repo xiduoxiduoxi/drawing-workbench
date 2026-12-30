@@ -35,13 +35,27 @@ function searchTags(q, cat, limit, allowNsfw) {
   out.sort((a, b) => b[0] - a[0] || a[1].en.length - b[1].en.length);
   return out.slice(0, limit || 60).map(x => x[1]);
 }
-function searchChars(q, limit) {
-  const Q = uniqKey(q || '');
-  if (!Q) return [];
-  return CHARS.filter(c => {
-    const hay = (c.name + ' ' + c.tag + ' ' + c.zh + ' ' + c.game).toLowerCase();
-    return hay.indexOf(Q) >= 0 || Q.split(/\s+/).some(p => p.length > 1 && hay.indexOf(p) >= 0);
-  }).slice(0, limit || 20);
+function searchChars(q, limit = 20) {
+  const key = uniqKey(q || '');
+  if (!key || limit <= 0) return [];
+  const words = key.split(' ').filter(p => p.length > 1);
+  const found = [], seen = new Set();
+  for (const source of [localChars.items, CHARS]) {
+    const hits = [], partial = [];
+    for (const c of source) {
+      const hay = source === CHARS ? charHay(c) : localCharHay(c);
+      if (hay.includes(key)) hits.push(c);
+      else if (words.some(w => hay.includes(w))) partial.push(c);
+    }
+    for (const c of hits.concat(partial)) {
+      const id = charKey(c.tr || c.tag) || c.id;
+      if (seen.has(id)) continue;
+      seen.add(id);
+      found.push(c);
+      if (found.length >= limit) return found;
+    }
+  }
+  return found;
 }
 
 function renderLibNav() {
@@ -306,23 +320,375 @@ $('#tplList').addEventListener('click', e => {
 });
 
 /* ---------------------------------------------------------------- 7. 角色抽屉 */
-/* 数据来源：animadex.net 全站（36,488 个角色 / 6,285 个 tag / 3,708 个作品），
-   由 tools/build_chars.py 生成，中文名见 tools/zh_dict.json。
+/* 抽屉始终只读本地条目。完整目录仅供触发词解析及兼容检索使用。 */
+const LOCAL_CHAR_MAX = 100;
+const localChars = { v: 1, seeded: false, groups: ['原创'], items: [] };
+let charTab = '', lockedCharId = '', charDisk = false;
+let charReady, charWrites = Promise.resolve();
 
-   ⚠ 历史 bug：点角色只调 addPos() 塞进 ST.pos，而「生成提示词」会用 AI 返回结果
-   整体覆盖 ST.pos（genPrompt 里 ST.pos = uniqJoin(d.positive)），所以点进角色库的 tag
-   生成一次就消失，出图里也未必有 → 用户感受就是「选了没用」。
-   现在默认写进 cfg.charLock（出图必带、AI 重写不到它），想临时加正向可切「加入正向」。
+function charKey(text) {
+  return uniqKey(String(text || '').replace(/\n/g, ',')).replace(/\\([()])/g, '$1').replace(/\s*[,，]\s*/g, ',');
+}
+function localCharHay(c) {
+  return uniqKey([c.name, c.en, c.cp, c.cpen, c.group, c.tr, ...c.tg, c.raw].join(' '));
+}
+function parseCharLock(lock) {
+  const raw = String(lock || '');
+  const parts = splitTags(raw);
+  const start = parts.findIndex(t => !CHAR_GENERIC.test(t));
+  const first = parts[start] || '';
+  if (first) {
+    for (let n = Math.min(2, parts.length - start); n > 0; n--) {
+      const key = charKey(parts.slice(start, start + n).join(','));
+      const hit = CHARS.find(c => charKey(c.tr) === key);
+      if (!hit) continue;
+      const { name, en, cp, cpen, tr } = hit;
+      return { name, en, cp, cpen, tr, raw, tg: parts.slice(0, start).concat(parts.slice(start + n)) };
+    }
+    const pair = first.replace(/\\([()])/g, '$1').match(/^(.+?)\s*\(([^()]+)\)$/);
+    const cp = parts[start + 1];
+    if (pair && charKey(pair[2]) === charKey(cp)) {
+      const name = pair[1].trim();
+      return { name, en: name, cp, cpen: cp, tr: first + ', ' + cp, raw,
+        tg: parts.slice(0, start).concat(parts.slice(start + 2)) };
+    }
+  }
+  const name = first || (parts.length ? '未命名角色' : '');
+  return { name, en: name, cp: '', cpen: '', tr: '', raw, tg: parts };
+}
+function localCharacter(c) {
+  const tr = String(c.tr || '').trim();
+  const name = String(c.name || tr || '').trim();
+  const group = c.group === '常用' ? (c.source === 'auto' ? '自动缓存' : '原创') : c.group;
+  return {
+    id: c.id || crypto.randomUUID(), name, en: c.en || splitTags(tr)[0] || name,
+    cp: c.cp || '', cpen: c.cpen || '', tr, tg: splitTags(Array.isArray(c.tg) ? c.tg.join(',') : c.tg),
+    group: group || '原创', favorite: c.favorite === true, img: c.img || '',
+    raw: typeof c.raw === 'string' ? c.raw : '',
+    source: ['auto', 'preset'].includes(c.source) ? c.source : 'custom', usedAt: +c.usedAt || 0, useCount: +c.useCount || 0
+  };
+}
+function charImgUrl(img) {
+  if (!img || /^data:image\//.test(img)) return img || '';
+  const [file, stamp] = img.split('?t=');
+  return '/__wb_char_img?file=' + encodeURIComponent(file) + (stamp ? '&t=' + encodeURIComponent(stamp) : '');
+}
+async function charRequest(path, body) {
+  const res = await fetch(path, body ? {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body)
+  } : { cache: 'no-store' });
+  if (!res.ok) throw new Error('HTTP ' + res.status);
+  const result = await res.json();
+  if (!result.ok) throw new Error(result.error);
+  return result;
+}
+function seedLocalChars() {
+  const { items, groups } = localChars;
+  const triggers = new Set(items.map(c => charKey(c.tr)));
+  const names = new Set(items.map(c => charKey(c.name)));
+  localChars.groups = [...new Set(['原创', ...DEFAULT_CHAR_PRESETS.map(c => c.group), ...groups])];
+  for (const preset of DEFAULT_CHAR_PRESETS) {
+    if (items.length >= LOCAL_CHAR_MAX) break;
+    if (triggers.has(charKey(preset.tr)) || names.has(charKey(preset.name))) continue;
+    items.push(localCharacter({ ...preset, source: 'preset', favorite: false }));
+  }
+  localChars.seeded = true;
+}
+async function loadLocalChars() {
+  await charWrites;
+  const cached = store.get('local_chars', null);
+  let data = cached;
+  charDisk = false;
+  if (location.protocol !== 'file:') {
+    try {
+      const disk = (await charRequest('/__wb_chars')).data;
+      // A newly available, empty proxy must not replace a browser-only library.
+      if (disk.seeded || disk.items.length || !cached) data = disk;
+      charDisk = true;
+    } catch { /* 无本地代理时只使用浏览器缓存 */ }
+  }
+  const valid = data?.v === 1 && Array.isArray(data.items) && Array.isArray(data.groups);
+  localChars.items = valid ? data.items.slice(0, LOCAL_CHAR_MAX).map(localCharacter) : [];
+  const presets = new Map(DEFAULT_CHAR_PRESETS.map(p => [charKey(p.tr), p]));
+  let tagsChanged = false;
+  for (const c of localChars.items) {
+    if (c.source !== 'preset' || c.raw) continue;
+    const preset = presets.get(charKey(c.tr));
+    if (!preset) continue;
+    if (c.tg.length === preset.tg.length && c.tg.every((tag, i) => tag === preset.tg[i])) continue;
+    c.tg = [...preset.tg];
+    tagsChanged = true;
+  }
+  const groups = valid ? data.groups.filter(g => g && g !== '常用') : [];
+  localChars.groups = [...new Set(['原创', ...groups, ...localChars.items.map(c => c.group)])];
+  const legacyGroup = valid && (data.groups.includes('常用') || data.items.some(c => c.group === '常用'));
+  localChars.seeded = valid && data.seeded === true;
+  const firstLoad = !localChars.seeded;
+  if (firstLoad) seedLocalChars();
+  charTab = defaultCharTab();
+  if (firstLoad || tagsChanged || legacyGroup || (charDisk && data === cached)) await saveLocalChars();
+  else {
+    if (charDisk) store.set('local_chars', localChars);
+    refreshLocalChars();
+  }
+  return localChars;
+}
+async function charCanvasImage(src) {
+  const image = new Image();
+  image.crossOrigin = 'anonymous';
+  image.src = src;
+  await image.decode();
+  const canvas = document.createElement('canvas');
+  const scale = Math.min(1, 320 / Math.max(image.width, image.height));
+  canvas.width = Math.max(1, Math.round(image.width * scale));
+  canvas.height = Math.max(1, Math.round(image.height * scale));
+  canvas.getContext('2d').drawImage(image, 0, 0, canvas.width, canvas.height);
+  return canvas.toDataURL('image/jpeg', 0.76);
+}
+async function saveCharImage(c, image) {
+  if (charDisk) return (await charRequest('/__wb_char_img', { id: c.id, ...image })).img;
+  return charCanvasImage(image.dataUrl || (image.viewBase || comfyUrl()) + image.viewUrl);
+}
+/* 一张图和引用它的清单串行提交，避免快速连点或连图时被上一份清单当作孤图清掉。 */
+function saveLocalChars(c, image) {
+  refreshLocalChars();
+  charWrites = charWrites.then(async () => {
+    if (image && localChars.items.includes(c)) {
+      try { c.img = await saveCharImage(c, image); }
+      catch (err) { console.error(err); }
+      refreshLocalChars();
+    }
+    if (charDisk) {
+      // Browser thumbnails are data URLs. The disk manifest accepts filenames only.
+      for (const item of localChars.items) {
+        if (item.img?.startsWith('data:image/')) item.img = await saveCharImage(item, { dataUrl: item.img });
+      }
+    }
+    store.set('local_chars', localChars);
+    if (charDisk) await charRequest('/__wb_chars', localChars);
+  }).catch(err => console.error(err));
+  return charWrites;
+}
 
-   填入内容两档（2026-11-08 用户要求）：
-     trig = 仅 trigger —— 只填 LoRA 激活串，如 "hu tao (genshin impact), genshin impact"
-     full = trigger + tag —— 再带上该角色的外观 tag（默认还会滤掉服装/道具） */
-let charGame = '';        // 当前作品（版权）过滤
-let charLimit = 120;      // 网格一次渲染多少张
-let charNavAll = false;   // 左侧作品导航是否展开全部
+/* 原文用于预览和锁定。解析出的触发词和标签只供识别、检索及借选使用。 */
+function charLockText(c) {
+  if (c.raw?.trim()) return c.raw;
+  // 仅填写名称的自建卡也要占一行，空行会破坏多选的卡片边界。
+  return [c.tr, ...c.tg].filter(Boolean).join(', ') || c.name;
+}
+// 多选追加的是整张卡，角色描述本身也可以换行。先匹配完整原文，再从末尾取出追加的卡。
+function charSelection(lock, preferredId = lockedCharId) {
+  if (!lock?.trim()) return [];
+  const cards = localChars.items.map(card => ({ card, text: charLockText(card) }))
+    .filter(p => p.text.trim()).sort((a, b) => b.text.length - a.text.length);
+  const parts = [];
+  let text = lock;
+  while (text.includes('\n') && !cards.some(p => p.text === text)) {
+    const tail = cards.find(p => text.endsWith('\n' + p.text));
+    if (!tail) break;
+    parts.unshift(tail);
+    text = text.slice(0, -tail.text.length - 1);
+  }
+  const key = charKey(text);
+  const preferred = cards.find(p => p.card.id === preferredId);
+  const exact = cards.find(p => p.text === text) || cards.find(p => charKey(p.text) === key);
+  const tags = new Set(splitTags(text).map(charKey));
+  function hasTrigger({ card }) {
+    const triggers = charTrigParts(card).filter(t => !CHAR_GENERIC.test(t));
+    return triggers.length && triggers.every(t => tags.has(charKey(t)));
+  }
+  // 同一触发词可以有不同版本。临时加词时优先认已选卡，不能仅凭共用的外观词认人。
+  const selected = preferred && (key.startsWith(charKey(preferred.text) + ',') || hasTrigger(preferred));
+  const hit = exact || (selected && preferred) || cards.filter(hasTrigger)
+    .sort((a, b) => b.card.tr.length - a.card.tr.length)[0];
+  parts.unshift({ card: hit?.card, text });
+  return parts;
+}
+function activeCharId(lock) {
+  return lockedCharId && charSelection(lock).some(p => p.card?.id === lockedCharId) ? lockedCharId : '';
+}
+// 出图排队时只保存卡片 ID，不能把仍在编辑的卡片对象一起冻结。
+function charOutputIds(lock) {
+  const parts = charSelection(lock);
+  return parts.every(p => p.card) ? parts.map(p => p.card.id) : [];
+}
+function clearLockedChar() { lockedCharId = ''; }
+function touchChar(c) {
+  c.usedAt = Date.now();
+  c.useCount = (c.useCount || 0) + 1;
+}
+function makeCharRoom(parts) {
+  const items = localChars.items;
+  if (items.length < LOCAL_CHAR_MAX) return true;
+  const candidates = items.filter(c => !parts.some(p => p.card === c));
+  const oldest = list => list.sort((a, b) => a.usedAt - b.usedAt)[0];
+  const victim = oldest(candidates.filter(c => c.source === 'preset' && !c.favorite))
+    || oldest(candidates.filter(c => c.source === 'auto'));
+  if (!victim) return false;
+  items.splice(items.indexOf(victim), 1);
+  return true;
+}
+/* 自动记图只读本次任务的正向正文。Layout 两侧的固定词、背景、道具和画中文字不参与。 */
+function charCoverText(value) {
+  return charKey(String(value || '').normalize('NFKC').replace(/\s+/g, ' '))
+    .replace(/\s*\(\s*/g, '(').replace(/\s*\)/g, ')');
+}
+function charCoverCaptions(pos) {
+  let layout;
+  try { layout = mossLayoutParts(pos); }
+  catch { return []; }
+  const { doc, text } = layout;
+  if (!doc) return text ? [text] : [];
+  const people = Array.isArray(doc.items) ? doc.items.filter(it => it?.label === 'character') : [];
+  return [doc.summary?.caption, ...people.map(it => it.caption)].filter(s => typeof s === 'string' && s.trim());
+}
 
-/* 只填「长在身上的特征」：发型/瞳色/耳/角/尾/体型/疤。
-   服装、配饰、武器道具默认不跟——否则换个场景会突然举着法杖长枪，很出戏。
+// 全量目录只索引作品名。每次仅查正文中出现的作品，用户可编辑的本地卡则随用随读。
+let charCoverWorks;
+function charCoverCatalog() {
+  if (!charCoverWorks) {
+    const groups = new Map();
+    for (const c of CHARS) {
+      if (!groups.has(c.cpen)) groups.set(c.cpen, { works: [c.cpen, c.cp].map(charCoverText), cards: [] });
+      groups.get(c.cpen).cards.push(c);
+    }
+    charCoverWorks = Array.from(groups.values());
+  }
+  return charCoverWorks;
+}
+
+function charCoverIndex(text, phrase, start = 0) {
+  if (!phrase) return -1;
+  for (let at = text.indexOf(phrase, start); at >= 0; at = text.indexOf(phrase, at + 1)) {
+    if (/[a-z0-9]/.test(text.charAt(at - 1)) && /^[a-z0-9]/.test(phrase)) continue;
+    if (/[a-z0-9]$/.test(phrase) && /[a-z0-9]/.test(text.charAt(at + phrase.length))) continue;
+    return at;
+  }
+  return -1;
+}
+
+// 目录外的新作只接受明确的身份标记。未加括号的两个词还须由人物段开头确认姓名。
+function charCoverNewNames(captions, fields, match) {
+  const pair = /(?:^|[,;；。\n]|\.\s+)\s*([^,()。;；\n]{1,64}?)\s*\(([^,()。;；\n]{1,64})\)\s*,\s*\2(?=$|[\s,.。;；])/giu;
+  const proper = /^(?:[\p{Lu}\p{Script=Han}][\p{L}\d'’·-]*)(?: (?:of |the |and )?[\p{Lu}\d][\p{L}\d'’·-]*){0,5}$/u;
+  function add(name, cp, phrase) {
+    if (!name || !cp || CHAR_GENERIC.test(name) || /^(?:a|an|the)\s/i.test(name)) return;
+    const tr = name + ' (' + cp + '), ' + cp;
+    match(charCoverText(phrase || tr), { name, en: name, cp, cpen: cp, tr }, 0);
+  }
+  for (const caption of captions) {
+    const clean = caption.normalize('NFKC').replace(/\\([()])/g, '$1').replace(/_/g, ' ').trim()
+      .replace(/^(?:(?:a|an|the) )?(?:portrait|illustration|painting|photo|close[- ]up) of /i, '');
+    for (const [, name, work] of clean.matchAll(pair)) add(name.trim(), work.trim());
+    const title = clean.match(/^《([^《》\n]{1,40})》([\p{Script=Han}·]{2,12})(?=$|[\s,。.;；])/u);
+    if (title) add(title[2], title[1], title[0]);
+    const tag = clean.match(/^([^,().。\n]{1,48}?)\s*(?:\(([^()]{1,48})\)|,\s*([^,().。\n]{1,48}))(?=$|[,.。;；])/u);
+    if (!tag) continue;
+    const name = tag[1].trim(), work = (tag[2] || tag[3]).trim();
+    if (!proper.test(name) || !proper.test(work)) continue;
+    if (tag[2] || (caption === captions[0] && fields.slice(1).some(s => s.split(/[,.。:：]/, 1)[0] === charCoverText(name)))) {
+      add(name, work, tag[0]);
+    }
+  }
+}
+
+function charCoverCards(pos, preferredIds = []) {
+  const captions = charCoverCaptions(pos);
+  if (!captions.length) return [];
+  const fields = captions.map(charCoverText);
+  const text = fields.join('\n');
+  const groups = charCoverCatalog().filter(g => g.works.some(w => w && charCoverIndex(text, w) >= 0));
+  const candidates = localChars.items.concat(groups.flatMap(g => g.cards));
+  // 每段单独找成对的名字，不能把甲的名字与乙的作品拼在一起。
+  const hits = [], headings = [];
+  function match(phrase, card, priority) {
+    for (let at = charCoverIndex(text, phrase); at >= 0; at = charCoverIndex(text, phrase, at + 1)) {
+      hits.push({ at, end: at + phrase.length, card, priority });
+    }
+  }
+  for (const card of candidates) {
+    const [first, series] = charCoverText(card.tr).split(',');
+    const works = new Set([series, charCoverText(card.cpen), charCoverText(card.cp)].filter(w => w && charCoverIndex(text, w) >= 0));
+    if (!works.size) continue;
+    const short = first.replace(/\([^()]+\)$/, '');
+    const names = new Set([first, short, charCoverText(card.en), charCoverText(card.name)]);
+    for (const name of names) {
+      if (!name || CHAR_GENERIC.test(name)) continue;
+      const at = charCoverIndex(text, name);
+      if (at < 0) continue;
+      const end = at + name.length;
+      const priority = name === first ? 2 : 1;
+      for (const work of works) {
+        for (const phrase of [name + ',' + work, name + '(' + work + ')', name + ' from ' + work,
+          name + '《' + work + '》', '《' + work + '》' + name, name + '来自《' + work + '》', name + '来自' + work]) {
+          match(phrase, card, priority);
+        }
+        // 同一作品可以只写一次，如 “Kirisame Marisa and Hakurei Reimu from Touhou”。
+        if (groups.length !== 1 || !groups[0].works.includes(work)) continue;
+        const tail = text.slice(end).split(/[.;。\n]/, 1)[0];
+        if (/^(?: and | & |,|、|和|与)/.test(tail) && charCoverIndex(tail, ' from ' + work) >= 0) {
+          hits.push({ at, end, card, priority });
+        }
+        // 摘要只写作品，人物段以角色名起头。正文已有完整身份对时不作跨段推断。
+        if (charCoverIndex(fields[0], work) >= 0 && fields.slice(1).some(s =>
+          charCoverIndex(s, name) === 0 && /^(?:$|[,.。:： ]+|，)/.test(s.slice(name.length)))) {
+          headings.push({ at, end, card, priority });
+        }
+      }
+    }
+  }
+  charCoverNewNames(captions, fields, match);
+  if (!hits.length) hits.push(...headings);
+  // 完整触发词优先于短名，同一身份只记一次。锁定 ID 仅用于区分同名同作品的自建版本。
+  const result = new Map();
+  const occupied = [];
+  hits.sort((a, b) => b.priority - a.priority || (b.end - b.at) - (a.end - a.at));
+  for (const h of hits) {
+    if (occupied.some(r => r.at < h.end && h.at < r.end)) continue;
+    occupied.push(h);
+  }
+  for (const h of occupied.sort((a, b) => a.at - b.at)) {
+    const key = charCoverText(h.card.tr);
+    const local = localChars.items.filter(c => c === h.card || (key && charCoverText(c.tr) === key));
+    const choices = local.length > 1 ? local.filter(c => preferredIds.includes(c.id)) : local;
+    if (local.length && choices.length !== 1) continue;
+    const c = choices[0] || h.card;
+    if (result.has(c.id || key)) continue;
+    result.set(c.id || key, c.id ? c : { name: c.name, en: c.en, cp: c.cp, cpen: c.cpen, tr: c.tr, tg: [] });
+  }
+  return [...result.values()];
+}
+
+async function recordGeneratedCharacter({ lock, charId, charIds, pos, savedPath, viewUrl, comfyBase, viewBase }) {
+  const image = savedPath || viewUrl ? { savedPath, viewUrl, comfyBase, viewBase } : null;
+  await charReady;
+  // 无图片、无正文的显式登记保留锁定框原文。自动记图必须从正文提取身份。
+  const manual = !image && pos == null;
+  const candidates = manual
+    ? charSelection(lock, charId || '').map(p => p.card || parseCharLock(p.text))
+    : charCoverCards(pos, charIds || [charId]);
+  const parts = candidates.map(card => ({ card }));
+  const used = new Set();
+  for (const part of parts) {
+    let c = part.card;
+    if (!c.name || used.has(c)) continue;
+    if (!c.id) {
+      if (!makeCharRoom(parts)) continue;
+      const group = localChars.groups.includes(c.cp) ? c.cp : '自动缓存';
+      if (!localChars.groups.includes(group)) localChars.groups.push(group);
+      c = part.card = localCharacter({ ...c, source: 'auto', group });
+      localChars.items.push(c);
+      if (manual && cfg.charLock === lock) lockedCharId = c.id;
+    }
+    used.add(c);
+    c.favorite = true;
+    touchChar(c);
+    await saveLocalChars(c, image);
+  }
+  return used.values().next().value;
+}
+
+/* 换人、漫画和构图借选时区分外观与衣着道具。
    用 \b 词边界，避免 ring 误伤 ringlets、bow 误伤 eyebrow 这类 */
 const CHAR_WEAR = new RegExp('\\b(' + [
   /* 上下装 */
@@ -341,18 +707,15 @@ const CHAR_WEAR = new RegExp('\\b(' + [
   'belts?', 'straps?', 'necklaces?', 'earrings?', 'bracelets?', 'rings?', 'watches', 'earmuffs',
   'hair ?bands?', 'hairpins?', 'hair ?clips?', 'hair ?flowers?', 'ornaments?',
   /* 道具 / 武器 */
-  'wings?', 'weapons?', 'swords?', 'katana', 'staffs?', 'staves', 'spears?', 'polearms?', 'lances?', 'halberds?',
+  'weapons?', 'swords?', 'katana', 'staffs?', 'staves', 'spears?', 'polearms?', 'lances?', 'halberds?',
   'axes?', 'daggers?', 'guns?', 'shields?', 'wands?', 'books?', 'umbrellas?', 'bags?', 'backpacks?',
   'eyepatch', 'bandages?', 'headphones', 'choker', 'veil', 'cigarette'
 ].join('|') + ')\\b', 'i');
 /* 人数/身份这类通用词，锁角色时没有区分意义 */
-const CHAR_GENERIC = /^(?:1girl|1boy|2girls|multiple girls|multiple boys|solo|chibi|virtual youtuber|original)$/i;
+const CHAR_GENERIC = /^(?:\d+\+?\s*(?:girls?|boys?|others?)|multiple (?:girls|boys|others)|solo(?: focus)?|chibi|virtual youtuber|original)$/i;
 
-function charFill() { return cfg.charFill === 'trig' ? 'trig' : 'full'; }
 function charTrigParts(c) { return splitTags(c.tr); }
-/* 外观 tag（去服装道具、去通用词），最多 12 个 */
-/* 只留外观（滤掉服装/道具/武器）。must＝当前筛选命中的 tag，强制排在最前、
-   不被 12 个的额度挤掉；keepAll＝连服装一起带（「只取外观」关掉时用）。 */
+/* 默认取前 12 个外观词，must 中的词优先保留。 */
 function charBodyTags(c, must, cap, keepAll) {
   const pool = keepAll ? c.tg : c.tg.filter(t => !CHAR_WEAR.test(t) && !CHAR_GENERIC.test(t));
   const n = cap || 12;
@@ -361,162 +724,139 @@ function charBodyTags(c, must, cap, keepAll) {
   pool.forEach(t => (must.indexOf(uniqKey(t)) >= 0 ? hit : rest).push(t));
   return hit.concat(rest).slice(0, Math.max(n, hit.length));
 }
-/* 点一次卡片到底要填什么 */
 function charInsertList(c) {
-  const parts = charTrigParts(c);
-  if (charFill() === 'trig') return parts;
-  const extra = cfg.charFilter === false ? c.tg : charBodyTags(c);
-  return uniqJoin(parts.concat(extra));
+  const list = uniqJoin(charTrigParts(c).concat(charBodyTags(c)));
+  return list.length ? list : c.tg.length ? c.tg : [c.name];
 }
 function charLockHas(tag) { return charLockList().some(t => uniqKey(t) === uniqKey(tag)); }
-function charLocked(c) {
-  const p = charTrigParts(c);
-  return p.length > 0 && p.every(t => charLockHas(t));
+function defaultCharTab() { return localChars.items.some(c => c.favorite) ? '常用' : ''; }
+function refreshLocalChars() {
+  topbarSync.update({ charCount: localChars.items.length });
+  if (!$('#drawerChar').classList.contains('on')) return;
+  renderCharNav();
+  renderCharGrid();
 }
-function charPicked(c) {
-  const p = charTrigParts(c);
-  return p.length > 0 && p.every(t => ST.pos.some(x => uniqKey(x) === uniqKey(t)));
-}
-function charMode() { return cfg.charMode === 'pos' ? 'pos' : 'lock'; }
-
 function renderCharNav() {
-  const m = new Map();
-  CHARS.forEach(c => m.set(c.cp, (m.get(c.cp) || 0) + 1));
-  const all = Array.from(m.entries()).sort((a, b) => b[1] - a[1]);
-  const show = charNavAll ? all : all.slice(0, 100);
-  const rows = [`<button data-game="" class="${charGame === '' ? 'on' : ''}">全部作品<span class="n">${CHARS.length}</span></button>`];
-  show.forEach(([g, n]) =>
-    rows.push(`<button data-game="${esc(g)}" class="${charGame === g ? 'on' : ''}">${esc(g)}<span class="n">${n}</span></button>`));
-  if (!charNavAll && all.length > show.length) {
-    rows.push(`<button data-game-more="1" style="color:var(--accent)">展开全部 ${all.length} 个作品…</button>`);
+  const { groups, items } = localChars;
+  const count = items.length + ' / ' + LOCAL_CHAR_MAX;
+  $('#charTotal').textContent = count;
+  const row = (key, text, n) => `<button data-group="${esc(key)}" class="${charTab === key ? 'on' : ''}">
+    <span>${esc(text)}</span><span class="n">${n}</span></button>`;
+  $('#charNav').innerHTML = row('', '全部', count)
+    + row('常用', '★ 常用', items.filter(c => c.favorite).length)
+    + groups.map(g => {
+      const button = row(g, g, items.filter(c => c.group === g).length);
+      return g === '原创' ? button : `<div class="char-group">${button}
+        <button data-rename="${esc(g)}" aria-label="重命名分组">✎</button>
+        <button data-remove="${esc(g)}" aria-label="删除分组">×</button></div>`;
+    }).join('') + '<button id="charAddGroup">＋ 分组</button>';
+}
+function charMatches(group = charTab, query = $('#charSearch').value) {
+  if (query.trim()) {
+    const words = uniqKey(query).split(' ');
+    return localChars.items.filter(c => {
+      const hay = localCharHay(c);
+      return words.every(t => hay.includes(t));
+    });
   }
-  $('#charNav').innerHTML = rows.join('');
+  if (group === '常用') return localChars.items.filter(c => c.favorite === true).sort((a, b) => b.usedAt - a.usedAt);
+  return localChars.items.filter(c => !group || c.group === group);
 }
-
-function syncCharTools() {
-  const m = charMode();
-  $$('#charMode button').forEach(b => b.classList.toggle('on', b.dataset.cm === m));
-  $$('#charFill button').forEach(b => b.classList.toggle('on', b.dataset.cf === charFill()));
-  const cb = $('#charFilter');
-  if (cb) { cb.checked = cfg.charFilter !== false; cb.disabled = charFill() !== 'full'; }
-  const hint = $('#charHint');
-  if (hint) {
-    hint.textContent = m === 'lock'
-      ? (typeof pdMoss === 'function' && pdMoss()
-        ? '锁定：点击写入「锁定角色」（写词作为角色锚点必带）'
-        : '锁定：点击写入「锁定角色」（出图必带）')
-      : '加入：点击加入正向（重生成会被覆盖）';
-  }
-  const src = $('#charSrc');
-  if (src) src.textContent = `animadex.net · ${CHARS.length.toLocaleString()} 角色`;
+function charPortrait(name, img) {
+  const initial = esc(Array.from(name.trim())[0] || '');
+  return `<span aria-hidden="true">${initial}</span>`
+    + (img ? `<img alt="" src="${esc(charImgUrl(img))}">` : '');
 }
-
-function charMatches() {
-  const q = uniqKey($('#charSearch').value).split(' ').filter(Boolean);
-  if (!charGame && !q.length) return CHARS;
-  return CHARS.filter(c => {
-    if (charGame && c.cp !== charGame) return false;
-    if (!q.length) return true;
-    const h = charHay(c);
-    return q.every(t => h.indexOf(t) >= 0);
-  });
-}
-
-// 翻页沿用当前筛选结果，保留已有节点、滚动位置和卡片下标。
-let charResults = [];
-function renderCharGrid(append = false) {
-  const grid = $('#charGrid');
-  const more = append && grid.querySelector('[data-more="1"]');
-  if (!more) charResults = charMatches();
-  const list = charResults;
-  const start = more ? window.__charList.length : 0;
-  const m = charMode();
-  const slice = list.slice(0, charLimit);
-  const nt = c => charTrigParts(c).length;
-
-  $('#charCount').textContent = list.length > slice.length
-    ? `${list.length} 个（显示 ${slice.length}）` : `${list.length} 个`;
-
-  const cards = slice.slice(start).map((c, offset) => {
-    const i = start + offset;
-    const on = m === 'lock' ? charLocked(c) : charPicked(c);
-    const cls = on ? (m === 'lock' ? 'locked' : 'picked') : '';
-    const n = charFill() === 'trig' ? nt(c) : charInsertList(c).length;
-    const extra = charFill() === 'trig' ? 'trigger' : `${n} 个 tag`;
-    const tip = `${on ? '再点一次取消' : '点击填入'}：${c.tr}${charFill() === 'trig' ? '' : ` + ${n - nt(c)} 个 tag`}`;
-    return `
-    <div class="card ${cls}" data-char="${i}" title="${esc(tip)}">
-      <b>${esc(c.name)}</b><small>${esc(c.cp)} · ${extra}</small>
-      <div class="mono" style="font-size:10.5px;color:var(--faint);margin-top:4px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(c.tr)}</div>
+function renderCharGrid() {
+  const grid = $('#charGrid'), list = charMatches();
+  window.__charList = list;
+  const count = $('#charCount');
+  count.hidden = !$('#charSearch').value.trim();
+  count.textContent = count.hidden ? '' : '命中 ' + list.length + ' 个';
+  const selected = new Set(charPicker ? [] : charSelection(cfg.charLock).map(p => p.card));
+  grid.innerHTML = list.map((c, i) => {
+    const cls = selected.has(c) ? 'locked' : '';
+    return `<div class="card ${cls}" data-char="${i}">
+      <button class="char-body"${charPicker ? '' : ` aria-pressed="${selected.has(c)}"`}>
+        <span class="char-portrait">${charPortrait(c.name, c.img)}</span>
+        <span class="char-meta"><b>${esc(c.name)}</b><small>${esc(c.group)}</small></span>
+        <span class="mono">${esc(charLockText(c))}</span>
+      </button>
+      <button class="char-star" aria-label="常用" aria-pressed="${c.favorite}">${c.favorite ? '★' : '☆'}</button>
+      <button class="char-edit" aria-label="编辑角色">✎</button>
     </div>`;
-  }).join('');
-
-  if (more) more.insertAdjacentHTML('beforebegin', cards);
-  else grid.innerHTML = cards;
-  if (list.length > slice.length) {
-    const button = more || document.createElement('button');
-    button.className = 'btn mini';
-    button.dataset.more = '1';
-    button.style.cssText = 'grid-column:1/-1;width:100%;margin:4px 0';
-    button.textContent = `加载更多（还剩 ${list.length - slice.length}）`;
-    if (!more) grid.append(button);
-  } else if (more) more.remove();
-  window.__charList = slice;
-  syncCharTools();
+  }).join('') || (localChars.items.length
+    ? '<div class="char-empty">暂无角色</div>'
+    : '<div class="char-empty"><button class="btn" data-create>＋ 新建角色</button></div>');
 }
-
 $('#charNav').addEventListener('click', e => {
-  if (e.target.closest('[data-game-more]')) { charNavAll = true; renderCharNav(); return; }
-  const b = e.target.closest('button[data-game]');
+  const b = e.target.closest('button');
   if (!b) return;
-  charGame = b.dataset.game;
-  charLimit = 120;
-  renderCharNav(); renderCharGrid();
-});
-$('#charSearch').addEventListener('input', debounce(() => { charLimit = 120; renderCharGrid(); }, 160));
-$('#charMode').addEventListener('click', e => {
-  const b = e.target.closest('button[data-cm]');
-  if (!b) return;
-  cfg.charMode = b.dataset.cm === 'pos' ? 'pos' : 'lock';
-  saveCfg(); renderCharGrid();
-});
-$('#charFill').addEventListener('click', e => {
-  const b = e.target.closest('button[data-cf]');
-  if (!b) return;
-  cfg.charFill = b.dataset.cf === 'trig' ? 'trig' : 'full';
-  saveCfg(); renderCharGrid();
-});
-$('#charFilter').addEventListener('change', e => {
-  cfg.charFilter = e.target.checked;
-  saveCfg(); renderCharGrid();
-});
-
-/* 锁定 / 取消锁定：trigger（+ tag）一起进出锁定框 */
-function toggleCharLock(c) {
-  const parts = charTrigParts(c);
-  const feats = charFill() === 'trig' ? [] : (cfg.charFilter === false ? c.tg : charBodyTags(c));
-  /* 取消时把「这个角色带来的东西」全清掉：trigger 各段 + 它自己的 tag */
-  const drop = new Set(uniqJoin(parts.concat(c.tg)).map(uniqKey));
-  let list = charLockList();
-  let msg;
-  if (charLocked(c)) {
-    list = list.filter(t => !drop.has(uniqKey(t)));
-    msg = `已取消锁定 ${c.name}`;
-  } else {
-    list = uniqJoin(list.concat(parts, feats));
-    msg = `已锁定 ${c.name} + ${feats.length} 个 tag`;
+  const { group, rename, remove } = b.dataset;
+  if (group != null) {
+    charTab = group;
+    $('#charGrid').scrollTop = 0;
+    return refreshLocalChars();
   }
-  cfg.charLock = list.join(', ');
-  $('#charLock').value = cfg.charLock;
-  saveCfg(); renderCharLock(); renderFinal(); renderCharGrid();
-  toast(msg + (list.length ? '' : ' · 锁定框已空'));
+  const groups = localChars.groups;
+  const old = rename || remove;
+  if (old && (old === '原创' || !groups.includes(old))) return;
+  if (remove && !confirm('删除分组「' + remove + '」？')) return;
+  const name = remove ? '原创' : prompt(rename ? '重命名分组' : '新建分组', rename || '')?.trim();
+  if (!name || (!remove && (groups.includes(name) || ['全部', '常用'].includes(name)))) return;
+  if (old) {
+    groups.splice(groups.indexOf(old), 1, ...(remove ? [] : [name]));
+    localChars.items.forEach(c => { if (c.group === old) c.group = name; });
+  } else groups.push(name);
+  if (!old || charTab === old) charTab = name;
+  saveLocalChars();
+});
+$('#charSearch').addEventListener('input', () => { $('#charGrid').scrollTop = 0; renderCharGrid(); });
+
+/* 锁定框与选择器共用同一套卡片。借选只回传角色，不改锁定状态。 */
+function setCharLock(text, id) {
+  lockedCharId = id || '';
+  cfg.charLock = text;
+  $('#charLock').value = text;
+  saveCfg(); renderCharLock(); renderFinal();
+}
+function syncCharSelection(parts) {
+  setCharLock(parts.map(p => p.text).join('\n'), parts[0]?.card?.id);
+}
+const charMulti = $('#charMulti');
+function syncCharMulti() {
+  $('#drawerChar [data-close]').textContent = charMulti.checked ? '完成' : '关闭';
+}
+charMulti.addEventListener('change', syncCharMulti);
+function toggleCharLock(c, shift = false) {
+  const multi = charMulti.checked || shift;
+  const parts = charSelection(cfg.charLock);
+  if (parts.some(p => p.card === c)) {
+    if (!shift) {
+      syncCharSelection(parts.filter(p => p.card !== c));
+      renderCharGrid();
+    }
+    return cfg.charLock;
+  }
+  const text = charLockText(c);
+  if (multi && parts.length) setCharLock(cfg.charLock + '\n' + text, lockedCharId);
+  else setCharLock(text, c.id);
+  if (localChars.items.includes(c)) { touchChar(c); saveLocalChars(); }
+  if (!multi) hideDrawers();
   return cfg.charLock;
 }
-/* 外部模块（如连续漫画）借用角色库抽屉时挂一个回调；抽屉关闭时自动清掉 */
-let charPickCb = null;
-function charPickerActive() { return !!charPickCb; }
-function openCharPicker(cb, host) {
-  charPickCb = typeof cb === 'function' ? cb : null;
+let charPicker = null;
+function charPickerActive() { return !!charPicker; }
+function openCharPicker(cb, host, listFor) {
+  charPicker = typeof cb === 'function' ? { cb, listFor } : null;
+  charMulti.closest('label').classList.toggle('hidden', !!charPicker);
+  charMulti.checked = false;
+  syncCharMulti();
+  $('#drawerChar').classList.toggle('custom-pick', !!charPicker?.listFor);
+  charTab = defaultCharTab();
+  if (!charPicker && charTab && charSelection(cfg.charLock).some(p => p.card && !p.card.favorite)) charTab = '';
+  $('#charSearch').value = '';
+  $('#charGrid').scrollTop = 0;
   renderCharNav(); renderCharGrid();
   if (!host) return showDrawer('#drawerChar');
   // 构图编辑器是模态窗口。借用同一个角色库，保留编辑器下方已打开的抽屉。
@@ -527,34 +867,120 @@ function openCharPicker(cb, host) {
   host.addEventListener('close', () => {
     drawer.classList.remove('on');
     marker.replaceWith(drawer);
-    charPickCb = null;
+    charPicker = null;
   }, {once:true});
   host.showModal();
   $('#charSearch').focus();
 }
 $('#charGrid').addEventListener('click', e => {
-  if (e.target.closest('[data-more]')) { charLimit += 120; renderCharGrid(true); return; }
+  if (e.target.closest('[data-create]')) return openCharEditor();
   const d = e.target.closest('[data-char]');
   if (!d) return;
-  const c = (window.__charList || [])[+d.dataset.char];
-  if (!c) return;
-  if (charPickCb) { charPickCb(c); return; }
-  if (charMode() === 'pos') {
-    const list = charInsertList(c);
-    let added = 0;
-    list.forEach(t => {
-      const en = normTag(t);
-      if (en && !ST.pos.some(x => uniqKey(x) === uniqKey(en))) { ST.pos.push(en); added++; }
-    });
-    ST.override = '';
-    renderChips(); renderFinal(); renderCharGrid();
-    toast(added
-      ? `已加入 ${c.name}（仅当前有效，重生成会覆盖）`
-      : `${c.name} 已在正向标签里`, 4200);
-    return;
+  const c = window.__charList[+d.dataset.char];
+  if (e.target.closest('.char-star')) {
+    e.stopPropagation();
+    c.favorite = !c.favorite;
+    return saveLocalChars();
   }
-  toggleCharLock(c);
+  if (e.target.closest('.char-edit')) {
+    e.stopPropagation();
+    return openCharEditor(c);
+  }
+  if (charPicker) return charPicker.cb({ ...c, tg: [...c.tg] });
+  toggleCharLock(c, e.shiftKey);
 });
+
+/* 编辑器位于抽屉内部，构图对话框借用抽屉时一起移动。 */
+const charEditor = $('#charEditor');
+let charDraft;
+function charFull() {
+  if (localChars.items.length < LOCAL_CHAR_MAX) return false;
+  toast('本地角色库已达 100 上限，请先删除不常用的角色');
+  return true;
+}
+function fillCharDraft(c) {
+  $('#charName').value = c?.name || '';
+  $('#charContent').value = c ? charLockText(c) : '';
+}
+function previewCharImage(img) {
+  charDraft.img = img;
+  $('#charPreview').innerHTML = charPortrait($('#charName').value, img);
+}
+function openCharEditor(c) {
+  if (!c && charFull()) return;
+  charDraft = { original: c };
+  $('#charEditorTitle').textContent = c ? '编辑角色' : '新建角色';
+  $('#charFromLock').hidden = !!c || !String(cfg.charLock || '').trim();
+  $('#charDelete').hidden = !c;
+  $('#charGroup').innerHTML = localChars.groups.map(g => `<option>${esc(g)}</option>`).join('');
+  $('#charGroup').value = c?.group || (localChars.groups.includes(charTab) ? charTab : '原创');
+  $('#charFavorite').checked = c ? c.favorite : charTab === '常用';
+  $('#charFile').value = '';
+  $('#charSave').disabled = false;
+  fillCharDraft(c);
+  previewCharImage(c?.img || '');
+  charEditor.showModal();
+}
+function readCharFile(file) {
+  if (!file?.type.startsWith('image/')) return;
+  const draft = charDraft, reader = new FileReader();
+  draft.reader = reader;
+  $('#charSave').disabled = true;
+  reader.onloadend = () => {
+    if (draft !== charDraft || draft.reader !== reader) return;
+    if (reader.result) previewCharImage(reader.result);
+    $('#charSave').disabled = false;
+  };
+  reader.readAsDataURL(file);
+}
+$('#btnCharNew').onclick = () => openCharEditor();
+$('#charFromLock').onclick = () => fillCharDraft(parseCharLock(cfg.charLock));
+$('#charChoose').onclick = () => $('#charFile').click();
+$('#charFile').onchange = e => readCharFile(e.target.files[0]);
+$('#charClearImg').onclick = () => {
+  charDraft.reader?.abort();
+  $('#charFile').value = '';
+  previewCharImage('');
+};
+document.addEventListener('paste', e => {
+  if (!charEditor.open) return;
+  const file = Array.from(e.clipboardData?.items || []).find(it => it.type.startsWith('image/'))?.getAsFile();
+  if (file) { e.preventDefault(); readCharFile(file); }
+});
+charEditor.addEventListener('keydown', e => { if (e.key === 'Escape') e.stopPropagation(); });
+charEditor.onclose = () => { charDraft = null; $('#charPreview').replaceChildren(); };
+$('#charCancel').onclick = () => charEditor.close();
+$('#charDelete').onclick = () => {
+  const c = charDraft.original;
+  if (!c || !confirm('删除角色「' + c.name + '」？')) return;
+  if (lockedCharId === c.id) clearLockedChar();
+  localChars.items = localChars.items.filter(item => item !== c);
+  charEditor.close();
+  saveLocalChars();
+};
+$('#charForm').onsubmit = e => {
+  e.preventDefault();
+  const { original, img } = charDraft;
+  const name = $('#charName').value.trim(), content = $('#charContent').value;
+  if (!name || (!original && charFull())) return;
+  const group = $('#charGroup').value, favorite = $('#charFavorite').checked;
+  const parts = original && charSelection(cfg.charLock);
+  const c = localCharacter({ ...original, ...parseCharLock(content), name, group, favorite,
+    img: img && original?.img, source: 'custom', raw: content });
+  const upload = img && img !== original?.img ? { dataUrl: img } : null;
+  if (original) {
+    Object.assign(original, c);
+    const selected = parts.find(p => p.card === original);
+    if (selected) {
+      selected.text = charLockText(original);
+      syncCharSelection(parts);
+    }
+  } else localChars.items.push(c);
+  if (charTab && !(charTab === '常用' && favorite)) charTab = group;
+  $('#charSearch').value = '';
+  charEditor.close();
+  saveLocalChars(original || c, upload);
+};
 
 /* ---------------------------------------------------------------- 8. 抽屉控制 */
 /* 「查看 / 预览」是全屏第二层：记住从哪个面板进来的，关掉后回到原面板 */
@@ -586,7 +1012,7 @@ function showDrawer(sel) {
 }
 function hideDrawers() {
   $$('.drawer').forEach(d => d.classList.remove('on'));
-  charPickCb = null;
+  charPicker = null;
   syncMainTabs();
   if (mainView === 'comic' && typeof cmRenderAiOpts === 'function') cmRenderAiOpts();
 }
@@ -634,7 +1060,7 @@ function openDrawerByView(v) {
   if (v === 'rev') { revOpen(); return; }
   if (v === 'lib') openLib('add');
   if (v === 'tpl') { $('#tplNsfw').checked = !!cfg.nsfw; renderTplNav(); renderTplList(); showDrawer('#drawerTpl'); }
-  if (v === 'char') { charPickCb = null; renderCharNav(); renderCharGrid(); showDrawer('#drawerChar'); }
+  if (v === 'char') { openCharPicker(null); }
   if (v === 'log') { renderLog(); showDrawer('#drawerLog'); }
   if (v === 'set') { syncSetForm(); showDrawer('#drawerSet'); }
   if (v === 'ctx') { openCc(); }

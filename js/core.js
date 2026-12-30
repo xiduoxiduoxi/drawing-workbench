@@ -68,7 +68,7 @@ function inflateChars(raw) {
 const CHARS = inflateChars(window.WB_CHARACTERS || {});
 /* 检索用的小写索引，首次用到时才算（36k 条，摊到首次打开抽屉） */
 function charHay(c) {
-  if (c.h === undefined) c.h = uniqKey(c.en + ' ' + c.name + ' ' + c.cp + ' ' + c.cpen + ' ' + c.tr);
+  if (c.h === undefined) c.h = uniqKey([c.en || c.zh, c.name, c.cp || c.game, c.cpen || c.gameTag, c.tr || c.tag].join(' '));
   return c.h;
 }
 
@@ -89,9 +89,9 @@ const tplFams = (() => {
 // Retain probe results and other changes that arrive before the React module.
 const topbarSync = window.__WB_TOPBAR_SYNC__ = (() => {
   let state = Object.freeze({
-    mainView: 'work', activeDrawer: null, logCount: 0, theme: 'light',
+    mainView: 'work', activeDrawer: null, logCount: 0, charCount: 0, theme: 'light',
     comfyStatus: 'idle', comfyText: 'ComfyUI 未连接', comfyStartAvailable: false,
-    comfyStarting: '', comfyPopOpen: false
+    comfyCleanStartAvailable: false, comfyStarting: '', comfyPopOpen: false
   });
   const listeners = new Set();
   return {

@@ -197,6 +197,7 @@ function cmSlimShot(x, panelPrompt) {
     url,
     full,
     savedPath: String(x.savedPath || ''),
+    ...(x.preset ? { preset: x.preset } : {}),
     seed: x.seed || 0,
     took: x.took || 0,
     w: x.w || 0,
@@ -2274,6 +2275,7 @@ async function cmGenImageOne(p, opt) {
       url: res.urls[0] || '',
       full: res.fullUrls[0] || '',
       savedPath: (res.saved && res.saved[0]) || '',
+      preset: res.meta?.preset,
       seed: res.seed,
       took: res.took,
       w: res.w,
@@ -2613,6 +2615,7 @@ function cmOpenLightbox(panelId) {
         h: im.h,
         took: im.took,
         savedPath: im.savedPath,
+        preset: im.preset,
         label: im.label || cmPanelLabel(p, idx),
         req: im.req || cmPanelPlanText(p)
       }

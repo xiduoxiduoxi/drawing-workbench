@@ -1,7 +1,7 @@
 import { useLayoutEffect, useRef, useState, type KeyboardEvent } from 'react'
 import { flushSync } from 'react-dom'
 import {
-  BookOpen, Check, Columns2, Copy, Cpu, FileText, History, Images, Layers, LayoutTemplate,
+  Check, Columns2, Copy, Cpu, FileText, History, Images, Layers,
   PanelLeft, PanelsTopLeft, ScanSearch, Search, Settings, Shield, SlidersHorizontal, SunMoon, UserRound,
   type LucideIcon,
 } from 'lucide-react'
@@ -46,7 +46,7 @@ function readCommands(): Command[] {
   const click = (id: string) => document.getElementById(id)?.click()
   const views: [View | 'requests', string, LucideIcon][] = [
     ['work', '工作台', Images], ['comic', '剧情连图', PanelsTopLeft], ['rev', '图片反推', ScanSearch],
-    ['lib', '词库', BookOpen], ['tpl', '模板', LayoutTemplate], ['char', '角色库', UserRound],
+    ['char', '角色库', UserRound],
     ['cfx', 'ComfyUI 生图配置', SlidersHorizontal], ['ctx', '上下文配置', Layers],
     ['set', 'AI 与设置', Settings], ['eng', '破甲 / 防截断', Shield],
     ['requests', '需求历史', History], ['log', '日志', FileText],

@@ -133,6 +133,7 @@ function charLockList() { return splitTags(cfg.charLock); }
 /* MOSS 流派的正文清洗：模型爱套 ``` 代码块 / 加「Prompt:」前缀。
    只剥包装，不动内容——Layout 单行 JSON 也是原样保留。 */
 function cleanCaption(s) {
+  if (s && typeof s === 'object') return JSON.stringify(s);
   let t = String(s == null ? '' : s).trim();
   t = t.replace(/^```[a-zA-Z]*\s*\n?/, '').replace(/\n?```\s*$/, '').trim();
   t = t.replace(/^(?:positive(?:\s*prompt)?|prompt|caption|正向提示词)\s*[:：]\s*/i, '').trim();
@@ -212,11 +213,11 @@ function negSep() {
 function negTextOf(list) {
   return (list || []).join(negSep());
 }
-function composeNeg(includeFixed, fixed = cfg.fixed, negatives = ST.neg) {
+function composeNeg(includeFixed, fixed = cfg.fixed, negatives = ST.neg, separator = negSep()) {
   const fx = (includeFixed !== false && fixed.negOn) ? splitTags(fixed.neg) : [];
   const list = uniqJoin(fx.concat(negatives));
   /* MOSS 中文档的负向是「最差画质，低画质…」，用中文逗号接；英文档和 tag 流都是英文逗号 */
-  return list.join(negSep());
+  return list.join(separator);
 }
 
 /* ---------------------------------------------------------------- 4. 右侧渲染 */
@@ -259,8 +260,31 @@ function placeLive() {
     if (el && el.parentElement !== host) host.appendChild(el);
   });
 }
+let requestMode = 'new';
+function syncRequestActions() {
+  const running = $('#btnGenPrompt').hasAttribute('data-abort');
+  const editing = requestMode !== 'new';
+  $('#btnGenPrompt').hidden = !running && editing;
+  $('#btnBoth').hidden = running || editing;
+  $('#btnFollow').hidden = $('#btnFollowBoth').hidden = running || !editing;
+  if (!running && editing) {
+    $('#btnFollow').textContent = requestMode === 'swap' ? '替换人物' : '应用修改';
+    $('#btnFollowBoth').textContent = requestMode === 'swap' ? '换人并出图' : '修改并出图';
+  }
+}
+function setRequestMode(mode) {
+  requestMode = mode;
+  $$('.request-modes button').forEach(button => {
+    const active = button.dataset.request === mode;
+    button.setAttribute('aria-pressed', String(active));
+    document.getElementById(button.getAttribute('aria-controls')).hidden = !active;
+  });
+  syncRequestActions();
+}
 function renderMoss() {
   const on = pdMoss();
+  $('.request-modes [data-request="swap"]').hidden = !on;
+  if (!on && requestMode === 'swap') setRequestMode('follow');
   placeLive();
   /* 顶部「出图串 / 纯 AI 串」在 MOSS 下跟正文是同一段，两处显示等于白占一行，收起来 */
   [['#finalBox', on], ['#secPos', on], ['#secText', on], ['#secMoss', !on]].forEach(([sel, hide]) => {
